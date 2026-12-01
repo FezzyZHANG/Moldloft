@@ -522,10 +522,14 @@ class Store:
                     return record
             before = _snapshot(conn, graph_id)
             _check_revision(before, base_revision)
-            self._preview(conn, before, operations)
+            preview = self._preview(conn, before, operations)
             base_versions = _proposal_versions(before, operations)
             key = uuid4().hex
-            batch = json.dumps(dict(operations=operations, versions=base_versions))
+            batch = json.dumps(dict(
+                operations=operations,
+                versions=base_versions,
+                proposed_changes=preview["changes"],
+            ))
             _insert(conn, "proposals", dict(id=key, graph_id=graph_id, request_id=request_id, source=source,
                                             base_revision=base_revision, operations_json=batch, summary=summary,
                                             rationale=rationale, created_at=utc_now()))
@@ -554,12 +558,46 @@ class Store:
             record = _get_proposal(conn, proposal_id)
             graph = _snapshot(conn, record["graph_id"])
             reason = _conflict(record, graph)
+            if record["status"] != "pending":
+                proposed = record["proposed_changes"]
+                applied = (
+                    record["result"].get("changes")
+                    if record["status"] == "applied" and isinstance(record["result"], dict)
+                    else None
+                )
+                changes = applied if applied is not None else (proposed or [])
+                return dict(
+                    record,
+                    applicable=False,
+                    reason=reason,
+                    preview=None,
+                    changes=changes,
+                    proposed_changes=proposed,
+                    applied_changes=applied,
+                )
             try:
                 preview = self._preview(conn, graph, record["operations"])
             except DomainError as exc:
-                return dict(record, applicable=False, reason=reason or exc.message, preview=None, changes=[])
-            return dict(record, applicable=reason is None, reason=reason, preview=preview["preview"],
-                        changes=preview["changes"])
+                proposed = record["proposed_changes"]
+                return dict(
+                    record,
+                    applicable=False,
+                    reason=reason or exc.message,
+                    preview=None,
+                    changes=proposed or [],
+                    proposed_changes=proposed,
+                    applied_changes=None,
+                )
+            proposed = record["proposed_changes"] if record["proposed_changes"] is not None else preview["changes"]
+            return dict(
+                record,
+                applicable=reason is None,
+                reason=reason,
+                preview=preview["preview"],
+                changes=preview["changes"],
+                proposed_changes=proposed,
+                applied_changes=None,
+            )
 
     def get_proposal(self, proposal_id):
         with self._read() as conn:
@@ -579,9 +617,12 @@ class Store:
                              (conflict, utc_now(), proposal_id))
             else:
                 amended = _amend(record["operations"], edits)
-                result = _persist(conn, before, self._preview(conn, before, amended))
+                reduced = self._preview(conn, before, amended)
+                result = _persist(conn, before, reduced)
+                applied_changes = _translate_changes(reduced["changes"], result["created"])
                 conn.execute("""UPDATE proposals SET status='applied', decision_note=?, result_json=?, decided_at=?
-                    WHERE id=?""", (note, json.dumps(dict(result, operations=amended)), utc_now(), proposal_id))
+                    WHERE id=?""", (note, json.dumps(dict(result, operations=amended, changes=applied_changes)),
+                                    utc_now(), proposal_id))
                 return _get_proposal(conn, proposal_id)
         # Let the explicit expiration commit before returning the conflict to the reviewer.
         raise DomainError(conflict, 409)
@@ -603,12 +644,34 @@ class Store:
                        for s in statuses)
 
 
+def _translate_value(value, created):
+    if isinstance(value, list):
+        return [_translate_value(item, created) for item in value]
+    if isinstance(value, dict):
+        return {k: _translate_value(v, created) for k, v in value.items()}
+    if isinstance(value, str):
+        return created.get(value, value)
+    return value
+
+
+def _translate_changes(changes, created):
+    if not created:
+        return deepcopy(changes)
+    return _translate_value(changes, created)
+
+
 def _proposal(row):
     record = dict(row)
     batch = json.loads(record.pop("operations_json"))
     result = record.pop("result_json")
-    return dict(record, operations=batch["operations"], base_versions=batch["versions"], deleted_target=batch.get("deleted_target"),
-                result=json.loads(result) if result else None)
+    return dict(
+        record,
+        operations=batch["operations"],
+        base_versions=batch["versions"],
+        deleted_target=batch.get("deleted_target"),
+        proposed_changes=batch.get("proposed_changes"),
+        result=json.loads(result) if result else None,
+    )
 
 
 def _get_proposal(conn, key):

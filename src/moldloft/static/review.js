@@ -78,7 +78,11 @@ export class Review {
     }).filter(Boolean);
     this.status = element('span', {className: 'badge'});
     this.reason = element('p', {className: 'muted'});
+    this.changesHeading = element('h3', {text: '提案变更'});
     this.changes = element('div');
+    this.proposedSection = element('section', {className: 'inspector-section', hidden: ''});
+    this.proposedChanges = element('div');
+    this.proposedSection.append(element('h3', {text: '原提案变更（修订前）'}), this.proposedChanges);
     this.note = element('textarea', {rows: 3});
     this.message = element('p', {className: 'form-error', role: 'alert'});
     this.apply = button('应用批次', () => void this.decide('apply'), {className: 'accent'});
@@ -95,18 +99,14 @@ export class Review {
         element('h2', {text: '审核提案'}), this.status),
       element('h3', {text: summary}), element('p', {className: 'proposal-rationale', text: rationale}),
       this.reason, button('重新检查适用性', () => void this.refresh()),
-      element('section', {className: 'inspector-section'}, element('h3', {text: '提案变更'}), this.changes),
+      element('section', {className: 'inspector-section'}, this.changesHeading, this.changes),
+      this.proposedSection,
       this.decision, this.record);
   }
 
-  render() {
-    const proposal = this.proposal;
-    this.status.textContent = proposal.status === 'pending' && !proposal.applicable ?
-      '当前不可应用' : stateNames[proposal.status];
-    this.status.className = `badge ${proposal.applicable ? 'fresh' : ''}`;
-    this.reason.textContent = proposal.reason || (proposal.applicable ? '当前版本可应用' : '');
-    const open = new Set([...this.changes.querySelectorAll('details[open]')].map(node => node.dataset.key));
-    this.changes.replaceChildren(...proposal.changes.map(change => {
+  renderChangeList(container, items) {
+    const open = new Set([...container.querySelectorAll('details[open]')].map(node => node.dataset.key));
+    container.replaceChildren(...(items || []).map(change => {
       const {entity, id, action, fields} = change;
       const key = JSON.stringify([entity, id]);
       const style = {create: 'added', delete: 'deleted', update: 'changed'}[action];
@@ -119,7 +119,22 @@ export class Review {
           element('pre', {className: 'removed', text: showValue(delta.before)}),
           element('pre', {className: 'added', text: showValue(delta.after)})))));
     }));
-    if (!proposal.changes.length) this.changes.append(element('p', {className: 'empty', text: '暂无可显示的变更'}));
+    if (!(items || []).length) container.append(element('p', {className: 'empty', text: '暂无可显示的变更'}));
+  }
+
+  render() {
+    const proposal = this.proposal;
+    this.status.textContent = proposal.status === 'pending' && !proposal.applicable ?
+      '当前不可应用' : stateNames[proposal.status];
+    this.status.className = `badge ${proposal.applicable ? 'fresh' : ''}`;
+    this.reason.textContent = proposal.reason || (proposal.applicable ? '当前版本可应用' : '');
+    const amended = proposal.status === 'applied' && Array.isArray(proposal.proposed_changes)
+      && Array.isArray(proposal.applied_changes)
+      && JSON.stringify(proposal.proposed_changes) !== JSON.stringify(proposal.applied_changes);
+    this.changesHeading.textContent = proposal.status === 'applied' ? '实际应用变更' : '提案变更';
+    this.renderChangeList(this.changes, proposal.changes);
+    this.proposedSection.hidden = !amended;
+    if (amended) this.renderChangeList(this.proposedChanges, proposal.proposed_changes);
     this.decision.hidden = proposal.status !== 'pending';
     this.record.hidden = proposal.status === 'pending';
     this.record.replaceChildren(element('h3', {text: '审核决定'}),

@@ -192,3 +192,89 @@ class ProposalTests(StoreCase):
             self.store.apply_proposal(key)
         self.assertEqual(caught.exception.status, 409)
         self.assertFalse(self.store.snapshot()["notes"])
+
+    def test_m01_preserves_proposed_and_approved_diffs_across_lifecycle_and_restart(self):
+        from moldloft.markdown_io import export_workspace, import_workspace
+        from moldloft.store import Store
+
+        # 1. Ordinary update: Before -> After stays intact after apply, retry, restart, and archive roundtrip
+        t_upd = self.ticket("Before")
+        p_upd = self.submit(
+            [dict(op="ticket_update", ticket_id=t_upd, fields=dict(title="After"))],
+            request_id="m01-update",
+        )["id"]
+        self.store.apply_proposal(p_upd, note="Applied")
+        after_upd = self.store.inspect_proposal(p_upd)
+        self.assertEqual(after_upd["changes"][0]["fields"]["title"], {"before": "Before", "after": "After"})
+        self.assertEqual(after_upd["proposed_changes"], after_upd["applied_changes"])
+        retried = self.submit(
+            [dict(op="ticket_update", ticket_id=t_upd, fields=dict(title="After"))],
+            base_revision=after_upd["base_revision"],
+            request_id="m01-update",
+        )
+        self.assertEqual(retried["id"], p_upd)
+
+        # 2. Reviewer-amended update: retains BOTH proposed (old -> proposed) AND approved (old -> approved), never backwards
+        t_am = self.ticket("Amend target", description="line 1\nold")
+        p_am = self.submit(
+            [dict(op="ticket_update", ticket_id=t_am, fields=dict(description="line 1\nproposed"))]
+        )["id"]
+        self.store.apply_proposal(
+            p_am,
+            edits=[dict(op_index=0, fields=dict(description="line 1\napproved"))],
+            note="Tightened wording",
+        )
+        after_am = self.store.inspect_proposal(p_am)
+        prop_diff = after_am["proposed_changes"][0]["fields"]["description"]["diff"]
+        app_diff = after_am["applied_changes"][0]["fields"]["description"]["diff"]
+        self.assertIn("-old", prop_diff)
+        self.assertIn("+proposed", prop_diff)
+        self.assertIn("-old", app_diff)
+        self.assertIn("+approved", app_diff)
+        self.assertNotIn("-approved", app_diff)
+        self.assertEqual(after_am["changes"], after_am["applied_changes"])
+
+        # 3. Create + delete + note-only mixed batch: real allocated IDs preserved in applied_changes
+        t_del = self.ticket("To delete")
+        p_mix = self.submit([
+            dict(op="ticket_create", temp_id="new:created", fields=dict(title="Brand new")),
+            dict(op="note_create", id="n-m01", fields=dict(title="Decision", kind="decision",
+                 links=[dict(relation="relates", target_type="ticket", target_id="new:created")])),
+            dict(op="ticket_delete", ticket_id=t_del),
+        ])["id"]
+        applied_mix = self.store.apply_proposal(p_mix)
+        real_tid = applied_mix["result"]["created"]["new:created"]
+        after_mix = self.store.inspect_proposal(p_mix)
+        self.assertTrue(any(c["entity"] == "tickets" and c["action"] == "create" and c["id"] == real_tid
+                            for c in after_mix["applied_changes"]))
+        self.assertTrue(any(c["entity"] == "tickets" and c["action"] == "delete" and c["id"] == t_del
+                            for c in after_mix["applied_changes"]))
+        self.assertTrue(any(c["entity"] == "notes" and c["action"] == "create" and c["id"] == "n-m01"
+                            for c in after_mix["applied_changes"]))
+
+        # 4. Rejected & expired proposals retain their original proposed_changes
+        p_rej = self.submit([dict(op="note_create", id="n-rej", fields=dict(title="Rejected"))])["id"]
+        self.store.reject_proposal(p_rej, reason="No")
+        after_rej = self.store.inspect_proposal(p_rej)
+        self.assertEqual(after_rej["changes"][0]["id"], "n-rej")
+
+        p_exp = self.submit([dict(op="ticket_update", ticket_id=t_upd, fields=dict(group_name="Moved"))])["id"]
+        self.ticket("Bump revision")
+        with self.assertRaises(DomainError):
+            self.store.apply_proposal(p_exp)
+        after_exp = self.store.inspect_proposal(p_exp)
+        self.assertEqual(after_exp["status"], "expired")
+        self.assertEqual(after_exp["changes"][0]["fields"]["group_name"], {"before": "", "after": "Moved"})
+
+        # 5. Restart (fresh Store) and offline export/import preserve identical durable diffs
+        reopened = Store(self.store.db_path)
+        self.assertEqual(reopened.inspect_proposal(p_am)["proposed_changes"], after_am["proposed_changes"])
+        self.assertEqual(reopened.inspect_proposal(p_am)["applied_changes"], after_am["applied_changes"])
+
+        archive = self.root / "m01-archive"
+        restored_db = self.root / "m01-restored.db"
+        export_workspace(reopened, archive)
+        import_workspace(restored_db, archive)
+        restored = Store(restored_db)
+        self.assertEqual(restored.inspect_proposal(p_am)["applied_changes"], after_am["applied_changes"])
+        self.assertEqual(restored.inspect_proposal(p_upd)["changes"], after_upd["changes"])

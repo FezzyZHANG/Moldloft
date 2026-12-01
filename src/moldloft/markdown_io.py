@@ -428,7 +428,9 @@ def _validate_proposal(row, graph_id):
         raise DomainError("Invalid proposal metadata")
     _integer(row["base_revision"], 0)
     batch = json.loads(row["operations_json"])
-    _keys(batch, ("operations", "versions"), ("deleted_target",))
+    _keys(batch, ("operations", "versions"), ("deleted_target", "proposed_changes"))
+    if batch.get("proposed_changes") is not None and not isinstance(batch["proposed_changes"], list):
+        raise DomainError("Invalid proposed changes")
     if not isinstance(batch["operations"], list) or not 1 <= len(batch["operations"]) <= 100:
         raise DomainError("Invalid proposal operations")
     for op in batch["operations"]:
