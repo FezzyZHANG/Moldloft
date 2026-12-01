@@ -1,274 +1,197 @@
-# Moldloft MCP surface
+# Moldloft MCP reference
 
-Implemented 2026-09-10 for tickets #37-#43. The first review page was withdrawn on 2026-09-13
-after the owner's review; #41 was redesigned the same day and its review now lives in the
-graph page. [DESIGN.md](DESIGN.md) describes architecture; [README.md](README.md) covers
-startup, recovery and verification. The [inherited decision record](docs/decisions/002-standalone-source-extraction.md#inherited-decisions)
-carries the storage/review boundary and historical provenance.
+An MCP client can read a graph, verify Git anchors and queue changes. A human
+reviews the preview and applies or rejects the batch in the workbench.
 
-## 1. Connection and review boundary
+## Connect
 
-Install this repository with `pip install .`, then start the normal application.
-Connect a Streamable HTTP MCP client to `http://127.0.0.1:8787/mcp`. The endpoint uses the
-official MCP Python SDK v1 (`mcp>=1.30,<2`), stateless HTTP and JSON responses, mounted on
-the existing FastAPI app. Its session manager is owned by the host lifespan and recreated
-on restart. The primary store initializes at startup; creating a Drydock initializes its
-empty store, and first access opens and recovers its context. Module import performs no DB work.
+| Transport | Client configuration |
+| --- | --- |
+| Streamable HTTP | Run `moldloft serve` and connect to `http://127.0.0.1:8787/mcp`. |
+| stdio | Launch `moldloft mcp` with the same database path and repository mappings as the workbench. |
 
-Missing MCP dependencies produce a visible 503 at `/mcp`; ordinary ticket editing remains
-available. Default transport Host/Origin validation permits localhost. If deliberately using
-`--listen`, set `TICKETS_MCP_ALLOWED_HOSTS` to an explicit comma-separated list such as
-`192.168.1.20:8787`. Project mode derives this list from the manifest
-[`bind`](docs/project-installation.md#installation-and-configuration). The parent app still rejects cross-origin writes. There is no new
-authentication system: enabling LAN access exposes proposal submission as well as the
-existing trusted-local human API. The tool list is the agent interface, not an authentication
-barrier against arbitrary local programs calling HTTP routes.
+For LAN access, `--listen` binds the server to `0.0.0.0`. Set
+`MOLDLOFT_ALLOWED_HOSTS` (or `MOLDLOFT_MCP_ALLOWED_HOSTS`) to the comma-separated
+`Host` values REST, workbench and MCP clients will send. In this PowerShell
+example the client connects to `http://192.168.1.4:8788/mcp`.
 
-Copilot continues to see bounded attached context and propose ticket edits for immediate
-page-local review. A repo agent reads the graph and submits **one ticket, note or mixed
-batch** with `propose_changes`; the owner reviews it inside the graph page, beside the
-tickets and notes it touches. This is the accepted actor/workflow decision, not a premise
-awaiting adoption. Validation is shared; the Copilot tool/scope allowlist stays ticket-only.
-No MCP tool approves, applies, rejects, cleans up or repairs a proposal. Mixed ticket/note
-operations use the same review and durable recovery boundary delivered by #51.
+```powershell
+$env:MOLDLOFT_ALLOWED_HOSTS = "192.168.1.4:8788"
+moldloft serve --listen --port 8788
+```
 
-## 2. Tools and bounds
+The parent HTTP middleware and MCP transport share one unified Host allowlist
+that always includes `localhost:*`, `127.0.0.1:*` and `[::1]:*` (plus an explicit
+non-wildcard `--host` bind). Unapproved hosts receive HTTP `421` across REST,
+workbench and MCP routes, and non-safe HTTP writes also enforce same-origin and
+`Sec-Fetch-Site` checks. See the [user guide](README.md) for workspace settings
+and a stdio client example.
 
-Every tool description states when to use it. The registered list contains exactly ten tools:
+## Tools
 
-Call `list_drydocks` first and pass the chosen stable `drydock_id` on every other tool.
-All nine graph-scoped tools accept `drydock_id="default"` for backward compatibility;
-omission always selects the original graph, regardless of any browser's current page.
-Unknown IDs or unavailable data return tool errors; they never fall back to another graph.
-Names can change, IDs cannot. The UI owns graph creation/renaming; MCP has no such write tool.
+The keys below belong to the JSON object in `content[0].text`. The six read
+tools include a boolean `truncated`. Their 60,000-byte budget counts the
+serialized object and an escaped, indented text copy, with 256 bytes reserved
+for the envelope. Lists keep whole entries. Oversized text fields in a document
+can be shortened. A requested row `limit` applies before this byte check. The
+proposal receipt has just the three keys listed below.
 
-| Tool | Purpose and bound |
-|---|---|
-| `list_drydocks()` | Discover stable IDs, names and metadata versions, with `default_id` and a limit of 100. This catalog is not a graph read basis. |
-| `get_ready_work(limit=50)` | Choose executable work; open tickets with no unfinished execution blockers. Never mixes review hints into readiness. Limit 1-100. |
-| `get_ticket(ticket_id)` | Read authoritative English fields, parent/prerequisite context, related notes, child/subsequent IDs and explicit code-link metadata before editing. At most 70 context items; child/subsequent/link lists cap at 100 with separate truncation flags. |
-| `get_note(note_id)` | Read authored kind/state, bilingual abstracts, English body and content hash. |
-| `search(query, kind?, limit=50)` | Find existing work before creating it. Query 1-200 characters; searches ticket fields and note titles/abstracts. Limit 1-100. |
-| `get_assumptions(ticket_id)` | Read direct/inherited premises and their states before building on work. At most 20 note items. |
-| `list_review_hints(limit=50)` | Find changed/unadopted premise hints without changing ticket status or readiness. Limit 1-100. |
-| `resolve_ticket(ticket_id, limit=20)` | Inspect premise mapping and separately labelled unlinked lexical candidates. Limit 1-100. Never creates operations or writes. |
-| `get_proposal(proposal_id, rationale_offset=0, rationale_limit=8000)` | Read the stored outcome, original basis, reviewer reason/note/amendments and paged rationale. Rationale page limit 1-16000. A cleared record reports its retained outcome with no rationale. |
-| `propose_changes(...)` | Queue one pending ticket, note or mixed proposal, returning `proposal_id` and status. Requires the captured read basis and a stable retry ID. |
+| Tool and parameters | Result keys (plus `truncated` on reads) |
+| --- | --- |
+| `list_graphs()` | `graphs` |
+| `get_ready_work(graph_id="default", limit=50)` | `graph_id`, `revision`, `tickets` |
+| `get_item(target, graph_id=null, include_drift=false)` | `graph_id`, `revision`, `item`, `neighbors`, `anchors`. Adds `drift` when requested. |
+| `search(query, graph_id="default", kind=null, limit=30)` | `results` |
+| `verify_ground_truth(graph_id="default", target=null)` | `summary` (counts by observed status), `results` |
+| `propose_changes(operations, base_revision, summary, rationale, graph_id="default", request_id=null)` | `proposal_id`, `graph_id`, `status` |
+| `get_proposal(proposal_id)` | `proposal_id`, `graph_id`, `status`, `created_at`, `decided_at`, `summary`, `rationale`, `decision_note`, `result` |
 
-Metadata overviews/indexes use `kind="metadata"`, `state="recorded"`. Discover them with
-`search(query, kind="metadata")` and read each explicitly with `get_note`; its basis contains
-that note without expanding navigation references. Metadata and incoming links to it are
-excluded from automatic ticket/note dependency expansion, premise mapping and lexical
-premise candidates. They remain part of the notebook fingerprint and structural guard,
-and creation/conversion still uses reviewed note proposals. See the
-[metadata contract](docs/notebook.md#metadata).
+- **Graphs and ready work.** Graph rows contain `id`, `name`, `revision`,
+  `ticket_count`, `note_count` and `pending_proposals`. Ready rows contain
+  `id`, `title`, `status`, `ready`, `priority`, `version`, `parent_id`,
+  `group_name`, `blockers`, `review_notes`, `assumptions` and `anchor_count`.
+  Only open tickets with zero unfinished direct blockers qualify.
+- **Items.** A target is a string such as `"12"`, `"#12"`, `"ticket:12"`,
+  `"n-window"` or `"note:n-window"`. Omitting `graph_id` in `get_item` looks up
+  the owning graph. Neighbors contain `target_type`, `target_id`, `title`,
+  `relation` and `direction` (`in` or `out`). Ticket relationships here are
+  `contains` and `blocks`. Notes use the relations below. The `item` contains
+  the stored row, plus `blockers`, `ready`, `assumptions` and `review_notes`
+  for a ticket or `adoption_stale` for a note. Outgoing note links appear in
+  `neighbors`. Saved `anchors` carry the authored and computed fields described
+  below, plus `id`, `graph_id`, `target_type`, `target_id` and `created_at`.
+- **Search.** Use `kind` of `"ticket"`, `"note"` or `null`. ID, full-text prefix
+  and literal substring matches return `item_type`, `item_id` (text), `title`
+  and `summary` (the description for tickets). Both tools with a `limit` accept
+  integers from 1 through 1,000.
+- **Git verification.** Omit `target` to check the whole graph. Each result
+  has `anchor_id`, `target_type`, `target_id`, `repo`, `kind`, `status`,
+  `head_sha`, `pinned_sha`, `current_range`, `diff`, `working_dirty`, `message`
+  and `suggested_pin`. The optional `drift` in `get_item` is the same list for
+  one item. For the five statuses, see the [Git workflow](README.md#verify-a-claim-against-git).
 
-Graph reads and proposal results identify their `drydock_id`. Graph read results have a
-60,000-character content budget (JSON framing adds small overhead).
-`items`, `total_items`, `complete` and `truncated` describe the requested result. Never infer
-that omitted data is absent. Graph read results also include the basis below. `get_proposal`
-returns `captured_basis`, not a fresh graph basis; its top-level `basis` is null and its
-`truncated` flag refers to remaining rationale pages. It omits the potentially large operation
-array; the graph page's review API and the tracked review file display that content. Errors
-are MCP tool errors, not empty successful results.
+## Proposal operations
 
-`resolve_ticket` emits `direct`, `inherited` and `candidate` bands. Mapped premises have
-`linked: true`; every candidate has `linked: false` and legal relation types. Only assumptions
-can supply `assumes`, evidence `supports`, and ideas `option`; other kinds offer `relates`.
-Candidate matching is lexical overlap with titles/abstracts, not semantic evidence. The
-resolver's search dependency uses conservative global guards even when no candidate matches.
+Supply 1–100 objects in `operations`. Each requires `op` and exactly the other
+keys in its row. Ticket and anchor IDs are positive signed 64-bit integers
+(decimal strings of up to 19 digits are also accepted). A new ticket needs a
+unique batch-local `temp_id` matching `new:[A-Za-z0-9_-]{1,40}`. Use it wherever
+the batch references that ticket, including parents, dependencies, note links
+and anchor targets. A new note needs a workspace-unique ID matching
+`n-[a-z0-9][a-z0-9-]{0,62}`. Both patterns match the whole ID.
 
-## 3. Immutable read basis and scoped validation
+| `op` | Other required keys | Effect |
+| --- | --- | --- |
+| `ticket_create` | `temp_id`, `fields` | Create a ticket and allocate its numeric ID on apply. |
+| `ticket_update` | `ticket_id`, `fields` | Patch the supplied ticket fields. |
+| `ticket_delete` | `ticket_id` | Reparent children to the deleted ticket's parent. Remove incident dependencies, incoming note links and attached anchors. |
+| `edge_add` | `blocker_id`, `blocked_id` | The blocked ticket depends on the blocker. |
+| `edge_remove` | `blocker_id`, `blocked_id` | Remove that directed dependency. |
+| `note_create` | `id`, `fields` | Create the named note. |
+| `note_update` | `note_id`, `fields` | Patch the note and optionally replace its outgoing links. |
+| `note_delete` | `note_id` | Remove the note, its incoming and outgoing links, and its anchors. |
+| `anchor_add` | `target_type`, `target_id`, `anchor` | Pin evidence on a `ticket` or `note`. |
+| `anchor_update` | `anchor_id`, `anchor` | Merge the supplied coordinates or text with the existing anchor and resolve the pin again. |
+| `anchor_remove` | `anchor_id` | Remove the saved anchor. |
 
-The same field names flow from reads through submission, storage and approval:
+### Ticket and note fields
+
+| Object | Allowed keys and defaults |
+| --- | --- |
+| Ticket `fields` | `title` (required on create), `description`, `tech_notes`, `group_name` (default empty), `parent_id` (default `null`), `status` (default `open`), `priority` (default `medium`) |
+| Note `fields` | `title` (required on create), `summary`, `body` (default empty), `kind` (default `note`), `state` (default by kind), `in_graph` (boolean, default `true`), `links` (initially empty) |
+
+Titles must contain non-whitespace text. Limits in characters are 200 for
+`title`, 80 for `group_name`, 1,000 for note `summary` and 20,000 each for
+`description`, `tech_notes` and `body`. Ticket statuses are `open`, `in_progress`,
+`done` and `closed`. Priorities are `low`, `medium` and `high`.
+
+| Note kind | States (default first on create or change of kind) | Outgoing relations |
+| --- | --- | --- |
+| `assumption` | `proposed`, `adopted`, `refuted`, `retired` | `assumes`, `relates` |
+| `question` | `open`, `resolved` | `relates` |
+| `evidence` | `recorded`, `superseded` | `supports`, `challenges`, `relates` |
+| `decision` | `proposed`, `accepted`, `superseded` | `relates` |
+| `note` | `active`, `archived` | `relates` |
+
+Each entry in `fields.links` requires `relation`, `target_type` (`ticket` or
+`note`) and `target_id`. Targets must exist in the resulting graph. Duplicate
+and self links are invalid. On update, omitting `links` preserves the list.
+Supplying `[]` clears it.
+
+These `propose_changes` arguments queue a ticket and its premise for review on
+a new default graph. For an existing graph, read its current `revision` first.
 
 ```json
 {
-  "drydock_id": "default",
-  "revision": 12,
-  "notes_revision": "<64-character notebook fingerprint>",
-  "tickets": {"7": 3, "2": 1},
-  "notes": {"n-premise": "<64-character file hash>"},
-  "ticket_structure": "<64-character structure hash>",
-  "note_structure": "<64-character structure hash>",
-  "complete": true
+  "base_revision": 0,
+  "summary": "Check the release window",
+  "rationale": "The date depends on staffing.",
+  "operations": [
+    {"op": "ticket_create", "temp_id": "new:check", "fields": {"title": "Confirm staffing"}},
+    {"op": "note_create", "id": "n-window", "fields": {
+      "title": "The release window is staffed", "kind": "assumption",
+      "links": [{"relation": "assumes", "target_type": "ticket", "target_id": "new:check"}]
+    }}
+  ]
 }
 ```
 
-`tickets` and `notes` are captured **read dependencies**, not just write targets. Ticket
-versions refer to authored English fields; cached translations are derived views, not
-decision evidence. The server expands prerequisites, containment ancestors, inherited and
-related notes, and their explicit targets. A scoped basis captures at most 50 tickets and
-20 notes; larger/unknown scopes use global guards. The structural hashes cover the whole
-graph's containment/group/edge/code-link metadata and note IDs/kinds/relations. This is
-deliberately conservative: unrelated structural edits can expire a proposal, while disjoint
-field/body edits do not.
+### Anchor fields
 
-Read snapshots exclude application writers while collecting SQL and Markdown, and recheck
-the notebook fingerprint for ordinary external-file changes. Arbitrary simultaneous external
-editor writes remain outside the lock contract. An unresolved recovery attempt cannot produce
-a complete MCP graph read.
+The `anchor` object accepts `repo`, `kind`, `ref`, `path`, `start_line`,
+`end_line`, `symbol` and `claim`. On add, supply a configured repository name
+and a kind. Configured repo names match `[A-Za-z0-9][A-Za-z0-9._-]{0,39}`.
+Optional `symbol` and `claim` default to empty strings and have limits of
+160 and 500 characters. A ref can be up to 255 characters.
 
-For multiple reads, combine bases only when `drydock_id`, `revision`, `notes_revision` and both structural
-hashes match. Union the version maps, rejecting conflicting overlapping entries, and keep
-`complete` true only if every contributing basis was complete. The union must also fit the
-50-ticket/20-note map caps; larger maps are rejected. For a larger union, retain at most those
-counts and set `complete: false` to require both global guards. Otherwise refresh the needed
-content together. A later revision query cannot certify old content. Submission validates the
-provided basis against current data and never relabels old reads with current versions.
+| Kind | Coordinates and stored evidence |
+| --- | --- |
+| `file` | Supply a permitted checkout-relative `path` using forward slashes (up to 1,000 characters). The ref defaults to `HEAD`. The file must be a tracked, regular UTF-8 blob of at most 500,000 bytes with no NUL. Lines are 1-based and inclusive. The start defaults to 1. An omitted end takes up to 200 lines from the start. An explicit span can cover up to 500 lines. |
+| `commit` | The ref defaults to `HEAD`. Moldloft saves the resolved commit SHA. |
+| `branch` | Supply a local branch name or `refs/heads/NAME`. Moldloft saves the short name and the SHA of its tip. |
 
-At submission, in the read-only check the graph page shows, and again under the apply writer lock:
+Only file anchors take a path and line range. The server computes `pinned_sha`,
+`content_hash`, `excerpt` (up to 4,000 characters) and `verified_at`. An
+`anchor_update` that omits `ref` reuses the stored ref, which is a SHA for a
+file or commit. Supply `"ref": "HEAD"` to advance one of those pins. The human
+`moldloft anchor reanchor` command and `POST /api/anchors/{anchor_id}/reanchor`
+default to `HEAD` for files and commits and to the saved branch for branch
+anchors. They perform an `anchor_update` directly.
 
-- The basis must belong to the selected Drydock, even if local IDs/revisions match another
-  graph. Historical bases without `drydock_id` remain valid only in `default`.
-- Every captured ticket version and note hash must still match, including read-only evidence.
-- Dependency/relation structure must still match. A new `assumes` link is not invisible just
-  because the target ticket's own version is unchanged.
-- Scoped field/note updates may survive unrelated content edits when their dependency closure
-  is complete. Structural operations or an incomplete basis retain both global guards.
-- Invalid/unavailable notebook data fails validation. Truncation sets basis completeness false;
-  global validation preserves freshness, but callers must re-read omitted content before
-  claiming to have reviewed it.
+## Submission, review and conflicts
 
-**Reads never persist expiry.** The graph page shows the stored status beside a separate live
-check (still applicable, or expired with its reason). Only an explicit apply persists an
-expired status and its reason; a reject records the reviewer's reason without revalidating.
-Reading a stored pending outcome alone is not a claim that it is still applicable. No captured
-basis is silently rebased at approval.
+1. **Submit against the graph revision.** A new submission requires the current
+   integer `base_revision`, even for a single text edit. Proposal `summary` and
+   `rationale` must be nonblank. The server checks the graph and Git pins, then
+   queues the batch as `pending`. The graph revision advances on application.
+2. **Retry with the same request ID.** An optional nonblank `request_id` is
+   unique across the workspace's stored proposals. Reusing it with the same
+   operations (including order), base revision, graph, summary, rationale and
+   source (`mcp` for this tool) returns the existing receipt with its current
+   status, even after a decision. Reuse with a different payload conflicts.
+   The store trims proposal summary, rationale and request ID and imposes no
+   per-field character cap on those strings. The HTTP server rejects a declared
+   `Content-Length` above 1,000,000 bytes.
+3. **Review the preview.** The reviewer can amend `title`, `description`,
+   `tech_notes`, `group_name`, `summary`, `body`, `symbol` or `claim` when the
+   submitted operation includes the field. Rejection requires a nonblank reason.
+4. **Recheck on apply.** For a batch consisting entirely of `ticket_update`
+   and/or `note_update` operations that omit `parent_id`, `group_name` and
+   `links`, the server captures each target's `version` at submission. Such a
+   batch can survive an unrelated graph revision if every target still has its
+   captured version. Deleting and recreating a target note invalidates the
+   original edit. Every other batch requires its original graph revision.
+5. **Read the decision.** Inspecting a stale proposal leaves it pending. An apply
+   attempt with a revision, version or deleted-target conflict records `expired`
+   and returns a conflict. Apply also validates the amended batch and resolves
+   Git refs again. A validation failure rolls back the attempt. Success commits
+   the graph edits and the `applied` decision in one SQLite transaction.
+   `get_proposal.result` is null until applied. Its keys on success are
+   `graph_id`, `revision`, `created`, `versions`, `anchors_created` and `operations`
+   (including reviewer amendments).
 
-## 4. Submission and concrete round trip
-
-`propose_changes` takes `operations`, `base_revision`, `notes_revision`, `basis`, `summary`,
-`rationale`, `origin`, `request_id` and `drydock_id`. Identity and the two top-level
-revisions must equal the basis. IDs and retry keys belong to that Drydock only.
-Summary is one line, 1-500 characters; rationale is multiline, 1-32000 characters. Total
-submitted content is bounded to 256000 characters. Oversized input is rejected rather than
-silently changing it. `origin` is `free` or `resolve`; resolve-origin batches are note-only.
-`source` is assigned by the endpoint, not supplied as an authority claim by the client. A batch
-may be ticket-only, note-only or mixed; resolve-origin proposals still permit only notes.
-
-1. Call `get_ticket(7)` and inspect its ticket/premise items and `basis`. If more evidence is
-   needed, call `get_note` and combine only matching bases as described above.
-2. Build `[{"op":"update","ticket_id":7,"fields":{"tech_notes":"Reviewed conclusion"}}]`.
-3. Submit it with the exact basis, matching top-level revisions, a summary, rationale,
-   `origin: "free"` and one UUID request ID.
-4. Read `get_proposal(proposal_id)` for the stored reason/status. Submission has changed no
-   ticket or note; it has written `review/<date>-<proposal_id>.md` beside the configured notebook,
-   the tracked human review form. The owner sees a pending count in the graph header, opens
-   the proposal from the sidebar (grouped by ticket group), inspects the overlay and the
-   line differences, and explicitly applies it, possibly after editing proposed text and
-   leaving a note, or rejects it with a reason.
-5. Read the outcome again. Applied results include the revision, created IDs, changed note
-   IDs, the reviewer note and any amendments (proposed versus applied value per field).
-   Rejected results carry the reviewer's reason; read it before proposing again. Retry
-   uncertainty with the same ID and identical payload; a changed payload or basis conflicts.
-   After manual cleanup, the minimal receipt still prevents resubmission duplicates.
-
-## 5. Note operations
-
-Ticket operations retain their existing names. Two note operations are accepted in note-only
-and mixed batches:
-
-```json
-{"op":"note_create","temp_id":"new:premise","path":"notes/n-premise.md",
- "fields":{"title":"Premise","kind":"assumption","state":"proposed",
- "body":"The bounded claim.","relations":[{"type":"relates","target":"ticket:7"}]}}
-```
-
-```json
-{"op":"note_update","note_id":"n-premise","fields":{"state":"retired"}}
-```
-
-Create asserts non-existence even when content matches. Updates require an existing note.
-IDs/paths remain canonical; aliases are unique across tickets/notes. `note:new:alias` can
-refer to another note created in the batch. A relation to a ticket created in the same batch
-(`ticket:new:alias`) resolves to the assigned integer ID during mixed apply. Canonical targets and
-the final known target set are checked before file replacement. Preview never changes either
-source. There is no note delete or rename operation, no public note batch-write route, and no
-changes to the versioned human `PUT /api/notes/{id}` path. Adoption and bilingual abstract
-rules remain the notebook contract; an agent cannot propose adopting a premise.
-
-Notes also accept `kind: "source"` with `recorded` or `superseded` state. Citation, version
-and retrieval details belong in the body. Evidence can own `derived_from` links to source
-notes (including `note:new:alias`) and `challenges` links to judgments recorded in notes or
-tickets. These are provenance/counterevidence, never automatic adoption, refutation or
-completion. The reducer validates provenance against final target kinds; conversions must
-remove incompatible incoming provenance in the same batch. Read relevant source notes and
-retain their original basis when proposing an evidence update. Existing bounds and review
-apply; a URL or file citation does not authorize fetching it. See the
-[source contract](docs/notebook.md#sources-and-counterevidence).
-
-## 6. Storage and review
-
-`proposals` lives in its Drydock's ticket DB (introduced in schema v3, now v4). It stores normalized operations,
-summary, rationale, source/origin, immutable basis, retry hash/ID, status and outcome. It does
-not store conversations, prompts, system prompts or model identity beyond source. The existing
-Copilot path remains page-local; its chats and unapplied proposals are not persisted.
-
-Every proposal also exists as plain text to track. `review/<created date>-<id>.md` in the
-workspace holds the record, summary, rationale, a basis summary and the differences rendered
-as `diff` fences, and gains an `Outcome` section (reason, note, amendments) when decided. The
-file is regenerated from the stored record on each state change; SQLite stays authoritative.
-The page and the file render the same line list, so what the reviewer clicks through is what
-they can `git diff`. Manual cleanup removes the file with the prose; the receipt stays.
-
-Review happens in the graph page. `GET /api/proposals` lists pending proposals by default with
-a read-only live check, target IDs, the ticket groups they touch and the store they write.
-`GET /api/proposals/{id}` returns the record, the live check, the preview graph for the overlay
-and the rendered sections. `POST /api/proposals/{id}/apply` takes optional `edits`
-(`[{"index": 0, "fields": {"title": "..."}}]`, limited to string fields the operation itself
-sets) and a `note`; `POST /api/proposals/{id}/reject` requires a non-empty `reason`. None is an
-MCP tool. The SSE revision event carries a proposal fingerprint, so an arriving proposal or a
-decided outcome refreshes the header count and the sidebar without a new channel.
-
-## 7. Ordered apply and recovery
-
-Apply reads the stored status and revalidates the original basis under the outer writer
-guard; it never rebases. Ticket-only batches use the ordinary reducer transaction and a
-`proposal-<id>` receipt. For batches with notes, predict ticket IDs using the same final
-reducer order as SQL allocation, then persist exact prior bytes/absence, intended bytes,
-proposal ID and assigned-ID map in the existing DB before staging SQL. Note-only plans
-carry an empty map. Recheck the original basis after journal preparation, stage tickets,
-verify actual IDs, materialize `ticket:new:alias` relations, and replace each planned note
-through the managed path. Applied outcome, receipt and journal removal commit together.
-Reviewer text amendments feed this plan and are retained in the outcome.
-
-Startup and `python -m tickets recover` restore unfinished replacements before ordinary
-writes or ID reuse. Recovery can itself be interrupted and repeated. External conflicts
-preserve content and evidence and keep writes blocked. A successful COMMIT with an uncertain
-response leaves committed data intact; even simultaneous retries return the same stored
-outcome without applying again. An apply retry also repairs a missing tracked outcome after
-a post-COMMIT crash. Legacy mixed journals and before-image-only records stay supported.
-
-The [local recovery decision](docs/decisions/001-mixed-proposal-recovery.md) records storage
-and portability rationale. Recovery paths are evidence: finish at the original notebook
-path before relocation. This remains ordered apply with durable recovery, not atomic
-cross-store reads. Readers/external editors can observe intermediate Markdown. DB backups
-do not replace Git/backup for the complete notebook; no model receives recovery images.
-
-## 8. Manual cleanup
-
-Nothing is deleted by age. Preview with
-`python -m tickets proposals clear --status applied --status rejected`, then add `--apply` to
-clear those records. `expired` is also selectable; `pending` is rejected. Cleanup deletes
-operations/basis/rationale and the tracked review file, but retains a minimal
-`proposal_receipts` tombstone with request hash/ID and outcome, preserving retry identity.
-Cleared rationale is no longer returned; the receipt is not a replacement conversation/history
-archive. No cleanup timer exists.
-
-## 9. Verification and upstream contract
-
-The isolated Python tests cover basis persistence, scoped survival/expiry, MCP round trips
-with exactly one write tool, mixed-batch submission, tracked file rendering equal to the page's
-sections, reads that change no row, reason-gated rejection, accept-with-edits amendments and
-idempotent retry, note-only/mixed apply through the planned-write journal, cleanup with file removal,
-and legacy recovery. `tests/test_proposal_apply.py` covers crashes around every replacement
-and COMMIT, recovery interruptions/conflicts, ID reuse and concurrent acknowledgement.
-The browser script `tests/browser.proposals.mjs` drives the fixture
-server: pending count over SSE, grouped sidebar, overlay, line differences, escaping,
-edit-and-apply, reason-gated reject and narrow width. They use disposable databases/notebooks
-and fake models.
-
-The transport/lifespan shape follows the
-[official MCP Python SDK mounting contract](https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/README.md#mounting-to-an-existing-asgi-server).
-The SDK is declared in this application's dependencies; other applications remain independent.
+For direct workbench item PATCH requests, `version` is a required top-level
+item precondition. Editing a ticket's `parent_id` or `group_name` also requires
+its graph's `revision`. MCP proposal clients supply only `base_revision` as a
+precondition. A `version` key inside an operation or its `fields` fails validation.
