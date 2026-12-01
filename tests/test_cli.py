@@ -8,6 +8,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
+import moldloft
 from moldloft.__main__ import main
 from moldloft.git_truth import GitTruth
 from moldloft.store import Store
@@ -34,6 +35,25 @@ class CliTests(StoreCase):
         if code == 1:
             return stderr.getvalue()
         return stdout.getvalue() if raw else json.loads(stdout.getvalue())
+
+    def piped_ls(self, *args):
+        env = dict(os.environ, PYTHONIOENCODING="cp936",
+                   PYTHONPATH=str(Path(moldloft.__file__).resolve().parent.parent))
+        result = subprocess.run([sys.executable, "-B", "-m", "moldloft", "ls", *args],
+                                cwd=self.root, env=env, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode("utf-8")
+
+    def test_piped_ls_json_uses_utf8(self):
+        title = "¥🚀"
+        self.ticket(title)
+        row, = json.loads(self.piped_ls("--json"))
+        self.assertEqual(row["title"], title)
+
+    def test_piped_ls_text_uses_utf8(self):
+        title = "¥🚀"
+        self.ticket(title)
+        self.assertTrue(self.piped_ls().rstrip().endswith("\t" + title))
 
     def test_execution_dependencies_and_named_notes(self):
         a = self.invoke("new", "Upstream", "--group", "Core", "--priority", "high")["created"]["new:ticket"]
