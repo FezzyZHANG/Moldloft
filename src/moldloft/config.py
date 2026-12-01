@@ -37,6 +37,16 @@ def resolve_db_path(explicit=None) -> Path:
     return Path(explicit or os.environ.get("MOLDLOFT_DB") or default_db_path()).expanduser().resolve()
 
 
+def resolve_mirror_path(explicit=None) -> Path | None:
+    value = explicit if explicit is not None else os.environ.get("MOLDLOFT_MIRROR")
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    return Path(text).expanduser().resolve()
+
+
 @dataclass(frozen=True)
 class RepoConfig:
     path: Path

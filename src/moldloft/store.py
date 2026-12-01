@@ -216,8 +216,23 @@ class Store:
     def __init__(self, db_path: Path | str, git_truth: GitTruth | None = None):
         self.db_path = init_db(resolve_db_path(db_path))
         self.git_truth = git_truth
+        self.mirror = None
         self._listeners = set()
         self._lock = Lock()
+
+    def attach_mirror(self, mirror):
+        self.mirror = mirror
+        return mirror
+
+    def notify_listeners(self):
+        with self._lock:
+            for event in self._listeners:
+                event.set()
+
+    def mirror_status(self):
+        if self.mirror is not None:
+            return self.mirror.status()
+        return dict(enabled=False, state="disabled", directory=None, revisions={}, error="")
 
     @contextmanager
     def subscribe(self):
@@ -239,16 +254,18 @@ class Store:
 
     @contextmanager
     def _write(self):
+        committed = False
         with closing(connect(self.db_path)) as conn:
             try:
                 with write_tx(conn):
                     yield conn
             except sqlite3.IntegrityError as exc:
                 raise DomainError(f"Conflicting graph data: {exc}", 409) from exc
-            if conn.total_changes:
-                with self._lock:
-                    for event in self._listeners:
-                        event.set()
+            committed = bool(conn.total_changes)
+        if committed:
+            self.notify_listeners()
+            if self.mirror is not None:
+                self.mirror.on_commit()
 
     def list_graphs(self):
         with self._read() as conn:
@@ -270,7 +287,10 @@ class Store:
             signature = sha256()
             for row in pending:
                 signature.update(row["id"].encode())
-            return dict(revision=revision, pending_sig=signature.hexdigest())
+            state = dict(revision=revision, pending_sig=signature.hexdigest())
+        if self.mirror is not None:
+            state["mirror"] = self.mirror.status()
+        return state
 
     def get_graph(self, graph_id):
         with self._read() as conn:

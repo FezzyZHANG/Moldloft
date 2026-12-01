@@ -47,6 +47,7 @@ the client uses. See the [LAN example](MCP.md#connect).
 | `--db PATH` or `MOLDLOFT_DB` | Path to the workspace database |
 | `--repos FILE` or `MOLDLOFT_REPOS` | Path to a UTF-8 JSON object mapping repository names to absolute checkout paths or objects with `path` and optional `exclude` |
 | `--repo NAME=PATH` | Repeatable checkout mapping. An explicit path overrides the configured checkout path and retains its exclusions |
+| `--mirror DIR` or `MOLDLOFT_MIRROR` | Optional one-way Markdown/YAML archive mirror kept synchronized automatically after committed SQLite writes |
 | `--graph ID` | Select a graph for item and anchor commands. Default is `default`. Export scope is described below. |
 | `MOLDLOFT_ENV_FILE` | Path to an optional file of `KEY=VALUE` assignments. Existing environment variables take precedence |
 
@@ -186,7 +187,12 @@ moldloft --db ./restored.db import ./archive
 
 Export includes every graph by default. Use `moldloft --graph ID export DIR`
 for one graph. Adding `--all-graphs` overrides that selection. The archive
-contains UTF-8 Markdown, YAML relationships and a manifest. Import validates
+contains UTF-8 Markdown, YAML relationships and a manifest. Publishing skips
+unchanged files and replaces `manifest.yaml` last. Pass `--mirror DIR` (or set
+`MOLDLOFT_MIRROR`) on `serve`, `mcp`, `new`, `done`, `edit` or `anchor` to keep
+an archive directory updated automatically after committed writes while guarding
+against silently overwriting an archive whose manifest is ahead of or diverged
+from the live database. Import validates
 the archive and restores it in one transaction. On an occupied workspace,
 `import DIR --replace` replaces the entire target's graph data.
 

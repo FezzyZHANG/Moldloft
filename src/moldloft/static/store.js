@@ -63,6 +63,7 @@ export class WorkbenchStore {
   inspection = null;
   drift = new Map();
   connection = 'offline';
+  mirror = null;
   collapsed = new Set();
   view = {mode: 'graph', search: '', status: '', group: '', local: false, direction: 'both', depth: 1,
     showNotes: true, types: new Set(edgeTypes), connect: null};
@@ -100,6 +101,7 @@ export class WorkbenchStore {
     this.stopEvents();
     this.graphEpoch++;
     this.graph = graph;
+    this.mirror = graph.mirror || null;
     this.proposals = proposals;
     this.selection = selection?.type === 'proposal' || findItem(graph, selection) ? selection : null;
     this.inspection = null;
@@ -132,6 +134,7 @@ export class WorkbenchStore {
     const current = new Map(graph.anchors.map(anchor => [anchor.id, anchorStamp(anchor)]));
     for (const key of this.drift.keys()) if (old.get(key) !== current.get(key)) this.drift.delete(key);
     this.graph = graph;
+    this.mirror = graph.mirror || null;
     this.proposals = proposals;
     this.emit('snapshot');
   }
@@ -157,7 +160,11 @@ export class WorkbenchStore {
     };
     source.addEventListener('revision', event => {
       if (this.events !== source) return;
-      const {revision, pending_sig} = JSON.parse(event.data);
+      const {revision, pending_sig, mirror} = JSON.parse(event.data);
+      if (mirror) {
+        this.mirror = mirror;
+        this.emit('mirror');
+      }
       if (revision !== this.graph.revision || pending_sig !== this.pendingSig) {
         this.pendingSig = pending_sig;
         reload();
@@ -191,6 +198,12 @@ export class WorkbenchStore {
 
   mutate(operations, graph = this.graph) {
     return api(`${graphPath(graph.id)}/mutate`, 'POST', {operations, revision: graph.revision});
+  }
+
+  async syncMirror(force = false) {
+    this.mirror = await api('/api/mirror/sync', 'POST', {force});
+    this.emit('mirror');
+    return this.mirror;
   }
 
   verifyGraph() { return this.verify(); }

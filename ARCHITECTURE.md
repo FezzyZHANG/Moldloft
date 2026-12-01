@@ -93,7 +93,16 @@ result keys, see the [MCP reference](MCP.md#submission-review-and-conflicts).
 
 ## Portable Markdown and YAML
 
-`markdown_io.py` powers both `edit` and offline workspace exchange. An export
+`markdown_io.py` powers `edit`, offline workspace exchange and incremental
+mirror publishing (`_publish` skips files with unchanged UTF-8 bytes and
+publishes `manifest.yaml` last). `mirror.py` provides an optional one-way,
+SQLite-authoritative `MirrorManager` enabled explicitly via `--mirror DIR` or
+`MOLDLOFT_MIRROR`: CLI and stdio MCP commands flush synchronously after each
+committed write, while `serve` coalesces rapid edits on a background thread,
+flushes on shutdown, streams mirror state over `/api/graphs/{graph_id}/events`
+and exposes `GET /api/mirror` plus `POST /api/mirror/sync`. Automatic mirroring
+checks `manifest.yaml` before publishing and refuses to silently overwrite an
+archive that is ahead of or diverged from the live database. An export
 reads one SQLite snapshot and publishes the manifest last. For example, the
 default graph can produce these files.
 

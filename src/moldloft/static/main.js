@@ -138,10 +138,25 @@ function pickNode(type, id) {
 }
 
 function renderHeader() {
-  const {graph, connection, drift} = store;
+  const {graph, connection, drift, mirror} = store;
   const indicator = byId('connection');
   indicator.dataset.state = connection;
   indicator.textContent = {online: '实时连接', connecting: '正在连接', offline: '离线轮询'}[connection];
+  const mirrorBtn = byId('mirror-status');
+  if (mirrorBtn) {
+    mirrorBtn.hidden = !mirror?.enabled;
+    if (mirror?.enabled) {
+      mirrorBtn.dataset.state = mirror.state || 'idle';
+      mirrorBtn.textContent = {
+        synced: '镜像已同步',
+        syncing: '镜像同步中',
+        diverged: '镜像分叉 · 覆盖',
+        error: '镜像失败 · 重试',
+      }[mirror.state] || '镜像待同步';
+      const revs = Object.entries(mirror.revisions || {}).map(([k, v]) => `${k}:r${v}`).join(', ');
+      mirrorBtn.title = [mirror.directory, revs, mirror.error].filter(Boolean).join('\n');
+    }
+  }
   const count = [...drift.values()].filter(result => ['drifted', 'missing'].includes(result.status)).length;
   const badge = byId('drift-count');
   badge.hidden = !count;
@@ -182,8 +197,8 @@ function renderCanvas() {
 store.subscribe(reason => {
   if (reason === 'open') canvas.reset();
   if (['graphs', 'open', 'snapshot'].includes(reason)) sidebar.renderGraphs();
-  if (['graphs', 'connection', 'open', 'snapshot', 'drift'].includes(reason)) renderHeader();
-  if (reason === 'graphs' || reason === 'connection') return;
+  if (['graphs', 'connection', 'mirror', 'open', 'snapshot', 'drift'].includes(reason)) renderHeader();
+  if (reason === 'graphs' || reason === 'connection' || reason === 'mirror') return;
   if (reason !== 'drift' && reason !== 'inspection') sidebar.renderItems();
   inspector.render(reason);
   if (reason === 'open' || reason === 'selection') {
@@ -196,6 +211,19 @@ store.subscribe(reason => {
 byId('new-ticket').addEventListener('click', () => run(() => actions.create('ticket')));
 byId('new-note').addEventListener('click', () => run(() => actions.create('note')));
 byId('verify-graph').addEventListener('click', () => run(actions.verify));
+byId('mirror-status')?.addEventListener('click', () => run(async () => {
+  const state = store.mirror?.state;
+  if (state === 'diverged') {
+    const ok = confirm(
+      `归档镜像与当前数据库存在分叉（可能来自外部 git pull）：\n${store.mirror.error}\n\n` +
+      '点击“确定”将以当前 SQLite 数据库强制覆盖镜像目录；若需保留外部归档改动，请点“取消”并在终端执行 moldloft import --replace。'
+    );
+    if (!ok) return;
+    await store.syncMirror(true);
+    return;
+  }
+  await store.syncMirror(false);
+}));
 byId('fit').addEventListener('click', actions.fit);
 byId('zoom-in').addEventListener('click', () => canvas.zoom(1.2));
 byId('zoom-out').addEventListener('click', () => canvas.zoom(1 / 1.2));

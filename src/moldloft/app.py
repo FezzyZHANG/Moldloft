@@ -14,10 +14,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from . import __version__
-from .config import resolve_repo_configs
+from .config import resolve_mirror_path, resolve_repo_configs
 from .errors import DomainError
 from .git_truth import GitTruth
 from .mcp_server import create_mcp
+from .mirror import MirrorManager
 from .store import Store
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -86,6 +87,10 @@ class Clear(Payload):
     statuses: list[str] | None = None
 
 
+class MirrorSync(Payload):
+    force: bool = False
+
+
 def _origin(url):
     parts = urlsplit(url)
     if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
@@ -106,7 +111,7 @@ async def _events(store, graph_id, request):
                 if exc.status == 404:
                     return
                 raise
-            signature = f"{state['revision']}:{state['pending_sig']}"
+            signature = json.dumps(state, sort_keys=True, separators=(",", ":"))
             if signature != previous:
                 previous, last = signature, monotonic()
                 yield f"event: revision\ndata: {json.dumps(state)}\n\n"
@@ -116,14 +121,25 @@ async def _events(store, graph_id, request):
             await asyncio.to_thread(wake.wait, 1)
 
 
-def create_app(db_path=None, *, repos=None, allowed_hosts=None) -> FastAPI:
+def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None, mirror_debounce_s=0.3) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         app.state.store = Store(db_path, GitTruth(resolve_repo_configs(repos)))
+        mirror_path = resolve_mirror_path(mirror_dir)
+        mirror = None
+        if mirror_path is not None:
+            mirror = app.state.store.attach_mirror(
+                MirrorManager(app.state.store, mirror_path, mode="async", debounce_s=mirror_debounce_s)
+            )
+            mirror.start()
         app.state.mcp = create_mcp(app.state.store, allowed_hosts=allowed_hosts)
         app.state.mcp_http_app = app.state.mcp.streamable_http_app()
-        async with app.state.mcp.session_manager.run():
-            yield
+        try:
+            async with app.state.mcp.session_manager.run():
+                yield
+        finally:
+            if mirror is not None:
+                mirror.close()
 
     app = FastAPI(title="Moldloft", version=__version__, lifespan=lifespan)
     state = app.state
@@ -193,7 +209,21 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None) -> FastAPI:
 
     @app.get("/api/graphs/{graph_id}")
     def snapshot(graph_id: str):
-        return dict(state.store.snapshot(graph_id, include_pending=True), repos=sorted(state.store.git_truth.roots))
+        return dict(
+            state.store.snapshot(graph_id, include_pending=True),
+            repos=sorted(state.store.git_truth.roots),
+            mirror=state.store.mirror_status(),
+        )
+
+    @app.get("/api/mirror")
+    def mirror_status():
+        return state.store.mirror_status()
+
+    @app.post("/api/mirror/sync")
+    def mirror_sync(body: MirrorSync = MirrorSync()):
+        if state.store.mirror is None:
+            raise DomainError("Mirror is not configured", 400)
+        return state.store.mirror.sync(force=body.force)
 
     @app.get("/api/graphs/{graph_id}/search")
     def search(graph_id: str, q: str, kind: str | None = None, limit: int = 30):

@@ -234,6 +234,7 @@ pre,
 .item-id,
 .item-detail,
 .graph-stats,
+.mirror-status,
 .connection {
   font-family: var(--mono);
 }
@@ -306,6 +307,44 @@ pre {
 
 .mast-actions {
   margin-left: auto;
+}
+
+.mirror-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--ink2);
+  background: transparent;
+  border: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.mirror-status::before {
+  width: 7px;
+  height: 7px;
+  background: var(--muted);
+  content: "";
+}
+
+.mirror-status[data-state="synced"]::before {
+  background: var(--ok);
+}
+
+.mirror-status[data-state="syncing"]::before {
+  background: var(--brass);
+}
+
+.mirror-status[data-state="error"],
+.mirror-status[data-state="diverged"] {
+  color: var(--rust);
+  border-color: var(--rust);
+}
+
+.mirror-status[data-state="error"]::before,
+.mirror-status[data-state="diverged"]::before {
+  background: var(--rust);
 }
 
 .connection {

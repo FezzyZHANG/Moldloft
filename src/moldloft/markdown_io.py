@@ -223,8 +223,69 @@ def _safe(root, path):
     return path
 
 
+class MirrorDivergenceError(DomainError):
+    """Raised when an archive mirror is ahead of or diverged from the live SQLite database."""
+
+    def __init__(self, message: str, **details):
+        super().__init__(message, 409, code="mirror_diverged", **details)
+
+
+def read_archive_revisions(root: Path | str) -> dict[str, int] | None:
+    """Return {graph_id: revision} from manifest.yaml if present, or None when absent."""
+    root = Path(root).resolve()
+    manifest = _safe(root, root / "manifest.yaml")
+    if not manifest.is_file():
+        return None
+    old = _load(manifest.read_bytes().decode("utf-8"))
+    _keys(old, ("format_version", "graphs"), ("sequences",))
+    if not isinstance(old["graphs"], list):
+        raise DomainError("Expected workspace graphs")
+    revisions = {}
+    for graph in old["graphs"]:
+        _keys(graph, _GRAPH)
+        revisions[graph["id"]] = graph["revision"]
+    return revisions
+
+
+def check_mirror_divergence(
+    root: Path | str,
+    live_revisions: dict[str, int],
+    *,
+    expected_revisions: dict[str, int] | None = None,
+) -> dict[str, int] | None:
+    """Guard against silently clobbering an archive updated externally (e.g. via git pull)."""
+    archive_revisions = read_archive_revisions(root)
+    if archive_revisions is None:
+        return None
+    ahead = {
+        gid: rev
+        for gid, rev in archive_revisions.items()
+        if rev > live_revisions.get(gid, -1)
+    }
+    if ahead:
+        raise MirrorDivergenceError(
+            "Archive mirror is ahead of or contains graphs absent from the live database; "
+            "import the archive or force-sync explicitly.",
+            archive_revisions=archive_revisions,
+            live_revisions=live_revisions,
+        )
+    if (
+        expected_revisions is not None
+        and archive_revisions != expected_revisions
+        and archive_revisions != live_revisions
+    ):
+        raise MirrorDivergenceError(
+            "Archive mirror changed externally since the last sync; "
+            "import the archive or force-sync explicitly.",
+            archive_revisions=archive_revisions,
+            expected_revisions=expected_revisions,
+            live_revisions=live_revisions,
+        )
+    return archive_revisions
+
+
 def _publish(root, folders, files):
-    """Replace archive-owned files, restoring previous bytes if publishing fails."""
+    """Replace only changed archive-owned files, restoring previous bytes if publishing fails."""
     root.mkdir(parents=True, exist_ok=True)
     manifest = root / "manifest.yaml"
     previous = []
@@ -241,28 +302,47 @@ def _publish(root, folders, files):
     for folder in folders:
         for table in ("tickets", "notes"):
             _safe(root, folder / table).mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root) as temp, ExitStack() as rollback:
-        # The manifest is published last. All renames stay on the destination filesystem.
-        for index, path in enumerate([*sorted(stale - files.keys()), *files]):
-            _safe(root, path)
-            backup = Path(temp) / str(index)
-            if path in files:
-                staged = backup.with_suffix(".new")
-                staged.write_text(files[path], encoding="utf-8", newline="\n")
-            if path.is_file():
-                path.replace(backup)
-                rollback.callback(backup.replace, path)
-            if path in files:
-                staged.replace(path)
-                rollback.callback(path.unlink)
-        rollback.pop_all()
+    to_remove = sorted(stale - files.keys())
+    encoded = {}
+    to_write = []
+    for path, content in files.items():
+        _safe(root, path)
+        raw = content.encode("utf-8")
+        if path.is_file() and path.read_bytes() == raw:
+            continue
+        encoded[path] = raw
+        to_write.append(path)
+    if to_remove or to_write:
+        with tempfile.TemporaryDirectory(dir=root) as temp, ExitStack() as rollback:
+            # The manifest is published last. All renames stay on the destination filesystem.
+            for index, path in enumerate([*to_remove, *to_write]):
+                _safe(root, path)
+                backup = Path(temp) / str(index)
+                if path in encoded:
+                    staged = backup.with_suffix(".new")
+                    staged.write_bytes(encoded[path])
+                if path.is_file():
+                    path.replace(backup)
+                    rollback.callback(backup.replace, path)
+                if path in encoded:
+                    staged.replace(path)
+                    rollback.callback(path.unlink)
+            rollback.pop_all()
     for folder in set(previous) - set(folders):
         for directory in (folder / "tickets", folder / "notes", folder):
             if directory.is_dir() and not any(directory.iterdir()):
                 directory.rmdir()
+    return len(to_write), len(to_remove)
 
 
-def export_workspace(store: Store, out_dir: Path | str, *, graph_id: str | None = None) -> dict:
+def export_workspace(
+    store: Store,
+    out_dir: Path | str,
+    *,
+    graph_id: str | None = None,
+    check_divergence: bool = False,
+    expected_revisions: dict[str, int] | None = None,
+) -> dict:
     root = Path(out_dir).resolve()
     files = {}
     with closing(connect(store.db_path)) as conn:
@@ -270,6 +350,9 @@ def export_workspace(store: Store, out_dir: Path | str, *, graph_id: str | None 
         graphs = _rows(conn, "SELECT * FROM graphs WHERE ? IS NULL OR id=? ORDER BY id", graph_id, graph_id)
         if not graphs and graph_id is not None:
             raise DomainError("Graph not found", 404)
+        live_revisions = {g["id"]: g["revision"] for g in graphs}
+        if check_divergence:
+            check_mirror_divergence(root, live_revisions, expected_revisions=expected_revisions)
         sequences = dict(conn.execute("SELECT name, seq FROM sqlite_sequence ORDER BY name"))
         folders = _graph_dirs(root, graphs)
         for key, folder in folders.items():

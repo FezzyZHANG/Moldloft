@@ -12,11 +12,12 @@ from tempfile import TemporaryDirectory
 
 import uvicorn
 
-from .config import load_env_file, RepoConfig, resolve_db_path, resolve_repo_configs
+from .config import load_env_file, RepoConfig, resolve_db_path, resolve_mirror_path, resolve_repo_configs
 from .errors import DomainError
 from .git_truth import GitTruth
 from .markdown_io import edit_in_editor, export_workspace, import_workspace
 from .mcp_server import run_stdio
+from .mirror import MirrorManager
 from .reducer import NOTE_KINDS, TICKET_PRIORITIES, TICKET_STATUSES
 from .store import Store, _target
 
@@ -26,6 +27,7 @@ def _args(argv):
     shared.add_argument("--db", metavar="PATH")
     shared.add_argument("--repos", metavar="FILE")
     shared.add_argument("--repo", action="append", default=[], metavar="NAME=PATH")
+    shared.add_argument("--mirror", metavar="DIR", help="auto-sync Markdown/YAML archive mirror")
     shared.add_argument("--graph", metavar="ID", help="graph ID (default: default)")
     # Shared options can appear on either side of the command.
     settings, rest = shared.parse_known_args(argv)
@@ -105,15 +107,19 @@ def _repos(args):
     return resolve_repo_configs(roots, args.repos)
 
 
-def _serve(path, roots, host, port, reload=False):
+def _serve(path, roots, host, port, reload=False, mirror=None):
     # Uvicorn's reload worker imports its factory in a new interpreter.
     with TemporaryDirectory() as temp:
         config = Path(temp) / "repos.json"
         config.write_text(json.dumps({k: dict(path=str(v.path), exclude=v.exclude) if v.exclude else str(v.path)
                                       for k, v in roots.items()}), encoding="utf-8")
         env = dict(MOLDLOFT_DB=str(path), MOLDLOFT_REPOS=str(config))
-        previous = {k: os.getenv(k) for k in env}
+        if mirror is not None:
+            env["MOLDLOFT_MIRROR"] = str(mirror)
+        previous = {k: os.getenv(k) for k in (*env, "MOLDLOFT_MIRROR")}
         os.environ.update(env)
+        if mirror is None:
+            os.environ.pop("MOLDLOFT_MIRROR", None)
         try:
             uvicorn.run("moldloft.app:create_app", factory=True, host=host, port=port, reload=reload,
                         timeout_graceful_shutdown=5)
@@ -236,10 +242,13 @@ def main(argv=None) -> int:
             _print(import_workspace(path, args.directory, replace=args.replace))
             return 0
         roots = _repos(args)
+        mirror = resolve_mirror_path(args.mirror)
         if command == "serve":
-            _serve(path, roots, "0.0.0.0" if args.listen else args.host, args.port, args.reload)
+            _serve(path, roots, "0.0.0.0" if args.listen else args.host, args.port, args.reload, mirror=mirror)
             return 0
         store = Store(path, GitTruth(roots))
+        if mirror is not None and command in ("mcp", "anchor", "new", "done", "edit"):
+            store.attach_mirror(MirrorManager(store, mirror, mode="sync"))
         if command == "mcp":
             run_stdio(store)
         elif command == "anchor":
