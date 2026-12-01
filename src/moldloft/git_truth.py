@@ -16,20 +16,43 @@ from .errors import DomainError
 
 _REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,254}\Z")
 _MENTION = re.compile(r"`([^`\r\n]+)`|\]\(<?([^()<>\r\n]+?)>?\)|([\w./\\:@~-]+)")
+_COMMIT_PREFIX = re.compile(r"([0-9a-fA-F]{4,64}):[ \t]*")
+_PATH_SPAN = re.compile(r"([^:]*)(?::([0-9]{1,9})(?:-([0-9]{1,9}))?)?")
+_LIST_SEPARATOR = re.compile(r"[ \t]*(?:\([\w -]+\)[ \t]*)?[,;、，；][ \t]*")
 
 
 def _path_mentions(text):
     mentions = {}
+    ref = previous_path = None
+    next_entry = -1
     for token in _MENTION.finditer(text):
+        if token.start() < next_entry:  # Inside an annotation such as “(widened),”.
+            continue
+        if token.start() != next_entry:
+            ref = previous_path = None
+        next_entry = -1
         value = token[1] or token[2] or token[3]
-        match = re.fullmatch(r"([^:]+)(?::([0-9]{1,9})(?:-([0-9]{1,9}))?)?", value.rstrip("."))
+        prefix = _COMMIT_PREFIX.match(value)
+        if prefix:
+            ref, previous_path = prefix[1].lower(), None
+            value = value[prefix.end():]
+            if not value:  # The first path may follow the colon, on the same line.
+                next_entry = token.end()
+                while next_entry < len(text) and text[next_entry] in " \t":
+                    next_entry += 1
+                continue
+        match = _PATH_SPAN.fullmatch(value.rstrip("."))
         if not match:
             continue
-        path = match[1].removeprefix("./")
+        path = match[1].removeprefix("./") if match[1] else previous_path
+        if not path:
+            continue
         start = int(match[2]) if match[2] else None
         end = int(match[3]) if match[3] else start
         if start is None or 1 <= start <= end < start + 500:
-            mentions.setdefault(path, []).append((start, end))
+            mentions.setdefault(path, []).append((ref, start, end))
+        if ref and not value.endswith(".") and (separator := _LIST_SEPARATOR.match(text, token.end())):
+            previous_path, next_entry = path, separator.end()
     return mentions
 
 
@@ -175,32 +198,83 @@ class GitTruth:
                 raise DomainError("Anchor path excluded by repository configuration")
         return path
 
+    def _suggestion_trees(self, root, refs):
+        trees = {}
+        for ref in refs:
+            try:
+                sha = _sha(root, ref or "HEAD")
+                if ref and not sha.startswith(ref):  # A similarly named branch or tag is not this OID.
+                    continue
+                # Ordinary prose costs no per-word Git reads if its top-level name is absent.
+                names = self._cached(("tree", root, sha), lambda: set(
+                    _run(root, "ls-tree", "-z", "--name-only", sha).stdout.split(b"\0")[:-1]))
+                trees[ref] = (sha, names)
+            except DomainError:
+                continue
+        return trees
+
     def suggest_paths(self, text: str, *, anchored=()) -> list[dict]:
         mentions = _path_mentions(text)
+        # Bound lookups even for text full of invented commit prefixes or historical paths.
+        historical = dict.fromkeys(ref for spans in mentions.values() for ref, _, _ in spans if ref)
+        refs = [None, *islice(historical, 20)]
+        anchored = set(anchored)
+        pinned_versions = {}
+        for pin in anchored:
+            if len(pin) == 3:
+                pinned_versions.setdefault(pin[:2], set()).add(pin[2])
         suggestions = []
         for repo in self.roots:
             try:
                 root = self._root(repo)
-                head = _sha(root, "HEAD")
-                # Check the top-level tree once so ordinary prose costs no per-word Git reads.
-                names = self._cached(("tree", root, head), lambda: set(
-                    _run(root, "ls-tree", "-z", "--name-only", head).stdout.split(b"\0")[:-1]))
             except DomainError:
                 continue
+            trees = self._suggestion_trees(root, refs)
+            history_reads = 0
             for path, spans in mentions.items():
-                if (repo, path) in anchored or path.partition("/")[0].encode("utf-8") not in names:
+                key = (repo, path)
+                if key in anchored:
                     continue
+                pins = pinned_versions.get(key, set())
+                historical_shas = {trees[ref][0] for ref, _, _ in spans if ref and ref in trees}
+                if pins and not historical_shas:
+                    continue
+                # A pin outside the expressly cited commits is the ordinary path's baseline,
+                # even after later commits advance HEAD.
+                head_pinned = any(sha and sha not in historical_shas for sha in pins)
                 try:
                     self._check_path(repo, path)
-                    lines = self._lines(root, head, path)
                 except DomainError:
                     continue
-                for start, end in spans:
-                    if end is None or end <= len(lines):
-                        suggestions.append(dict(repo=repo, path=path, start_line=start, end_line=end))
+                top = path.partition("/")[0].encode("utf-8")
+                versions = {}
+                for ref, start, end in spans:
+                    if ref is None and head_pinned:
+                        continue
+                    tree = trees.get(ref)
+                    if tree and top in tree[1]:
+                        versions.setdefault(tree[0], []).append((ref, start, end))
+                for sha, candidates in versions.items():
+                    if sha in pins:
+                        continue
+                    if all(ref for ref, _, _ in candidates):
+                        if history_reads >= 100:
+                            continue
+                        history_reads += 1
+                    try:
+                        length = len(self._lines(root, sha, path))
+                    except DomainError:
+                        continue
+                    for ref, start, end in sorted(candidates, key=lambda span: span[1] is None):
+                        if end is not None and end > length:
+                            continue
+                        row = dict(repo=repo, path=path, start_line=start, end_line=end)
+                        if ref:
+                            row["ref"] = sha
+                        suggestions.append(row)
+                        if len(suggestions) == 20:
+                            return suggestions
                         break
-                if len(suggestions) == 20:
-                    return suggestions
         return suggestions
 
     def _lines(self, root, sha, path):

@@ -127,6 +127,21 @@ class CliTests(StoreCase):
         self.assertEqual((branch["kind"], branch["ref"]), ("branch", "main"))
         self.assertEqual((commit["kind"], commit["ref"]), ("commit", self.git("rev-parse", "HEAD")))
 
+    def test_historical_file_suggestion_shows_an_applicable_ref(self):
+        self.checkout()
+        historical = self.git("rev-parse", "HEAD")
+        self.ticket(f"See `{historical[:8]}:{self.file.name}:2-3`")
+        self.file.write_bytes(b"replacement\n")
+        self.commit("replace the historical excerpt")
+        cmd = ("--repo", f"fixture={self.repo}", "anchor")
+        suggestion, = self.invoke(*cmd, "suggest", "--json")
+        self.assertEqual(suggestion["ref"], historical)
+        self.assertIn(f"fixture:{self.file.name}:2-3\t--ref {historical[:12]}", self.invoke(*cmd, "suggest", raw=True))
+        self.invoke(*cmd, "add", "#1", "--repo", "fixture", "--ref", historical[:12],
+                    "--path", suggestion["path"], "--lines", "2-3")
+        anchor, = self.invoke(*cmd, "ls", "--json")
+        self.assertEqual((anchor["pinned_sha"], anchor["excerpt"]), (historical, "bravo\ncharlie\n"))
+
     def test_scoped_and_full_exports_and_restore(self):
         self.ticket("Default")
         self.store.create_graph("Other", "other")

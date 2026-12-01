@@ -134,10 +134,19 @@ symbol and claim. Verify Ground Truth compares the saved pin with the checkout.
 | `dirty` | The committed comparison passes and Git reports tracked working-tree or index changes in scope |
 | `missing` | The checkout, ref, pin or required file is unavailable for verification |
 
-The inspector suggests tracked files mentioned in item text. Click a suggestion
-to review its path and lines, then choose **固定锚点** to pin it. Verification
-leaves the pin intact. For a moved span, the inspector's re-anchor action uses
-the suggested range.
+The inspector suggests tracked files mentioned in item text. Plain paths use
+HEAD. To cite a specific commit, write `SHA:path:4-6` with the commit ID and
+repository-relative path. A list on one line can share a commit, as in
+`SHA: src/a.rs:4-6, src/b.rs:2`. When an item cites the same file at HEAD
+and at an earlier commit, you can pin each version separately. Historical
+suggestions show the short SHA and prefill the full commit in the Git ref
+field. Review the ref, path and lines, then choose **固定锚点**. In the CLI,
+pass the suggested `ref` to `anchor add --ref`.
+
+Verification compares a pinned file span with HEAD. A historical span can
+already be moved, drifted or missing at the time you pin it. Its saved commit
+and excerpt still identify the cited version. For a moved span, the inspector's
+re-anchor action uses the suggested range.
 
 For example, map `app` to a Moldloft checkout to pin its database configuration.
 Use your ticket ID and the anchor ID returned by `anchor add`.
@@ -160,8 +169,9 @@ for files and commits, or the saved branch for a branch anchor.
 `anchor ls` and `anchor suggest` accept `--target TARGET` and `--json`.
 Without a target, `anchor ls` lists all pins in the graph and
 `anchor suggest` checks the first 100 open or in-progress tickets by ID.
-It returns up to 20 unpinned paths per item. Quote `"#1"` in shells that
-treat `#` as a comment.
+It returns up to 20 unpinned file suggestions per item in total, counting
+current and historical versions across all configured repositories. Quote
+`"#1"` in shells that treat `#` as a comment.
 
 `moldloft verify --target "#1" --json` checks one ticket. A note ID checks one
 note. Omit `--target` for the whole graph. A completed check exits with code 2

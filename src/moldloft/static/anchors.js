@@ -39,6 +39,7 @@ export class AnchorPanel {
     this.dialog.querySelector('form').reset();
     options(this.controls.namedItem('repo'), repos.map(repo => [repo, repo]), suggestion?.repo);
     if (suggestion) {
+      this.controls.namedItem('ref').value = suggestion.ref ?? 'HEAD';
       for (const name of ['path', 'start_line', 'end_line']) {
         this.controls.namedItem(name).value = suggestion[name] ?? '';
       }
@@ -86,7 +87,8 @@ export class AnchorPanel {
         const span = suggestion.start_line
           ? `:${suggestion.start_line}${suggestion.end_line && suggestion.end_line !== suggestion.start_line ? `-${suggestion.end_line}` : ''}`
           : '';
-        chips.append(button(`+ ${suggestion.repo}:${suggestion.path}${span}`, open));
+        const version = suggestion.ref ? ` · 历史提交 ${suggestion.ref.slice(0, 12)}` : '';
+        chips.append(button(`+ ${suggestion.repo}:${suggestion.path}${span}${version}`, open));
       }
     } catch (error) {
       chips.textContent = error.message;

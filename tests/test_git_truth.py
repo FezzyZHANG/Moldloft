@@ -183,6 +183,99 @@ class GitTests(StoreCase):
                                 anchor=dict(kind="file", repo="fixture", path=name)) for name in names[:3]])
         self.assertEqual([r["path"] for r in self.store.suggest_anchors(target=f"#{tid}")], names[3:23])
 
+    def test_commit_prefixed_list_uses_its_tree_and_stops_at_prose_or_newlines(self):
+        src = self.repo / "src"
+        src.mkdir()
+        for name in ("logic.rs", "deleted.rs", "other.rs"):
+            (src / name).write_bytes(b"one\ntwo\nthree\nfour\n")
+        old = self.commit("old source")
+        (src / "deleted.rs").unlink()
+        (src / "logic.rs").write_bytes(b"new contents\n")
+        for name in ("after.rs", "newline.rs", "prose.rs", "ordinary.rs"):
+            (src / name).write_bytes(b"current\n")
+        self.commit("replace source")
+        short = old[:7]
+        text = (f"{short}: src/logic.rs:2-3, :4 (comment), :1; src/deleted.rs; src/other.rs:8, :3. "
+                f"Deleted after {short}. Related: src/after.rs:1\n"
+                f"{short}: src/logic.rs;\nsrc/newline.rs:1. "
+                f"{short}: src/logic.rs; see src/prose.rs:1. At {short}, src/ordinary.rs:1.")
+        def row(path, start, end, **extra):
+            return dict(repo="fixture", path=f"src/{path}", start_line=start, end_line=end, **extra)
+        self.assertEqual(self.truth.suggest_paths(text), [
+            row("logic.rs", 2, 3, ref=old), row("deleted.rs", None, None, ref=old),
+            row("other.rs", 3, 3, ref=old), row("after.rs", 1, 1), row("newline.rs", 1, 1),
+            row("prose.rs", 1, 1), row("ordinary.rs", 1, 1)])
+
+    def test_explicit_commit_paths_prefer_valid_ranges_and_do_not_fall_back_to_head(self):
+        old = self.git("rev-parse", "HEAD")
+        self.file.write_bytes(b"new line one\nnew line two\n")
+        (self.repo / "current.md").write_bytes(b"one\ntwo\nthree")
+        self.commit("new source")
+        short = old[:8]
+        text = (f"`{old}:{self.file.name}` then `{short}:{self.file.name}:99`, "
+                f"or [the pin](<{short}:{self.file.name}:2-3>).")
+        expected = dict(repo="fixture", path=self.file.name, start_line=2, end_line=3, ref=old)
+        self.assertEqual(self.truth.suggest_paths(text), [expected])
+        self.assertEqual(self.truth.suggest_paths(f"`{short}:{self.file.name}:2-3`"), [expected])
+        self.assertEqual(self.truth.suggest_paths(text, anchored={("fixture", self.file.name)}), [])
+        self.assertEqual(self.truth.suggest_paths(f"{short}:current.md:1. {'0' * 40}: current.md:2"), [])
+        self.assertEqual(self.truth.suggest_paths("current.md, current.md:6, current.md:2-3"), [
+            dict(repo="fixture", path="current.md", start_line=2, end_line=3)])
+
+    def test_parenthesized_paths_in_prose_are_head_references(self):
+        for name in ("jobs.rs", "control.rs"):
+            (self.repo / name).write_bytes(b"one\ntwo\nthree\n")
+        self.commit("control paths")
+        text = "R03 /stop races admission (jobs.rs:1, :2; control.rs:3); R04 remains open."
+        self.assertEqual(self.truth.suggest_paths(text), [
+            dict(repo="fixture", path="jobs.rs", start_line=1, end_line=1),
+            dict(repo="fixture", path="control.rs", start_line=3, end_line=3)])
+
+    def test_store_suppresses_pins_per_version_when_prose_mentions_history_and_head(self):
+        old = self.git("rev-parse", "HEAD")
+        self.file.write_bytes(b"new first\nnew second\nnew third\n")
+        head = self.commit("current version")
+        name = self.file.name
+        mentions = f"History `{old[:8]}:{name}:1-2`; current `{name}:2-3`."
+        historic = dict(repo="fixture", path=name, start_line=1, end_line=2, ref=old)
+        current = dict(repo="fixture", path=name, start_line=2, end_line=3)
+        def pin(ticket, fields):
+            self.store.mutate([dict(op="anchor_add", target_type="ticket", target_id=ticket,
+                                    anchor=dict(kind="file", **fields))])
+        def suggestions(ticket):
+            return [{k: v for k, v in row.items() if k not in ("target_type", "target_id")}
+                    for row in self.store.suggest_anchors(target=ticket)]
+        tid = self.ticket("Mixed refs", tech_notes=mentions)
+        self.assertEqual(suggestions(tid), [historic, current])
+        pin(tid, historic)
+        self.assertEqual(suggestions(tid), [current])
+        pin(tid, current)
+        self.assertEqual(suggestions(tid), [])
+        other = self.ticket("Current already pinned", tech_notes=mentions)
+        pin(other, current)
+        self.assertEqual(suggestions(other), [historic])
+        only_head = self.ticket("Ordinary path", description=f"`{name}`")
+        pin(only_head, dict(current, ref=head))
+        only_history = self.ticket("Historical version already pinned", tech_notes=mentions)
+        pin(only_history, historic)
+        (self.repo / "unrelated.md").write_bytes(b"unrelated change\n")
+        self.commit("advance HEAD without changing the cited path")
+        self.assertEqual(suggestions(tid), [])
+        self.assertEqual(suggestions(other), [historic])
+        self.assertEqual(suggestions(only_history), [current])
+        self.assertEqual(suggestions(only_head), [])
+
+    def test_historical_suggestions_keep_blob_and_lookup_limits(self):
+        for name, data in (("blocked.md", b"text"), ("bad.md", b"\xff"), ("binary.md", b"x\0y")):
+            (self.repo / name).write_bytes(data)
+        old = self.commit("invalid candidates")
+        truth = GitTruth({"fixture": {"path": self.repo, "exclude": ["blocked.md"]}})
+        self.assertEqual(truth.suggest_paths(f"{old[:7]}: blocked.md, bad.md, binary.md."), [])
+        refs = [f"{i:08x}:bad.md" for i in range(64)]
+        with patch.object(git_truth, "_sha", wraps=git_truth._sha) as resolve:
+            self.assertEqual(truth.suggest_paths(" ".join(refs)), [])
+            self.assertLessEqual(resolve.call_count, 21)  # HEAD and at most 20 distinct historical refs.
+
     def test_bulk_suggestions_limit_work_before_git_reads(self):
         self.store.mutate([dict(op="ticket_create", temp_id=f"new:t{i}", fields=dict(title=f"Task {i}"))
                            for i in range(100)])

@@ -460,9 +460,9 @@ class Store:
             ids = [str(item["id"]) for item in items]
             slots = ",".join("?" for _ in ids)
             pinned = defaultdict(set)
-            for row in conn.execute(f"""SELECT target_id, repo, path FROM anchors WHERE graph_id=?
+            for row in conn.execute(f"""SELECT target_id, repo, path, pinned_sha FROM anchors WHERE graph_id=?
                     AND target_type=? AND kind='file' AND target_id IN ({slots})""", (graph_id, kind, *ids)):
-                pinned[row["target_id"]].add((row["repo"], row["path"]))
+                pinned[row["target_id"]].add((row["repo"], row["path"], row["pinned_sha"]))
         result = []
         for item in items:
             key = item["id"]

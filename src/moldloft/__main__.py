@@ -195,6 +195,8 @@ def _anchor(store, graph, args):
                 location = row["path"] or row["ref"]
                 if row["start_line"] is not None:
                     location += f":{row['start_line']}-{row['end_line']}"
+                if args.action == "suggest" and row.get("ref"):
+                    location += f"\t--ref {row['ref'][:12]}"
                 print(f"{row.get('id', '+')}\t{row['target_type']}:{row['target_id']}\t{row['repo']}:{location}")
         return
     if args.action == "rm":
