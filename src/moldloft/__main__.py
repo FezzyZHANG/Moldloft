@@ -116,10 +116,17 @@ def _serve(path, roots, host, port, reload=False, mirror=None):
         env = dict(MOLDLOFT_DB=str(path), MOLDLOFT_REPOS=str(config))
         if mirror is not None:
             env["MOLDLOFT_MIRROR"] = str(mirror)
-        previous = {k: os.getenv(k) for k in (*env, "MOLDLOFT_MIRROR")}
+        bind_entry = None
+        if host and host not in ("0.0.0.0", "::", "localhost", "127.0.0.1", "::1"):
+            bind_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+            bind_entry = f"{bind_host}:{port}"
+            env["MOLDLOFT_BIND_HOST"] = bind_entry
+        previous = {k: os.getenv(k) for k in (*env, "MOLDLOFT_MIRROR", "MOLDLOFT_BIND_HOST")}
         os.environ.update(env)
         if mirror is None:
             os.environ.pop("MOLDLOFT_MIRROR", None)
+        if bind_entry is None:
+            os.environ.pop("MOLDLOFT_BIND_HOST", None)
         try:
             uvicorn.run("moldloft.app:create_app", factory=True, host=host, port=port, reload=reload,
                         timeout_graceful_shutdown=5)

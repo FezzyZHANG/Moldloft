@@ -37,8 +37,10 @@ installed package. Running `moldloft` alone also starts `serve`.
 | `--port PORT` | Listen on this port. Default is 8787. |
 | `--reload` | Enable Uvicorn's development reloader. Default is off. |
 
-For MCP clients on a LAN, set `MOLDLOFT_MCP_ALLOWED_HOSTS` to the host and port
-the client uses. See the [LAN example](MCP.md#connect).
+For LAN access (REST, workbench and MCP), set `MOLDLOFT_ALLOWED_HOSTS` (or
+`MOLDLOFT_MCP_ALLOWED_HOSTS`) to the comma-separated host and port values
+clients use; loopback hosts (`localhost:*`, `127.0.0.1:*`, `[::1]:*`) and an
+explicit non-wildcard `--host` bind are always allowed. See the [LAN example](MCP.md#connect).
 
 ## Locate the workspace and repositories
 

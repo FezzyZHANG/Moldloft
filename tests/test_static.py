@@ -9,7 +9,7 @@ from tests import StoreCase
 
 class StaticTests(StoreCase):
     def test_workbench_and_module_dependencies_are_served(self):
-        with TestClient(create_app(self.store.db_path, repos={})) as client:
+        with TestClient(create_app(self.store.db_path, repos={}), base_url="http://localhost:8787") as client:
             index = client.get("/")
             self.assertEqual(index.status_code, 200)
             self.assertIn("text/html", index.headers["content-type"])

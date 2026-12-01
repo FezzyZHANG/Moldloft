@@ -11,18 +11,21 @@ reviews the preview and applies or rejects the batch in the workbench.
 | stdio | Launch `moldloft mcp` with the same database path and repository mappings as the workbench. |
 
 For LAN access, `--listen` binds the server to `0.0.0.0`. Set
-`MOLDLOFT_MCP_ALLOWED_HOSTS` to the comma-separated Host values MCP clients will
-send. In this PowerShell example the client connects to `http://192.168.1.4:8788/mcp`.
+`MOLDLOFT_ALLOWED_HOSTS` (or `MOLDLOFT_MCP_ALLOWED_HOSTS`) to the comma-separated
+`Host` values REST, workbench and MCP clients will send. In this PowerShell
+example the client connects to `http://192.168.1.4:8788/mcp`.
 
 ```powershell
-$env:MOLDLOFT_MCP_ALLOWED_HOSTS = "192.168.1.4:8788"
+$env:MOLDLOFT_ALLOWED_HOSTS = "192.168.1.4:8788"
 moldloft serve --listen --port 8788
 ```
 
-With extra hosts configured, the allowlist also includes `localhost:*`,
-`127.0.0.1:*` and `[::1]:*`. FastMCP allows HTTP and HTTPS origins for those
-hosts and the configured entries. The workbench also checks the origin of HTTP
-writes. See the [user guide](README.md) for workspace settings and a stdio client example.
+The parent HTTP middleware and MCP transport share one unified Host allowlist
+that always includes `localhost:*`, `127.0.0.1:*` and `[::1]:*` (plus an explicit
+non-wildcard `--host` bind). Unapproved hosts receive HTTP `421` across REST,
+workbench and MCP routes, and non-safe HTTP writes also enforce same-origin and
+`Sec-Fetch-Site` checks. See the [user guide](README.md) for workspace settings
+and a stdio client example.
 
 ## Tools
 

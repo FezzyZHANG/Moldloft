@@ -5,8 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 from .errors import DomainError
+
+LOOPBACK_HOSTS = ("localhost:*", "127.0.0.1:*", "[::1]:*")
 
 
 def load_env_file(path=None):
@@ -45,6 +48,76 @@ def resolve_mirror_path(explicit=None) -> Path | None:
     if not text:
         return None
     return Path(text).expanduser().resolve()
+
+
+def _parse_authority(value: str) -> tuple[str, int | None] | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or any(c in text for c in " \t\r\n/@?#"):
+        return None
+    try:
+        parts = urlsplit(f"http://{text}")
+        port = parts.port
+    except ValueError:
+        return None
+    if (parts.username is not None or parts.password is not None or parts.path
+            or parts.query or parts.fragment or not parts.hostname):
+        return None
+    return parts.hostname.lower(), port
+
+
+def resolve_allowed_hosts(explicit=None, *, bind_host: str | None = None) -> list[str]:
+    """Build the unified Host allowlist for REST, HTML, and MCP routes."""
+    if explicit is not None:
+        raw = [explicit] if isinstance(explicit, str) else list(explicit)
+    else:
+        raw = [
+            *os.environ.get("MOLDLOFT_ALLOWED_HOSTS", "").split(","),
+            *os.environ.get("MOLDLOFT_MCP_ALLOWED_HOSTS", "").split(","),
+        ]
+    bind = bind_host if bind_host is not None else os.environ.get("MOLDLOFT_BIND_HOST", "")
+    if bind and bind.strip():
+        raw.append(bind.strip())
+    hosts = list(LOOPBACK_HOSTS)
+    seen = {h.lower() for h in hosts}
+    for item in raw:
+        entry = str(item).strip()
+        if not entry:
+            continue
+        key = entry.lower()
+        if key not in seen:
+            seen.add(key)
+            hosts.append(entry)
+    return hosts
+
+
+def host_allowed(host_header: str | None, allowed_hosts) -> bool:
+    """Validate an HTTP Host header against the configured authority allowlist."""
+    parsed = _parse_authority(host_header or "")
+    if parsed is None:
+        return False
+    hostname, port = parsed
+    for pattern in allowed_hosts:
+        entry = str(pattern).strip()
+        if not entry:
+            continue
+        if entry.endswith(":*"):
+            base = entry[:-2]
+            pat = _parse_authority(base)
+            if pat is not None and pat[1] is None and hostname == pat[0]:
+                return True
+            continue
+        pat = _parse_authority(entry)
+        if pat is None:
+            continue
+        pat_host, pat_port = pat
+        if pat_port is not None:
+            if hostname == pat_host and port == pat_port:
+                return True
+        elif hostname == pat_host and port in (None, 80, 443):
+            return True
+    return False
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from . import __version__
-from .config import resolve_mirror_path, resolve_repo_configs
+from .config import host_allowed, resolve_allowed_hosts, resolve_mirror_path, resolve_repo_configs
 from .errors import DomainError
 from .git_truth import GitTruth
 from .mcp_server import create_mcp
@@ -122,6 +122,8 @@ async def _events(store, graph_id, request):
 
 
 def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None, mirror_debounce_s=0.3) -> FastAPI:
+    authority_hosts = resolve_allowed_hosts(allowed_hosts)
+
     @asynccontextmanager
     async def lifespan(app):
         app.state.store = Store(db_path, GitTruth(resolve_repo_configs(repos)))
@@ -132,7 +134,7 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None,
                 MirrorManager(app.state.store, mirror_path, mode="async", debounce_s=mirror_debounce_s)
             )
             mirror.start()
-        app.state.mcp = create_mcp(app.state.store, allowed_hosts=allowed_hosts)
+        app.state.mcp = create_mcp(app.state.store, allowed_hosts=authority_hosts)
         app.state.mcp_http_app = app.state.mcp.streamable_http_app()
         try:
             async with app.state.mcp.session_manager.run():
@@ -154,10 +156,13 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None,
                     response = JSONResponse({"message": "Request body too large"}, 413)
             except ValueError:
                 response = JSONResponse({"message": "Invalid Content-Length"}, 400)
+        host = request.headers.get("host")
+        if response is None and not host_allowed(host, authority_hosts):
+            response = JSONResponse({"message": "Invalid Host header"}, 421)
         origin = request.headers.get("origin")
         if response is None and request.method not in {"GET", "HEAD", "OPTIONS"}:
             try:
-                same = origin is None or _origin(origin) == _origin(f"{request.url.scheme}://{request.url.netloc}")
+                same = origin is None or _origin(origin) == _origin(f"{request.url.scheme}://{host}")
             except ValueError:
                 same = False
             if not same or request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}:

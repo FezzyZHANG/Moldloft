@@ -7,6 +7,7 @@ import os
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
+from .config import resolve_allowed_hosts
 from .store import Store, _limit
 
 MAX_BYTES = 60_000
@@ -70,13 +71,9 @@ def _bounded(**fields):
 
 
 def create_mcp(store: Store, *, allowed_hosts: list[str] | None = None) -> FastMCP:
-    extra = allowed_hosts if allowed_hosts is not None else os.getenv("MOLDLOFT_MCP_ALLOWED_HOSTS", "").split(",")
-    hosts = [h.strip() for h in extra if h.strip()]
-    security = None
-    if hosts:
-        hosts = ["localhost:*", "127.0.0.1:*", "[::1]:*", *hosts]
-        security = TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=[
-            f"{scheme}://{host}" for host in hosts for scheme in ("http", "https")])
+    hosts = resolve_allowed_hosts(allowed_hosts)
+    security = TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=[
+        f"{scheme}://{host}" for host in hosts for scheme in ("http", "https")])
     mcp = FastMCP("Moldloft", json_response=True, stateless_http=True, streamable_http_path="/mcp",
                   transport_security=security, instructions=(
                       "One SQLite workspace holds independent graphs. A -> B means B depends on A. "

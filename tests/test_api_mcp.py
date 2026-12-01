@@ -96,9 +96,9 @@ class ApiTests(StoreCase):
         path = self.root / "lazy.db"
         app = create_app(path)
         self.assertFalse(path.exists())
-        with TestClient(app):
+        with TestClient(app, base_url="http://localhost:8787"):
             first = app.state.mcp
-        with TestClient(app) as c:
+        with TestClient(app, base_url="http://localhost:8787") as c:
             self.assertIsNot(app.state.mcp, first)
             self.assertEqual(c.get(self.graph).status_code, 200)
 
@@ -177,8 +177,82 @@ class ApiTests(StoreCase):
         msg = dict(jsonrpc="2.0", id=1, method="tools/list", params={})
         self.assertEqual(self.client.post("/mcp", json=msg, headers=headers).status_code, 421)
         with patch.dict(os.environ, {"MOLDLOFT_MCP_ALLOWED_HOSTS": headers["Host"]}):
-            with TestClient(create_app(self.store.db_path)) as c:
+            with TestClient(create_app(self.store.db_path), base_url="http://localhost:8787") as c:
                 self.assertEqual(c.post("/mcp", json=msg, headers=headers).status_code, 200)
+
+    def test_m02_http_authority_validated_across_rest_html_and_mcp(self):
+        # DNS-rebinding simulation: unapproved Host WITH matching Origin must be rejected on REST, HTML, and MCP
+        evil_headers = {"Host": "attacker.example:8787", "Origin": "http://attacker.example:8787"}
+        self.assertEqual(self.client.get("/", headers={"Host": "attacker.example:8787"}).status_code, 421)
+        self.assertEqual(self.client.get(self.graph, headers={"Host": "attacker.example:8787"}).status_code, 421)
+        self.assertEqual(
+            self.client.post(self.graph + "/tickets", json={"fields": {"title": "Rebind"}}, headers=evil_headers).status_code,
+            421,
+        )
+        p = self.store.submit_proposal(
+            [dict(op="ticket_create", temp_id="new:x", fields=dict(title="P"))],
+            base_revision=self.store.revision(), summary="S", rationale="R",
+        )
+        self.assertEqual(
+            self.client.post(f"/api/proposals/{p['id']}/apply", json={}, headers=evil_headers).status_code,
+            421,
+        )
+        mcp_msg = dict(jsonrpc="2.0", id=1, method="tools/list", params={})
+        self.assertEqual(
+            self.client.post("/mcp", json=mcp_msg, headers={**evil_headers, "Accept": "application/json, text/event-stream"}).status_code,
+            421,
+        )
+
+        # Loopback variants work across REST and HTML
+        for host in ("localhost:8787", "127.0.0.1:8787", "[::1]:8787"):
+            with self.subTest(loopback=host):
+                self.assertEqual(self.client.get(self.graph, headers={"Host": host}).status_code, 200)
+
+        # Configured LAN host (MOLDLOFT_ALLOWED_HOSTS) works across REST, HTML, and MCP while keeping CSRF checks
+        lan_host = "192.168.1.4:8787"
+        with patch.dict(os.environ, {"MOLDLOFT_ALLOWED_HOSTS": lan_host}):
+            with TestClient(create_app(self.store.db_path), base_url=f"http://{lan_host}") as lan_client:
+                self.assertEqual(lan_client.get("/").status_code, 200)
+                self.assertEqual(lan_client.get(self.graph).status_code, 200)
+                self.assertEqual(
+                    lan_client.post(
+                        self.graph + "/tickets",
+                        json={"fields": {"title": "LAN allowed"}},
+                        headers={"Origin": f"http://{lan_host}"},
+                    ).status_code,
+                    200,
+                )
+                # Cross-origin write on allowed LAN host is still rejected with 403
+                self.assertEqual(
+                    lan_client.post(
+                        self.graph + "/tickets",
+                        json={"fields": {"title": "CSRF"}},
+                        headers={"Origin": "http://evil.example:8787"},
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    lan_client.post(
+                        self.graph + "/tickets",
+                        json={"fields": {"title": "CrossSite"}},
+                        headers={"Origin": f"http://{lan_host}", "Sec-Fetch-Site": "cross-site"},
+                    ).status_code,
+                    403,
+                )
+                # Unconfigured sibling LAN host is rejected with 421
+                self.assertEqual(
+                    lan_client.get(self.graph, headers={"Host": "192.168.1.99:8787"}).status_code,
+                    421,
+                )
+                # MCP on configured LAN host succeeds
+                self.assertEqual(
+                    lan_client.post(
+                        "/mcp",
+                        json=mcp_msg,
+                        headers={"Host": lan_host, "Accept": "application/json, text/event-stream"},
+                    ).status_code,
+                    200,
+                )
 
     def test_event_stream_proposal_changes_polling_and_cleanup(self):
         store = self.app.state.store
