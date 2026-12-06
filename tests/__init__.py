@@ -13,7 +13,8 @@ class StoreCase(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        # Resolve platform temp symlinks such as macOS /var -> /private/var.
+        self.root = Path(temp.name).resolve()
         self.store = Store(self.root / "db" / "moldloft.db")
 
     def ticket(self, title, **fields):
