@@ -18,6 +18,9 @@ from .git_truth import GitTruth
 from .reducer import (ANCHOR_FIELDS, EDGE_KEY, LINK_KEY, NOTE_DEFAULTS, NOTE_ID_RE,
                       TICKET_DEFAULTS, enrich, graph_changes, reduce_graph)
 
+# New graph IDs appear in workbench URLs and archive folder names.
+GRAPH_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+
 
 def _rows(conn, sql, *args):
     return [dict(row) for row in conn.execute(sql, args)]
@@ -298,8 +301,16 @@ class Store:
 
     def create_graph(self, name, graph_id=None):
         name = _label(name, "Graph name")
-        graph_id = uuid4().hex if graph_id is None else _label(graph_id, "Graph ID")
+        if graph_id is None:
+            graph_id = uuid4().hex
+        elif not isinstance(graph_id, str) or not GRAPH_ID_RE.fullmatch(graph_id):
+            raise DomainError("Invalid graph ID: use 1-64 ASCII letters, digits, '.', '_' or '-', "
+                              "starting with a letter or digit")
         with self._write() as conn:
+            if conn.execute("SELECT 1 FROM graphs WHERE id=?", (graph_id,)).fetchone():
+                raise DomainError(f"Graph ID already exists: {graph_id}", 409)
+            if conn.execute("SELECT 1 FROM graphs WHERE name=?", (name,)).fetchone():
+                raise DomainError(f"Graph name already exists: {name}", 409)
             now = utc_now()
             conn.execute("INSERT INTO graphs VALUES (?, ?, 0, ?, ?)", (graph_id, name, now, now))
             return _graph(conn, graph_id)
@@ -535,6 +546,35 @@ class Store:
                                             rationale=rationale, created_at=utc_now()))
             return _get_proposal(conn, key)
 
+    def apply_batch(self, operations, *, base_revision, request_id, summary, graph_id="default", source="cli"):
+        """Apply a trusted local batch at once and record it as an applied, unreviewed proposal row.
+
+        The row keeps the receipt so a retry with the same request ID and input returns it unchanged.
+        """
+        summary, request_id, source = _label(summary, "Summary"), _label(request_id, "Request ID"), _label(source, "Source")
+        with self._write() as conn:
+            existing = conn.execute("SELECT * FROM proposals WHERE request_id=?", (request_id,)).fetchone()
+            if existing:
+                record = _proposal(existing)
+                payload = (operations, base_revision, graph_id, summary, source, "applied")
+                saved = [record[k] for k in ("operations", "base_revision", "graph_id", "summary", "source", "status")]
+                if json.dumps(payload, sort_keys=True) != json.dumps(saved, sort_keys=True):
+                    raise DomainError("Request ID already used for a different submission", 409)
+                return _receipt(record, replayed=True)
+            before = _snapshot(conn, graph_id)
+            _check_revision(before, base_revision)
+            reduced = self._preview(conn, before, operations)
+            result = _persist(conn, before, reduced)
+            changes = _translate_changes(reduced["changes"], result["created"])
+            key, now = uuid4().hex, utc_now()
+            batch = dict(operations=operations, versions=None, proposed_changes=reduced["changes"])
+            _insert(conn, "proposals", dict(
+                id=key, graph_id=graph_id, request_id=request_id, source=source, base_revision=base_revision,
+                operations_json=json.dumps(batch), summary=summary, rationale="", status="applied",
+                result_json=json.dumps(dict(result, operations=operations, changes=changes)),
+                created_at=now, decided_at=now))
+            return _receipt(_get_proposal(conn, key), replayed=False)
+
     def list_proposals(self, graph_id="default", status="pending", limit=50):
         status = None if status == "all" else status
         with self._read() as conn:
@@ -640,24 +680,28 @@ class Store:
             raise DomainError("Only decided proposals may be cleared")
         with self._write() as conn:
             _graph(conn, graph_id)
-            return sum(conn.execute("DELETE FROM proposals WHERE graph_id=? AND status=?", (graph_id, s)).rowcount
-                       for s in statuses)
+            # CLI batch rows are the audit trail of unreviewed writes and the retry keys for their receipts.
+            return sum(conn.execute("DELETE FROM proposals WHERE graph_id=? AND status=? AND source<>'cli'",
+                                    (graph_id, s)).rowcount for s in statuses)
 
 
-def _translate_value(value, created):
-    if isinstance(value, list):
-        return [_translate_value(item, created) for item in value]
-    if isinstance(value, dict):
-        return {k: _translate_value(v, created) for k, v in value.items()}
-    if isinstance(value, str):
-        return created.get(value, value)
-    return value
+_REFERENCE_FIELDS = {"parent_id", "blocker_id", "blocked_id", "source_note_id", "target_id"}
 
 
 def _translate_changes(changes, created):
-    if not created:
-        return deepcopy(changes)
-    return _translate_value(changes, created)
+    """Map temporary IDs in identities and reference fields; text fields keep their literal values."""
+    def ref(value):
+        if isinstance(value, list):
+            return [ref(item) for item in value]
+        return created.get(value, value) if isinstance(value, str) else value
+
+    changes = deepcopy(changes)
+    for change in changes:
+        change["id"] = ref(change["id"])
+        for name, delta in change["fields"].items():
+            if name in _REFERENCE_FIELDS:
+                delta.update(before=ref(delta["before"]), after=ref(delta["after"]))
+    return changes
 
 
 def _proposal(row):
@@ -676,6 +720,13 @@ def _proposal(row):
 
 def _get_proposal(conn, key):
     return _proposal(_one(conn, "SELECT * FROM proposals WHERE id=?", key))
+
+
+def _receipt(record, *, replayed):
+    result = record["result"]
+    return dict(proposal_id=record["id"], request_id=record["request_id"], graph_id=record["graph_id"],
+                base_revision=record["base_revision"], revision=result["revision"], created=result["created"],
+                versions=result["versions"], anchors_created=result["anchors_created"], replayed=replayed)
 
 
 def _pending(record):

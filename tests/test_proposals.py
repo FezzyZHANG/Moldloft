@@ -170,6 +170,31 @@ class ProposalTests(StoreCase):
         with self.assertRaises(DomainError):
             self.store.inspect_proposal(rejected)
 
+    def test_applied_changes_map_temporary_ids_but_keep_literal_text(self):
+        ops = [dict(op="ticket_create", temp_id="new:t", fields=dict(title="new:t")),
+               dict(op="ticket_create", temp_id="new:u", fields=dict(title="Child", parent_id="new:t")),
+               dict(op="edge_add", blocker_id="new:t", blocked_id="new:u")]
+        applied = self.store.apply_proposal(self.submit(ops)["id"])
+        created = applied["result"]["created"]
+        changes = {(c["entity"], str(c["id"])): c["fields"] for c in applied["result"]["changes"]}
+        parent, child = created["new:t"], created["new:u"]
+        self.assertEqual(changes["tickets", str(parent)]["title"]["after"], "new:t")
+        self.assertEqual(changes["tickets", str(child)]["parent_id"]["after"], parent)
+        self.assertEqual(changes["edges", str([parent, child])]["blocked_id"]["after"], child)
+
+    def test_clearing_decided_proposals_keeps_cli_batch_receipts(self):
+        ops = [dict(op="ticket_create", temp_id="new:t", fields=dict(title="Direct"))]
+        receipt = self.store.apply_batch(ops, base_revision=0, request_id="batch-1", summary="Direct")
+        rejected = self.submit([dict(op="note_create", id="n-one", fields=dict(title="One"))])["id"]
+        self.store.reject_proposal(rejected, reason="Declined")
+        self.assertEqual(self.store.clear_proposals(), 1)
+        replay = self.store.apply_batch(ops, base_revision=0, request_id="batch-1", summary="Direct")
+        self.assertEqual(replay, dict(receipt, replayed=True))
+        with self.assertRaises(DomainError) as caught:
+            self.store.apply_batch(ops, base_revision=1, request_id="batch-1", summary="Direct")
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(len(self.store.snapshot()["tickets"]), 1)
+
     def test_deleted_and_recreated_note_cannot_receive_old_proposal(self):
         self.note("n-again")
         key = self.submit([dict(op="note_update", note_id="n-again", fields=dict(body="old draft"))])["id"]

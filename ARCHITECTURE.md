@@ -91,6 +91,13 @@ Approval checks preconditions, validates amendments, resolves pins again and
 commits the graph and decision together. For exact version checks, retries and
 result keys, see the [MCP reference](MCP.md#submission-review-and-conflicts).
 
+The CLI `apply` command is a trusted local write path, not an MCP tool.
+`Store.apply_batch` checks the request ID and graph revision, then commits the
+batch and an `applied` proposal row with source `cli` in one transaction. The
+row holds the receipt for retries, needs no schema or archive change, survives
+clearing decided proposals, and the review panel labels it as an unreviewed
+direct write.
+
 ## Portable Markdown and YAML
 
 `markdown_io.py` powers `edit`, offline workspace exchange and incremental

@@ -82,6 +82,18 @@ def _args(argv):
     new.add_argument("--note", metavar="NOTE_ID")
     new.add_argument("--kind", choices=NOTE_KINDS)
     commands.add_parser("done", help="mark a ticket done").add_argument("ticket_id", type=int)
+    batch = commands.add_parser("apply", help="apply a JSON batch of operations in one transaction")
+    batch.add_argument("file", metavar="FILE", help="JSON array of operations, or - for standard input")
+    batch.add_argument("--revision", type=int, required=True, help="expected current graph revision")
+    batch.add_argument("--request-id", required=True, metavar="KEY", help="workspace-unique key for safe retries")
+    batch.add_argument("--summary", required=True)
+    graphs = commands.add_parser("graph", help="list or create graphs in the workspace")
+    graph_actions = graphs.add_subparsers(dest="action", required=True)
+    graph_new = graph_actions.add_parser("new")
+    graph_new.add_argument("name", metavar="NAME")
+    graph_new.add_argument("--id", dest="graph_id", metavar="ID")
+    for cmd in (batch, graph_actions.add_parser("ls"), graph_new):
+        cmd.add_argument("--json", action="store_true")
     edit = commands.add_parser("edit", help="edit Markdown in a local editor")
     edit.add_argument("target")
     edit.add_argument("--editor", metavar="CMD")
@@ -94,7 +106,10 @@ def _args(argv):
     commands.add_parser("demo", help="serve a disposable example").add_argument("--port", type=int, default=8791)
     if not rest or (rest[0].startswith("-") and rest[0] not in ("--help", "-h")):
         rest.insert(0, "serve")
-    return parser.parse_args(rest, namespace=settings)
+    args = parser.parse_args(rest, namespace=settings)
+    if args.command == "graph" and args.graph is not None:
+        parser.error("graph commands act on the whole workspace; omit --graph")
+    return args
 
 
 def _repos(args):
@@ -193,6 +208,56 @@ def _print(value):
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
+def _graph(store, args):
+    if args.action == "new":
+        graph = store.create_graph(args.name, args.graph_id)
+        if args.json:
+            _print(graph)
+        else:
+            print(f"{graph['id']}\t{graph['name']}")
+        return
+    rows = store.graph_summaries()
+    if args.json:
+        _print(rows)
+    else:
+        for row in rows:
+            print("\t".join(str(row[k]) for k in ("id", "revision", "ticket_count", "note_count",
+                                                   "pending_proposals", "name")))
+
+
+def _apply(store, graph, args):
+    if args.file == "-":
+        if hasattr(sys.stdin, "reconfigure"):
+            sys.stdin.reconfigure(encoding="utf-8-sig")
+        text = sys.stdin.read()
+    else:
+        text = Path(args.file).read_text(encoding="utf-8-sig")
+    try:
+        operations = json.loads(text)
+    except ValueError as exc:
+        raise DomainError(f"Invalid JSON batch: {exc}") from exc
+    if not isinstance(operations, list):
+        raise DomainError("Expected a JSON array of operations")
+    receipt = store.apply_batch(operations, graph_id=graph, base_revision=args.revision,
+                                request_id=args.request_id, summary=args.summary)
+    if receipt["replayed"] and store.mirror is not None:
+        # A retry after a failed archive publish republishes without writing the graph again.
+        store.mirror.sync()
+    receipt["mirror"] = store.mirror_status()
+    if args.json:
+        _print(receipt)
+    else:
+        print(f"{receipt['graph_id']}\trevision {receipt['revision']}\t{receipt['request_id']}"
+              + ("\treplayed" if receipt["replayed"] else ""))
+        for temp, real in receipt["created"].items():
+            print(f"{temp}\t{real}")
+    if receipt["mirror"]["state"] in ("error", "diverged"):
+        print(f"Batch committed, but the mirror is {receipt['mirror']['state']}: {receipt['mirror']['error']}. "
+              "Fix the mirror, then retry with the same --request-id.", file=sys.stderr)
+        return 3
+    return 0
+
+
 def _anchor(store, graph, args):
     if args.action in ("ls", "suggest"):
         if args.action == "suggest":
@@ -257,10 +322,14 @@ def main(argv=None) -> int:
             _serve(path, roots, "0.0.0.0" if args.listen else args.host, args.port, args.reload, mirror=mirror)
             return 0
         store = Store(path, GitTruth(roots))
-        if mirror is not None and command in ("mcp", "anchor", "new", "done", "edit"):
+        if mirror is not None and command in ("mcp", "anchor", "new", "done", "edit", "apply", "graph"):
             store.attach_mirror(MirrorManager(store, mirror, mode="sync"))
         if command == "mcp":
             run_stdio(store)
+        elif command == "apply":
+            return _apply(store, graph, args)
+        elif command == "graph":
+            _graph(store, args)
         elif command == "anchor":
             _anchor(store, graph, args)
         elif command == "new":

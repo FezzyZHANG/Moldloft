@@ -119,6 +119,37 @@ moldloft edit n-window
   `VISUAL` or `EDITOR` in order of precedence. The fallback is `notepad` on
   Windows or `vi` elsewhere. A failed edit prints the retained draft's path.
 
+### Manage graphs and apply batches from the CLI
+
+```shell
+moldloft graph ls --json
+moldloft graph new "Study A" --id study-a --json
+moldloft --graph study-a apply batch.json --revision 0 --request-id batch-1 --summary "Plan the baseline" --json
+```
+
+- `graph ls` and `graph new NAME [--id ID]` act on the whole workspace and
+  reject `--graph`. Graph names are unique regardless of ASCII case. A new ID
+  uses 1–64 ASCII letters, digits, `.`, `_` or `-` and starts with a letter or
+  digit; without `--id` the store generates one. A duplicate ID or name fails
+  without changing the existing graph.
+- `apply FILE` reads a JSON array of [proposal operations](MCP.md#proposal-operations)
+  (`-` reads standard input) and commits it in one transaction when
+  `--revision` matches the graph's current revision. `new:*` IDs link items
+  created in the same batch. The receipt maps them to real IDs and reports the
+  mirror state.
+- `--request-id` is unique across the workspace, shared with MCP proposals.
+  Repeating the same request with the same input returns the original receipt
+  with `"replayed": true`, even after the graph has moved on. Any other reuse
+  fails. A failed batch writes nothing and leaves the request ID unused.
+- Each batch is stored as an `applied` proposal row with source `cli`. It is
+  not a review: the workbench shows it as **CLI 直接写入** at
+  `/?graph=ID&item=proposal:PROPOSAL_ID`, and MCP `get_proposal` can read it.
+  Clearing decided proposals keeps these rows, because they hold the audit
+  trail and the retry receipts; deleting the graph removes them.
+- Exit status is `0` on success, `1` when nothing was committed and `3` when
+  the batch committed but the mirror failed. After fixing the mirror, repeat
+  the same command to republish it without writing the graph again.
+
 In the browser, **Ctrl/Cmd+K** finds items and commands. Leaving the inspector
 or pressing **Ctrl/Cmd+S** saves the draft after IME composition finishes. A
 failed save or version conflict keeps the draft visible.
@@ -191,7 +222,8 @@ Export includes every graph by default. Use `moldloft --graph ID export DIR`
 for one graph. Adding `--all-graphs` overrides that selection. The archive
 contains UTF-8 Markdown, YAML relationships and a manifest. Publishing skips
 unchanged files and replaces `manifest.yaml` last. Pass `--mirror DIR` (or set
-`MOLDLOFT_MIRROR`) on `serve`, `mcp`, `new`, `done`, `edit` or `anchor` to keep
+`MOLDLOFT_MIRROR`) on `serve`, `mcp`, `new`, `done`, `edit`, `anchor`, `apply`
+or `graph new` to keep
 an archive directory updated automatically after committed writes while guarding
 against silently overwriting an archive whose manifest is ahead of or diverged
 from the live database. Import validates

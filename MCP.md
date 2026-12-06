@@ -170,6 +170,9 @@ anchors. They perform an `anchor_update` directly.
    operations (including order), base revision, graph, summary, rationale and
    source (`mcp` for this tool) returns the existing receipt with its current
    status, even after a decision. Reuse with a different payload conflicts.
+   The local CLI `apply` command shares this namespace. Its batches are
+   committed without review and stored as `applied` rows with source `cli`;
+   `get_proposal` can read them. MCP itself still cannot write directly.
    The store trims proposal summary, rationale and request ID and imposes no
    per-field character cap on those strings. The HTTP server rejects a declared
    `Content-Length` above 1,000,000 bytes.

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **CLI graphs.** `graph ls` lists workspace graphs and `graph new NAME [--id ID]`
+  creates one. New graph IDs must be 1–64 URL- and path-safe ASCII characters.
+  Duplicate IDs and names report a readable conflict.
+- **CLI batches.** `apply FILE` commits a JSON batch of proposal operations in
+  one transaction against an expected graph revision. A workspace-unique
+  request ID makes retries return the original receipt. Each batch is recorded
+  as an `applied` proposal row with source `cli`, which the review panel labels
+  as an unreviewed direct write and that clearing decided proposals keeps.
+  Exit status `3` means the batch committed but the mirror failed; repeating
+  the command republishes the mirror.
+- Recorded applied changes map temporary IDs only in identities and reference
+  fields. A title or other text that equals a temporary ID stays literal.
+- Test fixtures resolve temporary paths, so configuration tests pass on macOS.
+
 ## 0.3.0a1 — Moldloft v2 (`refactor/v2-clean`)
 
 - The OpenAPI document and distribution metadata read the release version from

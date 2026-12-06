@@ -63,7 +63,9 @@ export class Review {
   }
 
   build() {
-    const {summary, rationale, operations} = this.proposal;
+    const {summary, rationale, operations, source} = this.proposal;
+    // CLI batches are applied directly; their rows record the write, not a human approval.
+    this.direct = source === 'cli';
     this.amendments = operations.map((op, index) => {
       const text = Object.entries(op.fields || op.anchor || {})
         .filter(([key, value]) => amendable.has(key) && typeof value === 'string');
@@ -96,8 +98,9 @@ export class Review {
     this.record = element('section', {className: 'inspector-section', hidden: ''});
     this.root.replaceChildren(
       element('div', {className: 'inspector-heading'},
-        element('h2', {text: '审核提案'}), this.status),
-      element('h3', {text: summary}), element('p', {className: 'proposal-rationale', text: rationale}),
+        element('h2', {text: this.direct ? 'CLI 直接写入' : '审核提案'}), this.status),
+      element('h3', {text: summary}),
+      ...rationale ? [element('p', {className: 'proposal-rationale', text: rationale})] : [],
       this.reason, button('重新检查适用性', () => void this.refresh()),
       element('section', {className: 'inspector-section'}, this.changesHeading, this.changes),
       this.proposedSection,
@@ -128,7 +131,7 @@ export class Review {
       '当前不可应用' : stateNames[proposal.status];
     this.status.className = `badge ${proposal.applicable ? 'fresh' : ''}`;
     this.reason.textContent = proposal.reason || (proposal.applicable ? '当前版本可应用' : '');
-    const amended = proposal.status === 'applied' && Array.isArray(proposal.proposed_changes)
+    const amended = !this.direct && proposal.status === 'applied' && Array.isArray(proposal.proposed_changes)
       && Array.isArray(proposal.applied_changes)
       && JSON.stringify(proposal.proposed_changes) !== JSON.stringify(proposal.applied_changes);
     this.changesHeading.textContent = proposal.status === 'applied' ? '实际应用变更' : '提案变更';
@@ -137,8 +140,9 @@ export class Review {
     if (amended) this.renderChangeList(this.proposedChanges, proposal.proposed_changes);
     this.decision.hidden = proposal.status !== 'pending';
     this.record.hidden = proposal.status === 'pending';
-    this.record.replaceChildren(element('h3', {text: '审核决定'}),
-      element('p', {text: proposal.decision_note || stateNames[proposal.status]}));
+    this.record.replaceChildren(...this.direct ? [element('h3', {text: '执行记录'}),
+      element('p', {text: '未经人审：由本机 CLI 直接写入（source: cli）。'})] : [element('h3', {text: '审核决定'}),
+      element('p', {text: proposal.decision_note || stateNames[proposal.status]})]);
     this.updateButtons();
   }
 
