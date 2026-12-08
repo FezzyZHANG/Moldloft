@@ -57,7 +57,8 @@ Shared options may go before or after the command. Database and repository-file
 flags take precedence over their environment variables. The database defaults
 to `%LOCALAPPDATA%\Moldloft\moldloft.db` on Windows (falling back to
 `~/AppData/Local/Moldloft/moldloft.db`) and `~/.local/share/moldloft/moldloft.db`
-elsewhere. For example, save this mapping as `repos.json`, substituting your
+elsewhere. When a command falls back to this default, it prints an `info:` line
+to standard error naming the database, so a missing workspace binding is not silent. For example, save this mapping as `repos.json`, substituting your
 checkout paths.
 
 ```json

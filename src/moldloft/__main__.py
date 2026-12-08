@@ -313,6 +313,10 @@ def main(argv=None) -> int:
             _demo(args.port)
             return 0
         path = resolve_db_path(args.db)
+        if args.db is None and not os.environ.get("MOLDLOFT_DB"):
+            source = "MOLDLOFT_ENV_FILE does not set MOLDLOFT_DB" if os.environ.get("MOLDLOFT_ENV_FILE") else \
+                "no --db, MOLDLOFT_DB or MOLDLOFT_ENV_FILE"
+            print(f"info: {source}; using the default database {path}", file=sys.stderr)
         if command == "import":
             _print(import_workspace(path, args.directory, replace=args.replace))
             return 0

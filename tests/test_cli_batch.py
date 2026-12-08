@@ -460,3 +460,28 @@ class ApplyVisibilityTests(CliCase):
         pending = client.get("/api/graphs/default/proposals").json()["proposals"]
         self.assertEqual([(p["id"], p["source"], p["status"]) for p in pending], [(queued["id"], "mcp", "pending")])
         self.assertEqual(client.get("/api/graphs/default").json()["pending_proposals"], 1)
+
+
+class DefaultDatabaseNoticeTests(CliCase):
+    def notice(self, *args, env=()):
+        stderr = StringIO()
+        with patch.dict(os.environ, dict(env)), redirect_stdout(StringIO()), redirect_stderr(stderr):
+            self.assertEqual(main([str(a) for a in args]), 0)
+        return stderr.getvalue()
+
+    def test_explicit_database_is_silent(self):
+        self.assertEqual(self.notice("ls"), "")
+        os.environ.pop("MOLDLOFT_DB")
+        self.assertEqual(self.notice("--db", self.store.db_path, "ls"), "")
+
+    def test_fallback_to_the_default_database_is_reported(self):
+        os.environ.pop("MOLDLOFT_DB")
+        default = self.root / "default.db"
+        with patch("moldloft.config.default_db_path", return_value=default):
+            message = self.notice("ls")
+            self.assertIn("no --db, MOLDLOFT_DB or MOLDLOFT_ENV_FILE", message)
+            self.assertIn(str(default.resolve()), message)
+            env_file = self.root / "workspace.env"
+            env_file.write_text("MOLDLOFT_BIND_HOST=127.0.0.1\n", encoding="utf-8")
+            message = self.notice("ls", env={"MOLDLOFT_ENV_FILE": str(env_file)})
+            self.assertIn("MOLDLOFT_ENV_FILE does not set MOLDLOFT_DB", message)
