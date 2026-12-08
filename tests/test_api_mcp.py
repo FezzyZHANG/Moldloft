@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from moldloft import __version__
 from moldloft.app import _events, create_app
+from moldloft.errors import DomainError
 from moldloft.mcp_server import MAX_BYTES
 from tests import StoreCase
 
@@ -44,6 +45,16 @@ class ApiTests(StoreCase):
 
     def test_openapi_reports_package_version(self):
         self.assertEqual(self.api("GET", "/openapi.json")["info"]["version"], __version__)
+
+    def test_ui_settings_report_the_input_mode(self):
+        self.assertEqual(self.api("GET", "/api/ui"), {"input": "auto"})
+        with patch.dict(os.environ, {"MOLDLOFT_INPUT": "touch"}):
+            self.assertEqual(TestClient(create_app(self.store.db_path), base_url="http://localhost:8787")
+                             .get("/api/ui").json(), {"input": "touch"})
+        app = create_app(self.store.db_path, input_mode="mouse")
+        self.assertEqual(TestClient(app, base_url="http://localhost:8787").get("/api/ui").json(), {"input": "mouse"})
+        with self.assertRaises(DomainError):
+            create_app(self.store.db_path, input_mode="stylus")
 
     def test_graph_and_item_routes(self):
         other = "/api/graphs/other"
@@ -90,6 +101,13 @@ class ApiTests(StoreCase):
                 self.assertEqual(r.headers["cache-control"], "no-store")
                 self.assertEqual(r.headers["referrer-policy"], "same-origin")
                 self.assertEqual(r.headers["x-content-type-options"], "nosniff")
+        for path in ("/", "/static/main.js", "/static/app.css"):
+            with self.subTest(path=path):
+                r = self.client.get(path)
+                self.assertEqual(r.headers["cache-control"], "no-cache")
+                if path.startswith("/static/"):
+                    revalidated = self.client.get(path, headers={"If-None-Match": r.headers["etag"]})
+                    self.assertEqual(revalidated.status_code, 304)
         self.api("POST", "/api/graphs", {"name": "Same origin"}, headers={"Origin": "http://localhost:8787"})
         with patch.object(self.app.state.store, "snapshot", side_effect=sqlite3.OperationalError("busy")):
             self.api("GET", self.graph, expected=503)

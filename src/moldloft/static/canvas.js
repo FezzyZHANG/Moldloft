@@ -1,4 +1,5 @@
 import {computeLayout} from './compact-layered.js';
+import {PointerGestures} from './gestures.js';
 import {byId, relationLabels} from './ui.js';
 import {wrapText} from './text-layout.js';
 
@@ -94,7 +95,40 @@ export class Canvas {
     this.positions = new Map();
     this.cards = new Map();
     this.routes = [];
+    this.inputMode = 'auto';
+    this.selected = null;
+    this.gestures = new PointerGestures({
+      pan: (dx, dy) => this.pan(dx, dy),
+      zoom: (factor, x, y) => this.zoom(factor, x, y),
+      doubleTap: () => this.fit(),
+      dragStarted: () => {
+        this.suppressClick = true;
+        this.svg.classList.add('panning');
+      },
+    });
     this.bind();
+  }
+
+  setInputMode(mode) {
+    this.inputMode = mode;
+    this.highlight(this.pinned());
+  }
+
+  // Touch and pen drive the gesture recognizer unless the server runs with `--input mouse`.
+  touchGesture(event) {
+    return this.inputMode !== 'mouse' && event.pointerType !== 'mouse';
+  }
+
+  // Neighbors of the selected node stay highlighted, except in mouse mode (hover only).
+  // A selection that is not drawn (collapsed, filtered, a proposal) pins nothing.
+  pinned() {
+    return this.inputMode !== 'mouse' && this.cards.has(this.selected) ? this.selected : null;
+  }
+
+  sample(event) {
+    const rect = this.svg.getBoundingClientRect();
+    return {id: event.pointerId, x: event.clientX - rect.left, y: event.clientY - rect.top, t: event.timeStamp,
+      onItem: !!event.target.closest?.('[data-node], .edge')};
   }
 
   bind() {
@@ -108,10 +142,26 @@ export class Canvas {
 
     this.svg.addEventListener('wheel', event => {
       event.preventDefault();
+      if (this.inputMode === 'touch' && !event.ctrlKey) {
+        const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.size?.h || 1 : 1;
+        this.pan(-event.deltaX * scale, -event.deltaY * scale);
+        return;
+      }
       const rect = this.svg.getBoundingClientRect();
       this.zoom(Math.exp(-event.deltaY * 0.0015), event.clientX - rect.left, event.clientY - rect.top);
     }, {passive: false});
+    this.svg.addEventListener('click', event => {
+      if (!this.suppressClick) return;
+      this.suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
     this.svg.addEventListener('pointerdown', event => {
+      if (this.touchGesture(event)) {
+        if (!this.gestures.active) this.suppressClick = false;
+        this.gestures.down(this.sample(event));
+        return;
+      }
       if (event.button !== 0 || event.target.closest('[data-node], .edge')) return;
       this.svg.focus({preventScroll: true});
       this.svg.setPointerCapture(event.pointerId);
@@ -122,11 +172,26 @@ export class Canvas {
       if (!event.target.closest('[data-node], .edge')) this.fit();
     });
     this.svg.addEventListener('pointermove', event => {
+      if (this.touchGesture(event)) {
+        if (!this.gestures.move(this.sample(event))) return;
+        // Capture only once the gesture is a drag, so a plain tap still clicks its card.
+        if (!this.svg.hasPointerCapture(event.pointerId)) this.svg.setPointerCapture(event.pointerId);
+        return;
+      }
       if (this.drag?.id !== event.pointerId) return;
       this.pan(event.clientX - this.drag.x, event.clientY - this.drag.y);
       Object.assign(this.drag, {x: event.clientX, y: event.clientY});
     });
-    this.svg.addEventListener('lostpointercapture', () => {
+    const release = event => {
+      if (!this.touchGesture(event)) return;
+      if (event.type === 'pointercancel') this.gestures.cancel(this.sample(event));
+      else this.gestures.up(this.sample(event));
+      if (!this.gestures.active) this.svg.classList.remove('panning');
+    };
+    this.svg.addEventListener('pointerup', release);
+    this.svg.addEventListener('pointercancel', release);
+    this.svg.addEventListener('lostpointercapture', event => {
+      if (this.touchGesture(event)) return;
       this.drag = null;
       this.svg.classList.remove('panning');
     });
@@ -268,6 +333,7 @@ export class Canvas {
     this.routes = [];
     this.positions = new Map();
     this.layout = layout;
+    this.selected = selected;
     this.svg.classList.toggle('connecting', !!connect);
     this.svg.setAttribute('aria-busy', 'false');
 
@@ -331,6 +397,7 @@ export class Canvas {
     }
     this.edgeDefs.replaceChildren(...gradients);
     this.layer.replaceChildren(containers, edges, cards);
+    this.highlight(this.pinned());
     const next = this.positions.get(selected);
     if (this.fitPending) this.fit();
     else if (old && next) this.pan((old.x - next.x) * this.camera.k, (old.y - next.y) * this.camera.k);
@@ -386,8 +453,10 @@ export class Canvas {
     if (hasChildren) {
       const control = svg('g', {class: 'node-toggle', transform: `translate(${width - 29} 8)`,
         tabindex: 0, role: 'button', 'aria-label': collapsed ? '展开' : '折叠', 'aria-expanded': !collapsed});
-      control.append(svg('rect', {width: 21, height: 21}), svg('text', {x: 10.5, y: 15, 'text-anchor': 'middle'},
-        collapsed ? '+' : '−'));
+      // The transparent hit circle grows with --touch-toggle-hit on touch screens (see app.css).
+      control.append(svg('circle', {class: 'node-toggle-hit', cx: 10.5, cy: 10.5}),
+        svg('rect', {width: 21, height: 21}), svg('text', {x: 10.5, y: 15, 'text-anchor': 'middle'},
+          collapsed ? '+' : '−'));
       control.addEventListener('click', event => { event.stopPropagation(); toggle(); });
       control.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -405,8 +474,10 @@ export class Canvas {
         activate();
       }
     });
-    card.addEventListener('pointerenter', () => this.highlight(node.id));
-    card.addEventListener('pointerleave', () => this.highlight(null));
+    // Touch fires enter/leave around every tap; only hovering pointers preview neighbors.
+    const hovering = event => this.inputMode === 'mouse' || event.pointerType !== 'touch';
+    card.addEventListener('pointerenter', event => { if (hovering(event)) this.highlight(node.id); });
+    card.addEventListener('pointerleave', event => { if (hovering(event)) this.highlight(this.pinned()); });
     return card;
   }
 

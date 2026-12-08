@@ -123,3 +123,27 @@ test('PaneLayout supports pointer dragging, dblclick reset, toggles, and keyboar
   assert.equal(workspace.classList.contains('right-collapsed'), true);
   assert.equal(rightToggle.getAttribute('aria-pressed'), 'false');
 });
+
+test('a touch double tap on a splitter resets its width', t => {
+  const win = new EventTarget();
+  win.innerWidth = 1400;
+  globalThis.window = win;
+  globalThis.document = {body: new MockElement()};
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const workspace = new MockElement(1400);
+  const leftSplit = new MockElement();
+  new PaneLayout(workspace, {leftSplit, storage: memoryStorage()});
+  const touch = (type, clientX, timeStamp) => {
+    const event = new MockEvent(type, {button: 0, pointerId: 1, pointerType: 'touch', clientX, clientY: 0});
+    Object.defineProperty(event, 'timeStamp', {value: timeStamp});
+    leftSplit.dispatchEvent(event);
+  };
+  touch('pointerdown', 250, 0);
+  touch('pointermove', 330, 10);
+  touch('pointerup', 330, 20);
+  assert.equal(workspace.style.getPropertyValue('--left-w'), '330px');
+  touch('pointerdown', 330, 1000);
+  touch('pointerup', 330, 1010);
+  touch('pointerdown', 332, 1200);
+  assert.equal(workspace.style.getPropertyValue('--left-w'), '250px');
+});

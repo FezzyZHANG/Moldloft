@@ -187,6 +187,20 @@ class CliTests(StoreCase):
             self.invoke("--listen", "--port", 8800, "--reload", raw=True)
             self.assertTrue(run.call_args.kwargs["reload"])
             self.assertEqual(run.call_args.kwargs["host"], "0.0.0.0")
+        modes = []
+        observe = lambda *args, **kwargs: modes.append(os.environ.get("MOLDLOFT_INPUT"))
+        with patch("moldloft.__main__.uvicorn.run", side_effect=observe):
+            self.invoke("serve", raw=True)
+            self.invoke("serve", "--input", "touch", raw=True)
+            with patch.dict(os.environ, {"MOLDLOFT_INPUT": "touch"}):
+                self.invoke("serve", raw=True)
+                self.invoke("serve", "--input", "mouse", raw=True)
+                self.assertEqual(os.environ["MOLDLOFT_INPUT"], "touch")
+        self.assertEqual(modes, ["auto", "touch", "touch", "mouse"])
+        self.assertNotIn("MOLDLOFT_INPUT", os.environ)
+        with redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit):
+            main(["serve", "--input", "stylus"])
+        self.assertIn("invalid choice", err.getvalue())
         with patch("moldloft.__main__.run_stdio") as stdio:
             self.invoke("mcp", raw=True)
             self.assertEqual(stdio.call_args.args[0].db_path, self.store.db_path)

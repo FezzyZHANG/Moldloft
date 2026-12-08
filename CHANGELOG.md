@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Touch input.** `serve --input auto|mouse|touch` (or `MOLDLOFT_INPUT`)
+  selects pointer handling, reported to the page by `GET /api/ui`. In `auto`
+  and `touch` the canvas pans with one finger (also from a card or edge),
+  pinches to zoom and fits on a background double tap; splitters reset on a
+  double tap; the selected card keeps its neighbor highlight; finger presses no
+  longer leave hover styles stuck. `touch` also pans on two-finger scroll and
+  always enlarges hit targets, which `auto` does only on coarse pointers.
+  `mouse` keeps the previous behavior.
+- The workbench page and `/static/` files are served with `Cache-Control:
+  no-cache`, so browsers revalidate them (a 304 when unchanged) and never run
+  stale modules after an upgrade.
 - **CLI graphs.** `graph ls` lists workspace graphs and `graph new NAME [--id ID]`
   creates one. New graph IDs must be 1–64 URL- and path-safe ASCII characters.
   Duplicate IDs and names report a readable conflict.

@@ -14,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from . import __version__
-from .config import host_allowed, resolve_allowed_hosts, resolve_mirror_path, resolve_repo_configs
+from .config import (host_allowed, resolve_allowed_hosts, resolve_input_mode, resolve_mirror_path,
+                     resolve_repo_configs)
 from .errors import DomainError
 from .git_truth import GitTruth
 from .mcp_server import create_mcp
@@ -121,8 +122,10 @@ async def _events(store, graph_id, request):
             await asyncio.to_thread(wake.wait, 1)
 
 
-def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None, mirror_debounce_s=0.3) -> FastAPI:
+def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None, mirror_debounce_s=0.3,
+               input_mode=None) -> FastAPI:
     authority_hosts = resolve_allowed_hosts(allowed_hosts)
+    ui = {"input": resolve_input_mode(input_mode)}
 
     @asynccontextmanager
     async def lifespan(app):
@@ -173,6 +176,9 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None,
         response.headers["Referrer-Policy"] = "same-origin"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        elif request.url.path == "/" or request.url.path.startswith("/static/"):
+            # Revalidate the workbench on every load (a cheap 304 via ETag) so upgrades never run stale modules.
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     @app.exception_handler(DomainError)
@@ -190,6 +196,10 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None,
         return FileResponse(STATIC / "index.html")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/api/ui")
+    def ui_settings():
+        return ui
 
     @app.get("/api/graphs")
     def graphs():

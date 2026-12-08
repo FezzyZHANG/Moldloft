@@ -73,16 +73,44 @@ marker. Hover turns the line and marker to `--attn`. Removed edges keep `--dange
 on hover.
 Markers use a 10 × 10 viewBox, a 7 × 7 marker size and reference point (9, 5).
 They appear on terminal route sections. Open markers use a 1.85-unit stroke
-with round caps and joins. A transparent 12-unit stroke gives
-every edge a continuous click target. Clicking a dependency selects its
+with round caps and joins. A transparent 12-unit stroke (24 with touch
+targets) gives every edge a continuous click target. Clicking a dependency selects its
 blocked ticket. Clicking a note link selects its source note. A bundled edge
 uses the first underlying relation. Hovering a card highlights adjacent edges
-at width 3.2 (5.8 for `supports`) and dims other edges to opacity 0.23.
+at width 3.2 (5.8 for `supports`) and dims other edges to opacity 0.23. Outside
+`mouse` input mode the selected card keeps that highlight while nothing is hovered.
 
 Drag empty canvas to pan, scroll to zoom about the pointer, or double-click
 empty canvas to fit. Revealing a card below 0.55× zoom centers it at 0.85×.
 At higher zoom, reveal recenters only when the card center falls outside the
 viewport's 24 px inset.
+
+## Touch input
+
+`moldloft serve --input MODE` (or `MOLDLOFT_INPUT`) sets `html[data-input]`
+from `GET /api/ui`.
+
+| Mode | Canvas gestures | Wheel without Ctrl | Touch targets | Selection highlight |
+| --- | --- | --- | --- | --- |
+| `auto` (default) | touch and pen | zoom | when `(any-pointer: coarse)` | yes |
+| `touch` | touch and pen | pan | always | yes |
+| `mouse` | none | zoom | never | no |
+
+[`PointerGestures`](src/moldloft/static/gestures.js) turns a one-finger drag
+into a pan once it moves more than `tapSlop`, even when it starts on a card or
+edge, and the click that would follow is dropped. Two fingers pinch about their
+midpoint and pan with it; lifting one continues the pan. Two background taps
+within `doubleTapMs` and `doubleTapSlop` fit the canvas, and two taps on a
+splitter reset it. `TOUCH_DEFAULTS` holds 8 px, 300 ms and 24 px.
+In `touch` mode a line-mode wheel delta counts as 16 px and a page delta as one
+canvas height.
+
+Touch targets come from CSS variables: `--touch-target` 44 px minimum height
+for buttons, fields, summaries, toggles, list items and palette options;
+`--touch-edge-hit` 24 px; `--touch-toggle-hit` a 40 px circle behind the
+collapse control; `--touch-splitter-hit` 10 px on each side of a splitter.
+After a finger press, `html.touch-active` suppresses `:hover` styles so they do
+not stick; a mouse or pen press clears it.
 
 ## Panes and sidebar
 

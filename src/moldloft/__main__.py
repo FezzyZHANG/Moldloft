@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 
 import uvicorn
 
-from .config import load_env_file, RepoConfig, resolve_db_path, resolve_mirror_path, resolve_repo_configs
+from .config import (INPUT_MODES, load_env_file, RepoConfig, resolve_db_path, resolve_input_mode,
+                     resolve_mirror_path, resolve_repo_configs)
 from .errors import DomainError
 from .git_truth import GitTruth
 from .markdown_io import edit_in_editor, export_workspace, import_workspace
@@ -38,6 +39,8 @@ def _args(argv):
     serve.add_argument("--listen", action="store_true", help="bind to all interfaces")
     serve.add_argument("--port", type=int, default=8787)
     serve.add_argument("--reload", action="store_true")
+    serve.add_argument("--input", choices=INPUT_MODES,
+                       help="workbench pointer input mode (default: MOLDLOFT_INPUT or auto)")
     commands.add_parser("mcp", help="serve MCP over stdio")
     listing = commands.add_parser("ls", help="list tickets or notes")
     listing.add_argument("--notes", action="store_true")
@@ -122,13 +125,13 @@ def _repos(args):
     return resolve_repo_configs(roots, args.repos)
 
 
-def _serve(path, roots, host, port, reload=False, mirror=None):
+def _serve(path, roots, host, port, reload=False, mirror=None, input_mode="auto"):
     # Uvicorn's reload worker imports its factory in a new interpreter.
     with TemporaryDirectory() as temp:
         config = Path(temp) / "repos.json"
         config.write_text(json.dumps({k: dict(path=str(v.path), exclude=v.exclude) if v.exclude else str(v.path)
                                       for k, v in roots.items()}), encoding="utf-8")
-        env = dict(MOLDLOFT_DB=str(path), MOLDLOFT_REPOS=str(config))
+        env = dict(MOLDLOFT_DB=str(path), MOLDLOFT_REPOS=str(config), MOLDLOFT_INPUT=input_mode)
         if mirror is not None:
             env["MOLDLOFT_MIRROR"] = str(mirror)
         bind_entry = None
@@ -323,7 +326,8 @@ def main(argv=None) -> int:
         roots = _repos(args)
         mirror = resolve_mirror_path(args.mirror)
         if command == "serve":
-            _serve(path, roots, "0.0.0.0" if args.listen else args.host, args.port, args.reload, mirror=mirror)
+            _serve(path, roots, "0.0.0.0" if args.listen else args.host, args.port, args.reload, mirror=mirror,
+                   input_mode=resolve_input_mode(args.input))
             return 0
         store = Store(path, GitTruth(roots))
         if mirror is not None and command in ("mcp", "anchor", "new", "done", "edit", "apply", "graph"):

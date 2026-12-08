@@ -36,6 +36,7 @@ installed package. Running `moldloft` alone also starts `serve`.
 | `--listen` | Bind to `0.0.0.0`, overriding `--host`. LAN clients use the server's LAN address. |
 | `--port PORT` | Listen on this port. Default is 8787. |
 | `--reload` | Enable Uvicorn's development reloader. Default is off. |
+| `--input MODE` | Pointer input: `auto`, `mouse` or `touch`. Default is `MOLDLOFT_INPUT`, else `auto`. See [touch input](DESIGN.md#touch-input). |
 
 For LAN access (REST, workbench and MCP), set `MOLDLOFT_ALLOWED_HOSTS` (or
 `MOLDLOFT_MCP_ALLOWED_HOSTS`) to the comma-separated host and port values

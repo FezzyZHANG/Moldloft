@@ -1,4 +1,6 @@
 // Resizable and collapsible workbench sidebars; stores pure UI geometry only.
+import {doubleTapDetector} from './gestures.js';
+
 const STORAGE_KEY = 'moldloft.panes.v1';
 export const DEFAULTS = Object.freeze({left: 250, right: 360, leftCollapsed: false, rightCollapsed: false});
 export const LIMITS = Object.freeze({leftMin: 180, leftMax: 520, rightMin: 260, rightMax: 680, centerMin: 260});
@@ -95,9 +97,16 @@ export class PaneLayout {
   bindSplitter(handle, side) {
     if (!handle) return;
     let drag = null;
+    // Touch double taps do not reliably produce dblclick, so recognize them directly.
+    const doubleTap = doubleTapDetector();
     handle.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
       event.preventDefault();
+      if (event.pointerType === 'touch'
+          && doubleTap({x: event.clientX, y: event.clientY, t: event.timeStamp})) {
+        this.reset(side);
+        return;
+      }
       handle.setPointerCapture?.(event.pointerId);
       drag = {id: event.pointerId, startX: event.clientX, startWidth: this.state[side]};
       globalThis.document?.body?.classList.add('resizing');

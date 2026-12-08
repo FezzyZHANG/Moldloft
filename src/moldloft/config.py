@@ -50,6 +50,19 @@ def resolve_mirror_path(explicit=None) -> Path | None:
     return Path(text).expanduser().resolve()
 
 
+INPUT_MODES = ("auto", "mouse", "touch")
+
+
+def resolve_input_mode(explicit=None) -> str:
+    value = explicit if explicit is not None else os.environ.get("MOLDLOFT_INPUT")
+    mode = str(value).strip().lower() if value is not None else ""
+    if not mode:
+        return "auto"
+    if mode not in INPUT_MODES:
+        raise DomainError(f"Invalid input mode {value!r}; expected one of: {', '.join(INPUT_MODES)}")
+    return mode
+
+
 def _parse_authority(value: str) -> tuple[str, int | None] | None:
     if not isinstance(value, str):
         return None

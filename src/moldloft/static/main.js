@@ -259,8 +259,25 @@ window.addEventListener('popstate', () => run(async () => {
   }
 }));
 
+// `moldloft serve --input auto|mouse|touch` (or MOLDLOFT_INPUT) picks gestures and touch target sizes.
+async function applyInputMode() {
+  let mode = 'auto';
+  try {
+    const response = await fetch('/api/ui');
+    if (response.ok) mode = (await response.json()).input || mode;
+  } catch {}
+  document.documentElement.dataset.input = mode;
+  canvas.setInputMode(mode);
+}
+
+// Remember whether the last press was a finger so CSS can skip :hover styles that would stick.
+document.addEventListener('pointerdown', event => {
+  document.documentElement.classList.toggle('touch-active', event.pointerType === 'touch');
+}, true);
+
 renderHeader();
 void run(async () => {
+  await applyInputMode();
   const {graph, item} = readLocation();
   const graphs = await store.listGraphs();
   const id = graphs.some(candidate => candidate.id === graph) ? graph : 'default';

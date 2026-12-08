@@ -157,8 +157,8 @@ button {
   cursor: pointer;
 }
 
-button:hover:not(:disabled),
-select:hover:not(:disabled) {
+:where(html:not(.touch-active)) button:hover:not(:disabled),
+:where(html:not(.touch-active)) select:hover:not(:disabled) {
   background: var(--panel2);
 }
 
@@ -183,8 +183,8 @@ button.accent {
   box-shadow: 0 0 10px var(--attn-glow);
 }
 
-[data-theme="endfield"] button.accent:hover:not(:disabled),
-[data-theme="monokai"] button.accent:hover:not(:disabled) {
+[data-theme="endfield"]:where(:not(.touch-active)) button.accent:hover:not(:disabled),
+[data-theme="monokai"]:where(:not(.touch-active)) button.accent:hover:not(:disabled) {
   background: color-mix(in srgb, var(--attn) 85%, #fff);
 }
 
@@ -421,10 +421,10 @@ pre {
 .splitter::before {
   content: "";
   position: absolute;
-  inset: 0 -3px;
+  inset: 0 calc(-1 * var(--hit-splitter));
 }
 
-.splitter:hover,
+:where(html:not(.touch-active)) .splitter:hover,
 .splitter.dragging,
 .splitter:focus-visible {
   background: var(--brass);
@@ -771,6 +771,9 @@ body.resizing {
   height: 100%;
   cursor: grab;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #dag.panning {
@@ -838,7 +841,7 @@ body.resizing {
     drop-shadow(0 4px 8px rgba(0, 0, 0, .38));
 }
 
-.graph-node.is-ready:hover > .node-surface {
+:where(html:not(.touch-active)) .graph-node.is-ready:hover > .node-surface {
   filter: drop-shadow(6px 6px 0 var(--attn-glow)) drop-shadow(0 0 18px var(--attn-glow))
     drop-shadow(0 6px 12px rgba(0, 0, 0, .42));
 }
@@ -934,6 +937,11 @@ body.resizing {
   font-weight: 600;
 }
 
+.node-toggle-hit {
+  fill: transparent;
+  r: calc(var(--hit-toggle) / 2);
+}
+
 .node-toggle rect {
   fill: var(--ground);
   stroke: var(--node-border);
@@ -970,17 +978,17 @@ body.resizing {
   stroke-width: 2.5;
 }
 
-.edge:hover path.edge-main {
+:where(html:not(.touch-active)) .edge:hover path.edge-main {
   stroke: var(--attn);
   stroke-width: 3.2;
 }
 
 /* Older SVG renderers use a solid marker matching the endpoint or hover color. */
 @supports not (fill: context-stroke) {
-  .edge.requires:not(.removed):hover path.edge-main[marker-end] { marker-end: url(#arrow-requires-attn); }
-  .edge.supports:not(.removed):hover path.edge-main[marker-end] { marker-end: url(#arrow-supports-attn); }
-  .edge.assumes:not(.removed):hover path.edge-main[marker-end] { marker-end: url(#arrow-assumes-attn); }
-  .edge.challenges:not(.removed):hover path.edge-main[marker-end] { marker-end: url(#arrow-challenges-attn); }
+  :where(html:not(.touch-active)) .edge.requires:not(.removed):hover path.edge-main[marker-end] { marker-end: url(#arrow-requires-attn); }
+  :where(html:not(.touch-active)) .edge.supports:not(.removed):hover path.edge-main[marker-end] { marker-end: url(#arrow-supports-attn); }
+  :where(html:not(.touch-active)) .edge.assumes:not(.removed):hover path.edge-main[marker-end] { marker-end: url(#arrow-assumes-attn); }
+  :where(html:not(.touch-active)) .edge.challenges:not(.removed):hover path.edge-main[marker-end] { marker-end: url(#arrow-challenges-attn); }
 }
 
 .edge.assumes path.edge-main {
@@ -999,7 +1007,7 @@ body.resizing {
   pointer-events: none;
 }
 
-.edge.supports:hover path.edge-main {
+:where(html:not(.touch-active)) .edge.supports:hover path.edge-main {
   stroke-width: 5.8;
 }
 
@@ -1062,7 +1070,7 @@ body.resizing {
 .edge path.edge-hit {
   fill: none;
   stroke: transparent;
-  stroke-width: 12;
+  stroke-width: var(--hit-edge);
   stroke-dasharray: none;
   opacity: 1;
   pointer-events: stroke;
@@ -1263,7 +1271,7 @@ button.text-link {
   text-decoration: underline;
 }
 
-button.text-link:hover:not(:disabled) {
+:where(html:not(.touch-active)) button.text-link:hover:not(:disabled) {
   background: transparent;
   color: var(--attn);
 }
@@ -1525,7 +1533,7 @@ dialog form > div:not(.toolbar) > .field {
   overflow-wrap: anywhere;
 }
 
-.palette-option:hover {
+:where(html:not(.touch-active)) .palette-option:hover {
   background: var(--panel2);
 }
 
@@ -1600,4 +1608,44 @@ dialog form > div:not(.toolbar) > .field {
   #rightbar {
     border-top: 1px solid var(--rule);
   }
+}
+
+/* Touch input. `moldloft serve --input auto|mouse|touch` sets html[data-input]; the
+   touch sizes apply in touch mode, or in auto mode when any pointer is coarse. */
+:root {
+  --touch-target: 44px;
+  --touch-edge-hit: 24px;
+  --touch-toggle-hit: 40px;
+  --touch-splitter-hit: 10px;
+  --hit-control: auto;
+  --hit-edge: 12px;
+  --hit-toggle: 0px;
+  --hit-splitter: 3px;
+}
+
+html[data-input="touch"] {
+  --hit-control: var(--touch-target);
+  --hit-edge: var(--touch-edge-hit);
+  --hit-toggle: var(--touch-toggle-hit);
+  --hit-splitter: var(--touch-splitter-hit);
+}
+
+@media (any-pointer: coarse) {
+  html[data-input="auto"] {
+    --hit-control: var(--touch-target);
+    --hit-edge: var(--touch-edge-hit);
+    --hit-toggle: var(--touch-toggle-hit);
+    --hit-splitter: var(--touch-splitter-hit);
+  }
+}
+
+button,
+select,
+input:not([type="checkbox"]),
+summary,
+label.toggle,
+.legend label,
+.item-button,
+.palette-option {
+  min-height: var(--hit-control);
 }
