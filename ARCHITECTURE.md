@@ -42,13 +42,20 @@ references in parents, edges, links and anchors.
 | --- | --- |
 | Ticket containment | Each ticket has at most one parent in its graph. The reducer rejects cycles and propagates the root's group to descendants. |
 | Ticket dependency | `A → B` means B depends on A. The reducer checks this DAG independently. An open ticket is ready when all direct blockers are done. |
-| Note link | `assumes` starts at an assumption. `supports` and `challenges` start at evidence. `relates` accepts any note kind. Targets belong to the same graph. |
+| Note link | The reducer validates both endpoints against the completed batch, including links to new items. The [note types and link rules](MCP.md#ticket-and-note-fields) apply within one graph. |
 
 Snapshot enrichment derives blockers, readiness and review hints. Assumptions
-reach tickets through `assumes` links and downstream dependencies. Traversal
+reach tickets through `assumes`, supporting inferences and downstream dependencies. Traversal
 stops at off-graph notes and tracks visited items. An adopted assumption stores
 the SHA-256 of its title and body encoded as a compact UTF-8 JSON array.
 A changed digest or an unadopted premise raises a review hint.
+
+Claims and inferences use the existing note IDs, version checks, search index,
+Git anchors and archive format. An unsettled claim or inference also sends
+review hints along the paths that rely on it. The hints are computed from the
+current snapshot. They never change the authored state, a blocker or readiness.
+Each independent inference keeps its own inputs. A problem on one route calls
+for review of its conclusion even if another route still supports it.
 
 Direct ticket and note PATCH requests require the item's `version`. Changing a
 ticket's parent or group also requires the graph's `revision`. Deleting a ticket
@@ -140,6 +147,7 @@ when saving fails.
 | Modules under `static/` | Responsibility |
 | --- | --- |
 | `main.js`, `store.js` | Selection, URL navigation, API calls, graph snapshots and revision events |
+| `knowledge.js`, `view-transition.js` | Editing note links and animating projections through the full layout |
 | `sidebar.js`, `palette.js` | Graph navigation, lists, search and keyboard commands |
 | `panes.js`, `theme.js` | Pane sizes, visibility and theme preferences in browser local storage |
 | `layout.js`, `compact-layered.js`, `text-layout.js` | Graph projection, ELK layout and label wrapping |

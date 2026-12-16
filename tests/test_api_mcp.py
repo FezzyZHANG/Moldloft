@@ -181,6 +181,25 @@ class ApiTests(StoreCase):
         self.assertEqual(self.tool("get_proposal", proposal_id=second)["decision_note"], "Duplicate")
         self.assertEqual(self.api("POST", self.graph + "/proposals/clear", {"statuses": ["rejected"]}), {"cleared": 1})
 
+    def test_claim_and_inference_proposal_preserves_distinct_verification(self):
+        ops = [
+            dict(op="ticket_create", temp_id="new:test", fields=dict(title="Test")),
+            dict(op="note_create", id="n-path", fields=dict(kind="inference", title="论证",
+                 links=[dict(relation="supports", target_type="note", target_id="n-out")])),
+            dict(op="note_create", id="n-out", fields=dict(kind="claim", title="跨站结论",
+                 links=[dict(relation="tested_by", target_type="ticket", target_id="new:test")])),
+        ]
+        pid = self.tool("propose_changes", operations=ops, base_revision=0, summary="Research",
+                        rationale="Review")["proposal_id"]
+        self.assertEqual(self.api("GET", self.graph)["notes"], [])
+        self.api("POST", f"/api/proposals/{pid}/apply", {})
+        result = self.tool("get_item", target="n-out")["item"]
+        self.assertEqual(result["review_notes"], ["n-path"])
+        self.assertEqual(self.tool("get_ready_work")["tickets"][0]["review_notes"], [])
+        self.api("PATCH", self.graph + "/notes/n-path", dict(version=1, fields=dict(state="accepted")))
+        self.assertEqual(self.tool("get_item", target="n-out")["item"]["review_notes"], [])
+        self.assertEqual(self.tool("search", query="跨站结论")["results"][0]["item_id"], "n-out")
+
     def test_payload_budget_and_mcp_hosts(self):
         title, body = "Budget", "数" * 20000
         tid = self.ticket(title, description=body, tech_notes=body)

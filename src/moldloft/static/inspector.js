@@ -1,9 +1,10 @@
 import {AnchorPanel} from './anchors.js';
 import {AttentionSaver, ItemDraft} from './draft.js';
+import {addNoteLink, canLink, linksFrom, outgoingRelations, sameLink} from './knowledge.js';
 import {markdown} from './markdown.js';
 import {api, findItem, graphPath, readTarget, targetName} from './store.js';
-import {bindForm, button, byId, element, field, noteStates, options, priorities, relationLabels,
-  showDialog, statuses} from './ui.js';
+import {bindForm, button, byId, element, field, kindNames, noteKinds, noteStates, options, priorities,
+  relationLabels, showDialog, stateNames, statuses} from './ui.js';
 
 const ticketFields = ['title', 'description', 'tech_notes', 'status', 'priority', 'group_name', 'parent_id'];
 const noteFields = ['title', 'summary', 'body', 'kind', 'state', 'in_graph', 'links'];
@@ -86,8 +87,7 @@ export class Inspector {
     const row = findItem(graph, target);
     if (!row) return null;
     const item = {...row, revision: graph.revision};
-    if (target.type === 'note') item.links = graph.note_links.filter(link => link.source_note_id === row.id)
-      .map(({relation, target_type, target_id}) => ({relation, target_type, target_id}));
+    if (target.type === 'note') item.links = linksFrom(graph, row.id);
     return item;
   }
 
@@ -174,7 +174,7 @@ export class Inspector {
         this.text('group_name', 80), this.select('parent_id', [], select => select.value ? Number(select.value) : null)),
       this.markdownField('description'), this.markdownField('tech_notes'));
     } else {
-      const kind = this.select('kind', Object.keys(noteStates).map(value => [value, value]), select => {
+      const kind = this.select('kind', noteKinds, select => {
         this.draft.set('state', noteStates[select.value][0]);
         this.syncNoteStates(select.value);
         return select.value;
@@ -194,7 +194,10 @@ export class Inspector {
     this.controls.set(key, {node, read});
     node.addEventListener(node.matches('select, [type=checkbox]') ? 'change' : 'input', () => {
       this.draft.set(key, read(node));
-      if (key === 'kind') this.renderRelations();
+      if (key === 'kind') {
+        this.renderQuick();
+        this.renderRelations();
+      }
       if (key === 'parent_id') this.updateGroupControl();
     });
     if (toggle) return element('label', {className: 'toggle'}, node, fieldLabels[key]);
@@ -233,7 +236,16 @@ export class Inspector {
 
   syncNoteStates(kind) {
     const states = noteStates[kind];
-    options(this.controls.get('state').node, states.map(state => [state, state]), this.draft.values.state);
+    options(this.controls.get('state').node, states.map(state => [state, stateNames[state] + ' · ' + state]),
+      this.draft.values.state);
+    const prompts = {
+      claim: ['适用范围、条件和局限', '写下可检验的判断，以及什么结果会改变它。'],
+      inference: ['方法与前提', '说明如何从下面列出的依据得出或质疑命题。'],
+    };
+    const [summary, body] = prompts[kind] || ['', ''];
+    this.controls.get('summary').node.placeholder = summary;
+    this.controls.get('body').node.placeholder = body;
+    this.root.querySelector('.inspector-heading .item-id').textContent = kindNames[kind];
   }
 
   updateGroupControl() {
@@ -332,6 +344,9 @@ export class Inspector {
         options(this.moveControls.namedItem('target_graph_id'), choices);
         showDialog(byId('move-dialog'));
       })));
+    } else if (this.draft.values.kind === 'claim') {
+      actions.push(button('添加支持论证', () => this.actions.run(() => this.actions.create('note', 'inference', id))),
+        button('新建验证工单', () => this.actions.run(() => this.actions.create('ticket', 'note', id))));
     } else if (row.adoption_stale) {
       actions.push(button('重新采纳前提', this.runAfterSave(async () => {
         const item = this.current();
@@ -365,6 +380,33 @@ export class Inspector {
     showDialog(byId('dependency-dialog'));
   }
 
+  // Inputs live on their source notes, so save this draft first and guard
+  // the inverse edit with the graph revision, not the inference's version.
+  inferenceInput() {
+    const {graph} = this.store;
+    const id = this.target.id;
+    const relationOf = {evidence: 'supports', assumption: 'assumes', claim: 'assumes'};
+    const used = new Set(graph.note_links.filter(l => l.target_id === id &&
+      (l.relation === 'supports' || l.relation === 'assumes')).map(l => l.source_note_id));
+    const choices = graph.notes.filter(n => relationOf[n.kind] && !used.has(n.id) && n.in_graph)
+      .map(n => [n.id, kindNames[n.kind] + ' · ' + n.title + ' (' + n.id + ')']);
+    if (!choices.length) return element('p', {className: 'empty', text: '可从图谱中的证据、假设或命题添加依据'});
+    const source = options(element('select', {'aria-label': '论证依据'}), choices);
+    const add = button('添加依据', () => {
+      const key = source.value;
+      this.actions.run(() => this.actions.guard(async () => {
+        const current = this.store.graph;
+        const note = current.notes.find(n => n.id === key);
+        if (current.id !== graph.id || !note || !relationOf[note.kind]) throw new Error('依据已更新，请重新选择');
+        await this.store.mutate([addNoteLink(current, key, {
+          relation: relationOf[note.kind], target_type: 'note', target_id: id,
+        })]);
+        await this.store.refresh();
+      }));
+    });
+    return element('div', {className: 'input-editor'}, source, add);
+  }
+
   renderRelations() {
     if (!this.draft) return;
     const {target, store, relations} = this;
@@ -389,8 +431,6 @@ export class Inspector {
             await store.refresh();
           })));
       }
-      const item = this.current();
-      for (const note of item?.review_notes || []) rows.push(row('前提待复核', targetButton('note', note)));
     } else {
       const {links, kind} = this.draft.values;
       for (const [index, link] of links.entries()) {
@@ -399,31 +439,42 @@ export class Inspector {
           this.renderRelations();
         }));
       }
-      const allowed = kind === 'assumption' ? ['assumes', 'relates'] :
-        kind === 'evidence' ? ['supports', 'challenges', 'relates'] : ['relates'];
+      const allowed = outgoingRelations(kind);
       const relation = options(element('select', {'aria-label': '链接类型'}),
         allowed.map(key => [key, relationLabels[key]]));
-      const choices = [
-        ...graph.tickets.map(item => [String(item.id), `#${item.id} ${item.title}`]),
-        ...graph.notes.filter(item => item.id !== target.id).map(item => [item.id, `${item.id} ${item.title}`]),
-      ];
-      const other = options(element('select', {'aria-label': '链接目标'}), choices);
+      const other = element('select', {'aria-label': '链接目标'});
       const add = button('添加链接', () => {
         const {type, id} = readTarget(other.value);
         const link = {relation: relation.value, target_type: type, target_id: id};
-        if (this.draft.values.links.some(existing => existing.relation === link.relation &&
-            existing.target_type === type && existing.target_id === id)) return;
+        if (this.draft.values.links.some(existing => sameLink(existing, link))) return;
         this.draft.set('links', [...this.draft.values.links, link]);
         this.renderRelations();
-      }, {disabled: choices.length ? null : ''});
+      });
+      const updateTargets = () => {
+        const valid = (type, item) => item.id !== target.id && canLink(kind, relation.value, type, item.kind) &&
+          !links.some(link => link.relation === relation.value && link.target_id === item.id);
+        const choices = [
+          ...graph.tickets.filter(item => valid('ticket', item)).map(item => [String(item.id), `#${item.id} ${item.title}`]),
+          ...graph.notes.filter(item => valid('note', item)).map(item => [item.id, `${kindNames[item.kind]} · ${item.title} (${item.id})`]),
+        ];
+        options(other, choices.length ? choices : [['', '无可用目标']]);
+        other.disabled = add.disabled = !choices.length;
+      };
+      relation.addEventListener('change', updateTargets);
+      updateTargets();
       rows.push(element('li', {className: 'link-editor'}, relation, other, add));
     }
+    const reviews = (this.current()?.review_notes || []).map(note =>
+      row('依据待复核', targetButton('note', note)));
+    const inference = this.draft.values.kind === 'inference';
     const backlinks = graph.note_links.filter(link => link.target_type === target.type && link.target_id === target.id)
       .map(link => row(relationLabels[link.relation], targetButton('note', link.source_note_id)));
-    relations.replaceChildren(element('h3', {text: target.type === 'ticket' ? '依赖与前提' : '链接'}),
+    relations.replaceChildren(...(reviews.length ? [element('ul', {className: 'relations review-hints'}, ...reviews)] : []),
+      element('h3', {text: target.type === 'ticket' ? '依赖与前提' : inference ? '论证指向' : '链接'}),
       ...(rows.length ? [element('ul', {className: 'relations'}, ...rows)] :
         [element('p', {className: 'empty', text: '暂无连接'})]),
-      element('h3', {text: '反向链接'}),
+      element('h3', {text: inference ? '论证依据与反向链接' : '反向链接'}),
+      ...(inference ? [this.inferenceInput()] : []),
       ...(backlinks.length ? [element('ul', {className: 'relations'}, ...backlinks)] :
         [element('p', {className: 'empty', text: '暂无反向链接'})]));
   }

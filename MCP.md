@@ -57,7 +57,8 @@ proposal receipt has just the three keys listed below.
   `relation` and `direction` (`in` or `out`). Ticket relationships here are
   `contains` and `blocks`. Notes use the relations below. The `item` contains
   the stored row, plus `blockers`, `ready`, `assumptions` and `review_notes`
-  for a ticket or `adoption_stale` for a note. Outgoing note links appear in
+  for a ticket or `adoption_stale` for a note. Claims and inferences also
+  include `review_notes`. Outgoing note links appear in
   `neighbors`. Saved `anchors` carry the authored and computed fields described
   below, plus `id`, `graph_id`, `target_type`, `target_id` and `created_at`.
 - **Search.** Use `kind` of `"ticket"`, `"note"` or `null`. ID, full-text prefix
@@ -109,6 +110,8 @@ Titles must contain non-whitespace text. Limits in characters are 200 for
 | Note kind | States (default first on create or change of kind) | Outgoing relations |
 | --- | --- | --- |
 | `assumption` | `proposed`, `adopted`, `refuted`, `retired` | `assumes`, `relates` |
+| `claim` | `proposed`, `supported`, `contested`, `refuted`, `superseded` | `assumes`, `tested_by`, `relates` |
+| `inference` | `proposed`, `accepted`, `rejected`, `superseded` | `supports`, `challenges`, `relates` |
 | `question` | `open`, `resolved` | `relates` |
 | `evidence` | `recorded`, `superseded` | `supports`, `challenges`, `relates` |
 | `decision` | `proposed`, `accepted`, `superseded` | `relates` |
@@ -118,6 +121,23 @@ Each entry in `fields.links` requires `relation`, `target_type` (`ticket` or
 `note`) and `target_id`. Targets must exist in the resulting graph. Duplicate
 and self links are invalid. On update, omitting `links` preserves the list.
 Supplying `[]` clears it.
+
+A claim's `assumes` link points to a ticket, inference or another claim
+using the source claim as a premise. Its `tested_by` link points to a
+verification ticket. An inference's `supports` and `challenges` links must
+point to claims. Evidence can support or challenge either an inference or
+the claim itself. To attach inputs to an inference, update the originating
+evidence, assumption or claim, preserving its other outgoing links.
+
+Review hints follow `assumes`, `inference → supports → claim` and downstream
+ticket dependencies. Sources are changed or unadopted assumptions, claims
+outside `supported` and inferences outside `accepted`. A test of a claim,
+a challenge and a general association do not pass these hints along.
+`assumptions` contains only actual assumption IDs. `review_notes` can include
+all three kinds. Claim state is always an explicit choice.
+
+The canvas can fold a path through an inference in engineering view.
+The displayed `via` edge is never an API link or a proposal operation.
 
 These `propose_changes` arguments queue a ticket and its premise for review on
 a new default graph. For an existing graph, read its current `revision` first.

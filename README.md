@@ -76,6 +76,25 @@ repository-relative paths. A trailing slash matches files under that directory.
 Other entries match the exact path and its descendants. Pinning, verification
 and suggestions respect the same rules.
 
+## Try the three views
+
+Run `moldloft demo --research` and open <http://127.0.0.1:8791>. The station
+study uses synthetic results and a temporary database. It needs no checkout
+mapping. Stopping the demo discards edits. The original `moldloft demo`
+still demonstrates Git verification.
+
+1. Select **校正也能改善新站的预测**. Switch between **全量** (all),
+   **知识** (knowledge) and **工程** (engineering). The graph and table share
+   the same data. The inspector keeps your selection across views.
+2. **知识** shows the evidence, assumption and inference behind the claim.
+   **工程** shows tickets and directly linked notes. Click the dashed
+   **经论证** connection to inspect the intervening inference.
+3. Open the pending proposal and review its effect before applying it.
+   Rejecting the station-split premise raises review hints for the inference,
+   claim, figure and abstract. The original measurement remains available.
+4. In the claim inspector, **新建验证工单** creates a test that can run even if
+   the claim is in doubt. **添加支持论证** opens a new supporting argument.
+
 ## Plan and explore
 
 Create or switch graphs in the top bar. Select a ticket or note to open its
@@ -87,9 +106,15 @@ matching tickets and their linked canvas notes.
   direct blocker is `done`. A `closed` blocker still blocks.
 - A parent groups its descendants. Children inherit their root's group name.
   Add a dependency explicitly when one ticket must wait for another.
-- Write an `assumption`, `question`, `evidence`, `decision` or general `note`.
-  Use `assumes` for a premise, `supports` or `challenges` for evidence and
-  `relates` for a general connection. Reference notes can stay off the canvas.
+- Write a `claim` (命题) for a testable statement and an `inference` (论证)
+  for the reasoning behind it. Use **添加依据** on an inference to link
+  existing evidence or premises. An inference can support or challenge a claim.
+  The other note kinds are `assumption`, `question`, `evidence`, `decision` and
+  general `note`. Reference notes can stay off the canvas.
+- A claim can supply a premise to a ticket (`assumes`) or link to a ticket
+  testing that claim (`tested_by`). Only the former carries review hints.
+  [Link rules and states](MCP.md#ticket-and-note-fields) also apply to CLI
+  batches and imports.
 - Adopting an assumption records a hash of its title and body. On-graph
   premises that are unadopted or have changed flag linked and downstream
   tickets for review. Re-adopt a reviewed assumption to acknowledge the edit.
@@ -103,6 +128,8 @@ use the ID returned by `new`.
 moldloft new "Check the release window" --group Release --priority high
 moldloft new "Publish the release" --after 1
 moldloft new "Window is available" --note n-window --kind assumption
+moldloft new "The fix reduces latency" --note n-latency --kind claim
+moldloft new "Compare matched workloads" --note n-comparison --kind inference
 moldloft ready --json
 moldloft done 1
 moldloft ls --status open

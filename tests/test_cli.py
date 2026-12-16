@@ -205,6 +205,21 @@ class CliTests(StoreCase):
             self.invoke("mcp", raw=True)
             self.assertEqual(stdio.call_args.args[0].db_path, self.store.db_path)
 
+    def test_research_notes_and_disposable_demo(self):
+        for kind in ("claim", "inference"):
+            self.invoke("new", kind, "--note", f"n-{kind}", "--kind", kind)
+        self.assertEqual([r["kind"] for r in self.invoke("ls", "--notes", "--json")],
+                         ["claim", "inference"])
+        with patch("moldloft.__main__._serve") as serve:
+            def check(db, roots, host, port):
+                self.assertNotEqual(db, self.store.db_path)
+                self.assertEqual((roots, host, port), ({}, "127.0.0.1", 9123))
+                self.assertEqual(len(Store(db).list_proposals()), 1)
+            serve.side_effect = check
+            self.invoke("demo", "--research", "--port", 9123, raw=True)
+            self.assertFalse(serve.call_args.args[0].exists())
+        self.assertEqual(self.store.revision(), 2)
+
     def test_demo_builds_and_removes_realistic_fixture(self):
         paths = []
 

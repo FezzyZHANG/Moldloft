@@ -1,6 +1,7 @@
 import {filterItems, groupKey, groupValue} from './layout.js';
+import {addNoteLink} from './knowledge.js';
 import {api, graphPath, targetName} from './store.js';
-import {bindForm, button, byId, element, noteStates, options, showDialog, statuses} from './ui.js';
+import {bindForm, button, byId, element, kindNames, noteKinds, options, showDialog, stateNames, statuses} from './ui.js';
 
 const empty = text => element('p', {className: 'empty', text});
 const statusText = new Map(statuses);
@@ -54,23 +55,36 @@ export class Sidebar {
       const read = name => form.elements.namedItem(name);
       const fields = {title: read('title').value.trim()};
       const type = this.newType;
+      const claim = this.forClaim;
+      if (claim && claim.version !== graph.notes.find(n => n.id === claim.id)?.version) {
+        throw new Error('命题已更新，请从命题重新创建');
+      }
       let id;
       if (type === 'ticket') {
-        const result = await api(`${graphPath(graph.id)}/tickets`, 'POST', {fields});
+        const result = claim ? await store.mutate([
+          {op: 'ticket_create', temp_id: 'new:ticket', fields},
+          addNoteLink(graph, claim.id, {relation: 'tested_by', target_type: 'ticket', target_id: 'new:ticket'}),
+        ]) : await api(`${graphPath(graph.id)}/tickets`, 'POST', {fields});
         id = result.created['new:ticket'];
       } else {
         Object.assign(fields, {kind: read('kind').value, in_graph: read('in_graph').checked});
         const suffix = () => [...crypto.getRandomValues(new Uint8Array(10))]
           .map(byte => byte.toString(16).padStart(2, '0')).join('');
         id = read('id').value || `n-${suffix()}`;
-        await api(`${graphPath(graph.id)}/notes`, 'POST', {id, fields});
+        if (claim) {
+          fields.links = [{relation: 'supports', target_type: 'note', target_id: claim.id}];
+          await store.mutate([{op: 'note_create', id, fields}]);
+        } else await api(`${graphPath(graph.id)}/notes`, 'POST', {id, fields});
       }
       return () => run(async () => {
         await store.refresh(graph.id);
         await actions.select({type, id}, {reveal: true});
       });
     });
-    options(this.itemControls.namedItem('kind'), Object.keys(noteStates).map(kind => [kind, kind]));
+    options(this.itemControls.namedItem('kind'), noteKinds);
+    this.itemControls.namedItem('kind').addEventListener('change', event => {
+      byId('item-dialog-title').textContent = '新建' + kindNames[event.target.value];
+    });
 
     this.graphSelect.addEventListener('change', () => {
       const id = this.graphSelect.value;
@@ -96,16 +110,23 @@ export class Sidebar {
     })));
   }
 
-  create(type) {
+  create(type, kind = 'note', claimId = null) {
     return this.actions.guard(() => {
+      const claim = claimId && this.store.graph.notes.find(n => n.id === claimId);
+      if (claimId && claim?.kind !== 'claim') throw new Error('命题已变更');
       const note = type === 'note';
       this.newType = type;
+      this.forClaim = claim;
       this.creatingIn = this.store.graph.id;
-      byId('item-dialog-title').textContent = note ? '新建笔记' : '新建工单';
+      byId('item-dialog-title').textContent = note ? '新建' + kindNames[kind] : claim ? '新建验证工单' : '新建工单';
+      const context = byId('item-context');
+      context.hidden = !claim;
+      if (claim) context.textContent = (note ? '支持命题 · ' : '检验命题 · ') + claim.title;
       byId('new-note-fields').hidden = !note;
-      this.itemControls.namedItem('title').value = '';
+      this.itemControls.namedItem('title').value = !note && claim ? ('验证 ' + claim.title).slice(0, 200) : '';
       this.itemControls.namedItem('id').value = '';
-      this.itemControls.namedItem('kind').value = 'note';
+      this.itemControls.namedItem('kind').value = kind;
+      this.itemControls.namedItem('kind').disabled = !!claim;
       this.itemControls.namedItem('in_graph').checked = true;
       showDialog(byId('item-dialog'));
     });
@@ -159,8 +180,8 @@ export class Sidebar {
       element('span', {className: 'item-title', text: row.title}),
       element('span', {className: 'item-id', text: key, title: key}),
       element('span', {className: 'item-note-meta'},
-        element('span', {className: `item-state state-${row.state}`, text: row.state}),
-        element('span', {className: `item-kind kind-${row.kind}`, text: row.kind})),
+        element('span', {className: `item-state state-${row.state}`, text: stateNames[row.state] || row.state}),
+        element('span', {className: `item-kind kind-${row.kind}`, text: kindNames[row.kind], title: row.kind})),
     );
     return node;
   }
@@ -174,6 +195,10 @@ export class Sidebar {
     if (this.search.value !== view.search) this.search.value = view.search;
     this.status.value = view.status;
     this.group.value = view.group;
+    const knowledge = view.perspective === 'knowledge';
+    this.status.disabled = this.group.disabled = knowledge;
+    byId('ticket-section').hidden = knowledge;
+    byId('reference-list').closest('section').hidden = view.perspective === 'engineering';
     byId('graph-mode').setAttribute('aria-pressed', view.mode === 'graph');
     byId('list-mode').setAttribute('aria-pressed', view.mode === 'list');
 
@@ -230,7 +255,8 @@ export class Sidebar {
     const list = byId('list-view');
     const rows = [
       ...tickets.map(row => ['ticket', row, statusText.get(row.status), row.priority, row.group_name]),
-      ...notes.map(row => ['note', row, row.state, row.kind, row.in_graph ? '图谱笔记' : '概览 / 参考']),
+      ...notes.map(row => ['note', row, stateNames[row.state] || row.state, kindNames[row.kind],
+        row.in_graph ? '图谱笔记' : '概览 / 参考']),
     ];
     if (!rows.length) {
       list.replaceChildren(empty('没有符合条件的项目'));

@@ -1,6 +1,7 @@
 import {Canvas} from './canvas.js';
 import {Inspector} from './inspector.js';
-import {filterItems, groupKey, groupValue, matchesItem, matchesStatus, previewOverlay, project, ticketKey} from './layout.js';
+import {filterItems, groupKey, groupValue, matchesItem, matchesStatus, perspectives, previewOverlay,
+  project, ticketKey} from './layout.js';
 import {Palette} from './palette.js';
 import {PaneLayout} from './panes.js';
 import {Review} from './review.js';
@@ -23,7 +24,8 @@ const store = new WorkbenchStore(report);
 const actions = {
   report, run,
   guard: action => inspector.beforeAction(action),
-  create: type => sidebar.create(type),
+  create: (...args) => sidebar.create(...args),
+  perspective: switchPerspective,
   openGraph, select, pickNode,
   reference: value => run(() => select(readTarget(value), {reveal: true})),
   collapse: key => {
@@ -31,7 +33,10 @@ const actions = {
     else store.collapsed.add(key);
     store.emit('collapse');
   },
-  connect: id => store.updateView({mode: 'graph', connect: {id, key: ticketKey(id)}}),
+  connect: id => {
+    if (store.view.perspective === 'knowledge') switchPerspective('engineering');
+    store.updateView({mode: 'graph', connect: {id, key: ticketKey(id)}});
+  },
   verify: () => store.verifyGraph(),
   fit: () => { store.updateView({mode: 'graph'}); canvas.fit(); },
 };
@@ -53,17 +58,28 @@ let navigation = 0;
 
 function readLocation() {
   const params = new URLSearchParams(location.search);
-  return {graph: params.get('graph'), item: readTarget(params.get('item'))};
+  const view = params.get('view');
+  return {graph: params.get('graph'), item: readTarget(params.get('item')),
+    perspective: perspectives.includes(view) ? view : 'all'};
 }
 
 function writeLocation(replace = false) {
   if (!store.graph) return;
   const url = new URL(location.href);
   url.searchParams.set('graph', store.graph.id);
+  if (store.view.perspective === 'all') url.searchParams.delete('view');
+  else url.searchParams.set('view', store.view.perspective);
   const item = targetParam(store.selection);
   if (item) url.searchParams.set('item', item);
   else url.searchParams.delete('item');
   if (url.href !== location.href) history[replace ? 'replaceState' : 'pushState'](null, '', url);
+}
+
+function switchPerspective(perspective, {replace = false} = {}) {
+  if (!perspectives.includes(perspective) || perspective === store.view.perspective) return;
+  if (perspective === 'knowledge') store.view.connect = null;
+  store.updateView({perspective});
+  writeLocation(replace);
 }
 
 async function openGraph(id, target, {replace = false} = {}) {
@@ -83,6 +99,7 @@ function reveal(target) {
   const view = store.view;
   if (!matchesItem(row, view.search)) view.search = '';
   if (target.type === 'ticket') {
+    if (view.perspective === 'knowledge') view.perspective = 'engineering';
     if (!matchesStatus(row, view.status)) view.status = '';
     if (view.group && groupValue(row.group_name) !== view.group) view.group = '';
     store.collapsed.delete(groupKey(row.group_name));
@@ -92,12 +109,21 @@ function reveal(target) {
       store.collapsed.delete(ticketKey(item.id));
       item = byId.get(item.parent_id);
     }
-  } else if (row.in_graph) {
+  } else {
+    if (view.perspective === 'engineering' && (!row.in_graph || !store.graph.note_links.some(link =>
+      link.source_note_id === row.id && link.target_type === 'ticket'))) {
+      view.perspective = 'knowledge';
+      view.connect = null;
+    }
+    if (!row.in_graph) {
+      view.local = false;
+      return;
+    }
     view.showNotes = true;
     if ((view.status || view.group) && !filterItems(store.graph, view).notes.includes(row)) {
       view.status = view.group = '';
     }
-  } else view.local = false;
+  }
 }
 
 async function select(target, {reveal: show = false, replace = false} = {}) {
@@ -162,7 +188,8 @@ function renderHeader() {
   badge.hidden = !count;
   badge.textContent = count;
   byId('pending-count').textContent = graph?.pending_proposals ?? 0;
-  for (const id of ['verify-graph', 'pending-button', 'clear-proposals', 'new-ticket', 'new-note']) byId(id).disabled = !graph;
+  for (const id of ['verify-graph', 'pending-button', 'clear-proposals', 'new-ticket', 'new-note',
+    'new-claim', 'new-inference']) byId(id).disabled = !graph;
 }
 
 function renderCanvas() {
@@ -170,6 +197,14 @@ function renderCanvas() {
   if (!graph) return;
   const inspection = store.inspection?.status === 'pending' ? store.inspection : null;
   const show = view.mode === 'graph';
+  const knowledge = view.perspective === 'knowledge';
+  for (const tab of document.querySelectorAll('.perspectives button')) {
+    tab.setAttribute('aria-pressed', tab.dataset.view === view.perspective);
+  }
+  byId('show-notes').closest('label').hidden = knowledge;
+  for (const input of document.querySelectorAll('.legend input')) {
+    input.closest('label').hidden = knowledge && ['requires', 'tested_by'].includes(input.value);
+  }
   byId('canvas-tools').hidden = !show;
   byId('canvas-frame').hidden = !show;
   byId('list-view').hidden = show;
@@ -187,11 +222,27 @@ function renderCanvas() {
     (inspection.preview ? '提案预览 · 新增 / 修改 / 删除' : '此提案没有可显示的图谱预览') :
     '选择一个工单或图谱笔记以查看局部图谱';
   const current = previewOverlay(graph, inspection);
+  const outside = byId('outside-view');
+  const item = findItem(graph, store.selection);
+  const hidden = item && (knowledge ? store.selection.type === 'ticket' :
+    view.perspective === 'engineering' && store.selection.type === 'note' &&
+      !filterItems(graph, view).notes.includes(item));
+  outside.hidden = !hidden;
+  if (hidden) {
+    const next = knowledge ? 'engineering' : 'knowledge';
+    outside.replaceChildren(`已保留选择 · ${item.title}`,
+      button(knowledge ? '转到工程' : '转到知识', () => switchPerspective(next)));
+  }
   const ready = graph.tickets.filter(row => row.ready).length;
   byId('graph-stats').textContent =
     `${graph.tickets.length} 工单 · ${ready} 可执行 · ${graph.notes.length} 笔记 · ${graph.edges.length} 依赖 · r${graph.revision}`;
-  if (show) canvas.update(project(current, store.collapsed, {...view, drift: store.drift,
-    focus: view.local ? selectedKey : null}), selectedKey, view.connect);
+  if (!show) {
+    canvas.suspend();
+    return;
+  }
+  const filter = {...view, drift: store.drift, focus: view.local ? selectedKey : null};
+  const projection = perspective => project(current, store.collapsed, {...filter, perspective});
+  canvas.update(projection(view.perspective), selectedKey, view.connect, view.perspective, () => projection('all'));
 }
 
 store.subscribe(reason => {
@@ -210,6 +261,12 @@ store.subscribe(reason => {
 
 byId('new-ticket').addEventListener('click', () => run(() => actions.create('ticket')));
 byId('new-note').addEventListener('click', () => run(() => actions.create('note')));
+for (const kind of ['claim', 'inference']) {
+  byId('new-' + kind).addEventListener('click', () => run(() => actions.create('note', kind)));
+}
+for (const tab of document.querySelectorAll('.perspectives button')) {
+  tab.addEventListener('click', () => switchPerspective(tab.dataset.view));
+}
 byId('verify-graph').addEventListener('click', () => run(actions.verify));
 byId('mirror-status')?.addEventListener('click', () => run(async () => {
   const state = store.mirror?.state;
@@ -251,8 +308,11 @@ window.addEventListener('beforeunload', event => {
   }
 });
 window.addEventListener('popstate', () => run(async () => {
-  const {graph, item} = readLocation();
-  try { await openGraph(graph || 'default', item, {replace: true}); }
+  const {graph, item, perspective} = readLocation();
+  try {
+    await openGraph(graph || 'default', item, {replace: true});
+    switchPerspective(perspective, {replace: true});
+  }
   catch (error) {
     writeLocation(true);
     throw error;
@@ -278,7 +338,8 @@ document.addEventListener('pointerdown', event => {
 renderHeader();
 void run(async () => {
   await applyInputMode();
-  const {graph, item} = readLocation();
+  const {graph, item, perspective} = readLocation();
+  store.view.perspective = perspective;
   const graphs = await store.listGraphs();
   const id = graphs.some(candidate => candidate.id === graph) ? graph : 'default';
   await openGraph(id, id === graph || !graph ? item : null, {replace: true});

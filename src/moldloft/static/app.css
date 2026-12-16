@@ -667,11 +667,14 @@ body.resizing {
 }
 
 .item-state.state-adopted,
+.item-state.state-supported,
 .item-state.state-accepted,
 .item-state.state-resolved {
   color: var(--ok);
 }
 
+.item-state.state-rejected,
+.item-state.state-contested,
 .item-state.state-refuted {
   color: var(--rust);
 }
@@ -700,6 +703,53 @@ body.resizing {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+.perspective-bar {
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--rule2);
+}
+
+.perspectives {
+  grid-template-columns: repeat(3, minmax(60px, 1fr));
+}
+
+.perspectives button {
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.perspectives [aria-pressed="true"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--attn) 10%, var(--panel));
+  box-shadow: inset 0 -3px var(--attn);
+}
+
+.research-actions button {
+  font-size: 13px;
+}
+
+#new-claim,
+.item-kind.kind-claim {
+  color: var(--struct);
+  border-color: color-mix(in srgb, var(--struct) 55%, var(--rule));
+}
+
+#new-inference,
+.item-kind.kind-inference {
+  color: var(--attn);
+  border-color: color-mix(in srgb, var(--attn) 55%, var(--rule));
+}
+
+#outside-view {
+  overflow-wrap: anywhere;
+  color: var(--ink2);
+}
+
+#outside-view button {
+  flex-shrink: 0;
 }
 
 .canvas-tools {
@@ -734,12 +784,15 @@ body.resizing {
 .legend .assumes { border-top-style: dashed; }
 .legend .supports { border-top: 4px double var(--edge); }
 .legend .challenges { border-top: 3px dashed var(--edge); }
+.legend .tested_by { border-top: 2px dashed var(--edge); }
 .legend .relates { border-top-style: dotted; }
 
 .requires { --edge: var(--edge-requires); }
 .assumes { --edge: var(--attn-soft); }
 .supports { --edge: var(--info); }
 .challenges { --edge: var(--danger); }
+.tested_by { --edge: var(--struct); }
+.via { --edge: var(--attn-soft); }
 .relates { --edge: var(--muted); }
 
 .canvas-message {
@@ -855,6 +908,21 @@ body.resizing {
 .graph-node.note.kind-evidence > .node-accent { fill: var(--info); }
 .graph-node.note.kind-decision > .node-accent { fill: var(--struct); }
 .graph-node.note.kind-question > .node-accent { fill: var(--info-soft); }
+.graph-node.note.kind-claim > .node-accent,
+.graph-node.note.kind-claim > .node-meta { fill: var(--struct); }
+.graph-node.note.kind-inference > .node-accent,
+.graph-node.note.kind-inference > .node-meta { fill: var(--attn); }
+.graph-node.note:where(.kind-claim) > .node-surface { stroke: var(--struct); }
+.graph-node.note:where(.kind-inference) > .node-surface {
+  stroke: var(--attn-soft);
+  stroke-dasharray: 7 3;
+}
+.graph-node.note.kind-inference.selected:not(.changed, .deleted) > .node-surface { stroke-dasharray: none; }
+
+.departing,
+.departing * {
+  pointer-events: none !important;
+}
 
 .graph-node.is-terminal {
   opacity: .74;
@@ -865,8 +933,16 @@ body.resizing {
   stroke: var(--group-border);
 }
 
+/* Top-down routes enter through a group's heading on their way to its first child. */
+.research .graph-node.group:not(.is-collapsed) > .node-surface {
+  fill-opacity: .4;
+}
+
 .graph-node.group .node-title {
   fill: var(--struct);
+  stroke: var(--panel2);
+  stroke-width: 4px;
+  paint-order: stroke fill;
 }
 
 .graph-node.selected > .node-surface,
@@ -1016,6 +1092,16 @@ body.resizing {
   stroke-dasharray: 9 3 2 3;
 }
 
+.edge.tested_by path.edge-main { stroke-dasharray: 12 4 3 4; }
+.edge.via path.edge-main { stroke-dasharray: 5 6; }
+.edge.via text {
+  fill: var(--attn);
+  stroke: var(--canvas-bg);
+  stroke-width: 5px;
+  font-weight: 600;
+}
+.edge.via:focus-visible path.edge-main { stroke: var(--attn); }
+
 .edge.relates path.edge-main {
   stroke-width: 1.6;
   stroke-dasharray: 2 5;
@@ -1038,6 +1124,7 @@ body.resizing {
 }
 
 .arrow.assumes,
+.arrow.via,
 .arrow.challenges {
   fill: none;
   stroke: var(--edge);
@@ -1251,6 +1338,20 @@ body.resizing {
 .link-editor select:nth-child(2) {
   flex: 1;
 }
+
+.input-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.link-editor button,
+.input-editor button {
+  white-space: nowrap;
+}
+
+.review-hints .muted { color: var(--attn); }
+#item-context { overflow-wrap: anywhere; }
 
 .relation-row > span {
   flex-shrink: 0;

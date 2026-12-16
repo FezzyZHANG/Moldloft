@@ -13,9 +13,11 @@ from .git_truth import anchor_spec
 TICKET_STATUSES = ("open", "in_progress", "done", "closed")
 TICKET_PRIORITIES = ("low", "medium", "high")
 NOTE_KINDS = {"assumption": ("proposed", "adopted", "refuted", "retired"),
+              "claim": ("proposed", "supported", "contested", "refuted", "superseded"),
+              "inference": ("proposed", "accepted", "rejected", "superseded"),
               "question": ("open", "resolved"), "evidence": ("recorded", "superseded"),
               "decision": ("proposed", "accepted", "superseded"), "note": ("active", "archived")}
-NOTE_RELATIONS = ("assumes", "supports", "challenges", "relates")
+NOTE_RELATIONS = ("assumes", "supports", "challenges", "tested_by", "relates")
 NOTE_ID_RE = re.compile(r"n-[a-z0-9][a-z0-9-]{0,62}\Z")
 TEMP_ID_RE = re.compile(r"new:[A-Za-z0-9_-]{1,40}\Z")
 
@@ -101,23 +103,49 @@ def _topological(items, children, name):
     return reversed(order)
 
 
+def _check_link(source, relation, target, row):
+    """Check both ends against the completed batch, including forward references."""
+    if relation == "relates":
+        return
+    if relation == "tested_by":
+        if source != "claim" or target != "ticket":
+            raise DomainError("tested_by requires a claim and a verification ticket")
+    elif relation == "assumes":
+        if source == "assumption":
+            return
+        if source != "claim" or (target == "note" and row["kind"] not in ("inference", "claim")):
+            raise DomainError("assumes requires an assumption or a claim used by a ticket, inference or claim")
+    elif source != "evidence" and not (source == "inference" and target == "note" and row["kind"] == "claim"):
+        raise DomainError(f"{relation} requires evidence or an inference directed at a claim")
+
+
 def enrich(graph: dict) -> dict:
     graph = deepcopy(graph)
     tickets = {row["id"]: row for row in graph["tickets"]}
     notes = {row["id"]: row for row in graph["notes"]}
-    outgoing, blockers, premises = defaultdict(list), defaultdict(list), defaultdict(set)
+    outgoing, blockers = defaultdict(list), defaultdict(list)
+    premises, reviews = defaultdict(set), defaultdict(set)
     for edge in graph["edges"]:
         a, b = (edge[k] for k in EDGE_KEY)
         outgoing["ticket", a].append(("ticket", b))
         if tickets[a]["status"] != "done":
             blockers[b].append(a)
     for link in graph["note_links"]:
-        if link["relation"] == "assumes":
-            outgoing["note", link["source_note_id"]].append((link["target_type"], link["target_id"]))
+        source = link["source_note_id"]
+        if link["relation"] == "assumes" or (
+                notes[source]["kind"] == "inference" and link["relation"] == "supports"):
+            outgoing["note", source].append((link["target_type"], link["target_id"]))
+    # Review only the affected line of reasoning. A test, counterexample or
+    # association never presupposes a claim. No link changes a user's verdict.
+    settled = {"assumption": "adopted", "claim": "supported", "inference": "accepted"}
     for key, note in notes.items():
         note["adoption_stale"] = (note["kind"] == "assumption" and note["state"] == "adopted"
                                   and note.get("adopted_body_hash") != body_hash(note["title"], note["body"]))
-        if note["kind"] != "assumption" or not note["in_graph"]:
+        is_premise = note["kind"] == "assumption"
+        if note["kind"] not in settled or not note["in_graph"]:
+            continue
+        review = note["state"] != settled[note["kind"]] or note["adoption_stale"]
+        if not is_premise and not review:
             continue
         pending, seen = [("note", key)], set()
         while pending:
@@ -128,15 +156,19 @@ def enrich(graph: dict) -> dict:
             kind, item_id = item
             if kind == "note" and not notes[item_id]["in_graph"]:
                 continue
-            if kind == "ticket":
+            if kind == "ticket" and is_premise:
                 premises[item_id].add(key)
+            if review and item != ("note", key):
+                reviews[item].add(key)
             pending.extend(outgoing[item])
+    for key, note in notes.items():
+        if note["kind"] in ("claim", "inference"):
+            note["review_notes"] = sorted(reviews["note", key])
     for key, ticket in tickets.items():
         ticket["blockers"] = sorted(blockers[key], key=_order)
         ticket["ready"] = ticket["status"] == "open" and not blockers[key]
         ticket["assumptions"] = sorted(premises[key])
-        ticket["review_notes"] = [n for n in ticket["assumptions"]
-                                  if notes[n]["state"] != "adopted" or notes[n]["adoption_stale"]]
+        ticket["review_notes"] = sorted(reviews["ticket", key])
     return graph
 
 
@@ -287,10 +319,7 @@ class _Graph:
             for child in parents[key]:
                 self.tickets[child]["group_name"] = self.tickets[key]["group_name"]
         for source, relation, target, key in self.links:
-            self.target(target, key)
-            required = {"assumes": "assumption", "supports": "evidence", "challenges": "evidence"}.get(relation)
-            if required and self.notes[source]["kind"] != required:
-                raise DomainError(f"{relation} requires a {required} note")
+            _check_link(self.notes[source]["kind"], relation, target, self.target(target, key))
         for row in self.anchors.values():
             self.target(row["target_type"], row["target_id"])
         def rows(items, keys):

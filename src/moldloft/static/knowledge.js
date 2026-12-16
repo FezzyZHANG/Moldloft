@@ -1,0 +1,35 @@
+// A link is owned by its source note. Inverse edits still go through the
+// normal, revision-checked note_update batch with all other links preserved.
+const sourceRelations = {
+  assumption: ['assumes'], claim: ['assumes', 'tested_by'],
+  evidence: ['supports', 'challenges'], inference: ['supports', 'challenges'],
+};
+
+export function outgoingRelations(kind) {
+  return [...(sourceRelations[kind] || []), 'relates'];
+}
+
+export function canLink(kind, relation, type, targetKind) {
+  if (relation === 'relates') return true;
+  if (!sourceRelations[kind]?.includes(relation)) return false;
+  if (kind === 'inference') return type === 'note' && targetKind === 'claim';
+  if (kind === 'claim') {
+    if (relation === 'tested_by') return type === 'ticket';
+    return type === 'ticket' || ['claim', 'inference'].includes(targetKind);
+  }
+  return true;
+}
+
+export const sameLink = (a, b) => a.relation === b.relation &&
+  a.target_type === b.target_type && a.target_id === b.target_id;
+
+export function linksFrom(graph, id) {
+  return graph.note_links.filter(link => link.source_note_id === id)
+    .map(({relation, target_type, target_id}) => ({relation, target_type, target_id}));
+}
+
+export function addNoteLink(graph, id, link) {
+  const links = linksFrom(graph, id);
+  if (links.some(row => sameLink(row, link))) throw new Error('此链接已存在');
+  return {op: 'note_update', note_id: id, fields: {links: [...links, link]}};
+}

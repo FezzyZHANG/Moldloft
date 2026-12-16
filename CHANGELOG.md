@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Research notes.** Claims and inferences share the note editor, anchors,
+  search, proposals and archives. An inference can support or challenge a
+  claim. Tickets using a claim as a premise receive review hints separately
+  from tickets created to test it.
+- **Three perspectives.** Switch between the full graph, knowledge and
+  engineering. The canvas carries the selection through the full layout.
+  Try the synthetic station study with `moldloft demo --research`.
 - **Touch input.** `serve --input auto|mouse|touch` (or `MOLDLOFT_INPUT`)
   selects pointer handling, reported to the page by `GET /api/ui`. In `auto`
   and `touch` the canvas pans with one finger (also from a card or edge),

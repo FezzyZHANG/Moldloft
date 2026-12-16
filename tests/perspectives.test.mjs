@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {addNoteLink, canLink, linksFrom, outgoingRelations} from '../src/moldloft/static/knowledge.js';
+import {edgeTypes, filterItems, project} from '../src/moldloft/static/layout.js';
+import {noteStates} from '../src/moldloft/static/ui.js';
+import {animateView, startPose, viewPath} from '../src/moldloft/static/view-transition.js';
+
+function fixture() {
+  const note = (id, kind, in_graph = true) => ({id, title: id, kind, state: noteStates[kind][0], in_graph});
+  const link = (source_note_id, relation, target_id) =>
+    ({source_note_id, relation, target_id, target_type: typeof target_id === 'number' ? 'ticket' : 'note'});
+  return {
+    tickets: [{id: 1, title: 'Collect', group_name: 'A', status: 'done'},
+      {id: 2, title: 'Report', group_name: 'B', status: 'open', ready: true}],
+    edges: [{blocker_id: 1, blocked_id: 2}],
+    notes: [note('n-a', 'evidence'), note('n-step', 'inference'), note('n-result', 'claim'),
+      note('n-extra', 'question'), note('n-ref', 'note', false)],
+    note_links: [link('n-a', 'relates', 1), link('n-a', 'supports', 'n-step'),
+      link('n-step', 'supports', 'n-result'), link('n-result', 'assumes', 2)],
+  };
+}
+
+const flatten = root => [root, ...(root.children || []).flatMap(flatten)];
+const visible = p => flatten(p).filter(n => n.data?.ticket || n.data?.note).map(n => n.id).sort();
+const types = p => p.edges.map(e => e.data.type).sort();
+
+test('three projections share identities and leave authored nodes and edges untouched', () => {
+  const graph = fixture();
+  const before = structuredClone(graph);
+  const all = project(graph);
+  assert.deepEqual(all, project(graph, new Set(), {perspective: 'all'}));
+  assert.equal(visible(all).length, 6);
+  assert.deepEqual(types(all), ['assumes', 'relates', 'requires', 'supports', 'supports']);
+  const knowledge = project(graph, new Set(), {perspective: 'knowledge', showNotes: false, status: 'done'});
+  assert.deepEqual(visible(knowledge), ['n:n-a', 'n:n-extra', 'n:n-result', 'n:n-step']);
+  assert.deepEqual(types(knowledge), ['supports', 'supports']);
+  assert.equal(filterItems(graph, {perspective: 'knowledge'}).matching.length, 0);
+  const engineering = project(graph, new Set(), {perspective: 'engineering'});
+  assert.deepEqual(visible(engineering), ['n:n-a', 'n:n-result', 't:1', 't:2']);
+  assert.deepEqual(types(engineering), ['assumes', 'relates', 'requires', 'via']);
+  const via = engineering.edges.find(e => e.data.type === 'via');
+  assert.equal(via.data.edges[0].via, 'n-step');
+  assert.equal(via.sources[0], 'n:n-a');
+  assert.equal(via.targets[0], 'n:n-result');
+  assert.equal(engineering.children.find(n => n.id === 'n:n-result').data.note, graph.notes[2]);
+  assert.deepEqual(graph, before);
+});
+
+test('engineering honors filters, local neighborhoods, collapsed owners and hidden or negative evidence', () => {
+  const graph = fixture();
+  const show = (filter = {}, collapsed = []) => project(graph, new Set(collapsed),
+    {perspective: 'engineering', ...filter});
+  assert.deepEqual(visible(show({showNotes: false})), ['t:1', 't:2']);
+  assert.deepEqual(visible(show({status: 'ready'})), ['n:n-result', 't:2']);
+  assert.deepEqual(visible(show({search: 'n-result'})), ['n:n-result']);
+  assert.deepEqual(visible(show({focus: 'n:n-result', local: true, direction: 'upstream'})),
+    ['n:n-a', 'n:n-result']);
+  assert.equal(show({}, ['g:B']).edges.find(e => e.data.type === 'assumes').targets[0], 'g:B');
+  const withoutSupport = new Set(edgeTypes);
+  withoutSupport.delete('supports');
+  assert.ok(!types(show({types: withoutSupport})).includes('via'));
+  graph.notes[1].in_graph = false;
+  assert.ok(!types(show()).includes('via'));
+  graph.notes[1].in_graph = true;
+  graph.note_links[2].relation = 'challenges';
+  assert.ok(!types(show()).includes('via'));
+  graph.note_links[2].relation = 'supports';
+  graph.note_links[1]._proposal = 'removed';
+  assert.ok(!types(show()).includes('via'));
+});
+
+test('local view retains the projected neighbors of a selection hidden by a perspective switch', () => {
+  const graph = fixture();
+  const lookup = (perspective, focus, direction = 'both') =>
+    project(graph, new Set(), {perspective, local: true, focus, direction});
+  assert.deepEqual(visible(lookup('knowledge', 't:2')), ['n:n-result']);
+  assert.deepEqual(visible(lookup('knowledge', 't:2', 'downstream')), []);
+  const result = lookup('engineering', 'n:n-step');
+  assert.deepEqual(visible(result), ['n:n-a', 'n:n-result']);
+  assert.deepEqual(types(result), ['via']);
+  assert.deepEqual(visible(lookup('engineering', 'n:n-step', 'upstream')), ['n:n-a']);
+  assert.deepEqual(visible(lookup('engineering', 'n:n-step', 'downstream')), ['n:n-result']);
+});
+
+test('the editor preserves links and distinguishes claims, arguments, evidence and verification work', () => {
+  const graph = fixture();
+  assert.equal(noteStates.inference[0], 'proposed');
+  assert.ok(noteStates.claim.includes('contested'));
+  assert.ok(outgoingRelations('claim').includes('tested_by'));
+  assert.equal(canLink('claim', 'tested_by', 'note', 'claim'), false);
+  assert.equal(canLink('claim', 'tested_by', 'ticket'), true);
+  assert.equal(canLink('inference', 'supports', 'ticket'), false);
+  assert.equal(canLink('inference', 'supports', 'note', 'claim'), true);
+  assert.equal(canLink('inference', 'challenges', 'note', 'claim'), true);
+  assert.equal(canLink('evidence', 'supports', 'note', 'inference'), true);
+  assert.equal(canLink('claim', 'assumes', 'note', 'inference'), true);
+  const previous = linksFrom(graph, 'n-result');
+  const link = {relation: 'tested_by', target_type: 'ticket', target_id: 1};
+  assert.deepEqual(addNoteLink(graph, 'n-result', link).fields.links, [...previous, link]);
+  assert.deepEqual(linksFrom(graph, 'n-result'), previous);
+  assert.throws(() => addNoteLink(graph, 'n-result', previous[0]));
+});
+
+test('both directions go through the full layout exactly once, except for reduced motion', () => {
+  for (const [from, to] of [['knowledge', 'engineering'], ['engineering', 'knowledge']]) {
+    assert.deepEqual(viewPath(from, to), ['all', to]);
+    assert.deepEqual(viewPath(from, to, true), [to]);
+    assert.deepEqual(viewPath('all', to), [to]);
+    assert.deepEqual(viewPath(from, 'all'), ['all']);
+    assert.deepEqual(viewPath(null, to), [to]);
+    assert.deepEqual(viewPath(from, from), [from]);
+  }
+});
+
+test('a moving node starts at the old screen position even if the fitted cameras differ', () => {
+  const before = {x: -145, y: 38, k: .45};
+  const after = {x: 73, y: -23, k: 1.1};
+  const node = {x: 300, y: 555};
+  const pose = startPose(node, before, after);
+  for (const axis of ['x', 'y']) {
+    const oldScreen = before[axis] + node[axis] * before.k;
+    const start = after[axis] + pose[axis] * after.k;
+    assert.ok(Math.abs(oldScreen - start) < 1e-9);
+  }
+  assert.ok(Math.abs(before.k - pose.k * after.k) < 1e-9);
+});
+
+test('interrupted animations release the old SVG and leave the new scene interactive', async () => {
+  const animating = new Set();
+  function shape() {
+    return {
+      removed: false, classList: {add() {}}, setAttribute() {}, querySelectorAll: () => [],
+      remove() { this.removed = true; },
+      animate(frames) {
+        this.frames = frames;
+        animating.add(this);
+        let finish;
+        const finished = new Promise(resolve => { finish = resolve; });
+        return {finished, finish, cancel: () => animating.delete(this)};
+      },
+    };
+  }
+  const scene = (keys, x) => ({
+    positions: new Map(keys.map(id => [id, {x, y: 12}])),
+    cards: new Map(keys.map(id => [id, shape()])),
+    camera: {x: 0, y: 0, k: 1}, edgeDefs: shape(), layer: {...shape(), children: [shape(), shape()]},
+  });
+  const a = scene(['claim', 'ticket'], 100);
+  const b = scene(['claim', 'inference'], 240);
+  const motion = animateView(a, b, 270);
+  assert.ok(a.cards.get('claim').removed);
+  assert.match(b.cards.get('claim').frames[0].transform, /100px/);
+  assert.match(b.cards.get('claim').frames[1].transform, /240px/);
+  assert.equal(b.cards.get('inference').frames[0].opacity, 0);
+  motion.finish();
+  await motion.done;
+  assert.ok(a.layer.removed && a.edgeDefs.removed);
+  assert.ok(!b.layer.removed && !b.edgeDefs.removed);
+  assert.equal(animating.size, 0);
+});

@@ -1,7 +1,8 @@
 import {computeLayout} from './compact-layered.js';
 import {PointerGestures} from './gestures.js';
-import {byId, relationLabels} from './ui.js';
+import {byId, kindNames, relationLabels, stateNames} from './ui.js';
 import {wrapText} from './text-layout.js';
+import {animateView, viewPath} from './view-transition.js';
 
 const svg = (tag, attributes = {}, text) => {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -32,7 +33,8 @@ export function nodeTone(data) {
     return 'neutral';
   }
   if (data?.note) {
-    const map = {assumption: 'attn', evidence: 'info', decision: 'struct', question: 'info-soft'};
+    const map = {assumption: 'attn', evidence: 'info', decision: 'struct', question: 'info-soft',
+      claim: 'struct', inference: 'attn'};
     return map[data.note.kind] || 'info';
   }
   if (data) return 'struct';
@@ -56,8 +58,8 @@ function edgeGradient(id, sections, sourceTone, targetTone) {
 
 function geometryKey(projection) {
   const shape = node => [node.id, node.width, node.height, node.children?.map(shape)];
-  return JSON.stringify([projection.children.map(shape), projection.edges.map(edge => [
-    edge.id, edge.sources, edge.targets, edge.labels?.map(label => [label.width, label.height]),
+  return JSON.stringify([projection.research, projection.children.map(shape), projection.edges.map(edge => [
+    edge.id, edge.sources, edge.targets, edge.labels?.map(label => [label.text, label.width, label.height]),
   ])]);
 }
 
@@ -68,6 +70,8 @@ export class Canvas {
     this.frame = byId('canvas-frame');
     this.empty = byId('canvas-empty');
     this.layer = svg('g');
+    this.layouts = new Map();
+    this.paintId = 0;
     const defs = svg('defs');
     this.edgeDefs = svg('defs');
     const markerShapes = {
@@ -75,6 +79,8 @@ export class Canvas {
       supports: 'M0 1 L10 5 L0 9 z',
       assumes: 'M1 1 L9 5 L1 9',
       challenges: 'M8 1 L8 9 M0 5 L8 5',
+      tested_by: 'M0 5 L5 1 L10 5 L5 9 z',
+      via: 'M1 1 L9 5 L1 9',
     };
     for (const [type, d] of Object.entries(markerShapes)) {
       for (const tone of EDGE_TONES) {
@@ -137,11 +143,12 @@ export class Canvas {
       if (!w || !h) return;
       this.size = {w, h};
       this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      if (this.fitPending) this.fit();
+      if (this.fitPending || !this.manualCamera) this.fit();
     }).observe(this.frame);
 
     this.svg.addEventListener('wheel', event => {
       event.preventDefault();
+      this.motion?.finish();
       if (this.inputMode === 'touch' && !event.ctrlKey) {
         const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.size?.h || 1 : 1;
         this.pan(-event.deltaX * scale, -event.deltaY * scale);
@@ -157,6 +164,7 @@ export class Canvas {
       event.stopPropagation();
     }, true);
     this.svg.addEventListener('pointerdown', event => {
+      this.motion?.finish();
       if (this.touchGesture(event)) {
         if (!this.gestures.active) this.suppressClick = false;
         this.gestures.down(this.sample(event));
@@ -219,7 +227,8 @@ export class Canvas {
     this.layer.setAttribute('transform', `translate(${x} ${y}) scale(${k})`);
   }
 
-  pan(x, y) {
+  pan(x, y, manual = true) {
+    if (manual) this.manualCamera = true;
     this.camera.x += x;
     this.camera.y += y;
     this.transform();
@@ -227,6 +236,7 @@ export class Canvas {
 
   zoom(factor, x = this.size?.w / 2, y = this.size?.h / 2) {
     if (!this.size) return;
+    this.manualCamera = true;
     const {k} = this.camera;
     const next = Math.max(Math.min(0.025, k), Math.min(3, k * factor));
     this.camera.x = x - (x - this.camera.x) * next / k;
@@ -241,6 +251,7 @@ export class Canvas {
       return;
     }
     this.fitPending = false;
+    this.manualCamera = false;
     const {w, h} = this.size;
     const {width, height} = this.layout;
     const k = Math.min(1.12, Math.max(1, w - 48) / Math.max(1, width),
@@ -249,9 +260,15 @@ export class Canvas {
     this.transform();
   }
 
-  reset() {
-    this.cache = null;
+  suspend() {
+    this.motion?.finish();
     this.request = null;
+    this.perspective = null;
+  }
+
+  reset() {
+    this.suspend();
+    this.layouts.clear();
     this.layout = null;
     this.positions.clear();
     this.edgeDefs.replaceChildren();
@@ -272,6 +289,7 @@ export class Canvas {
     const cx = bounds.x + Math.min(bounds.width, 244) / 2;
     const cy = bounds.y + Math.min(bounds.height, 114) / 2;
     if (this.camera.k < 0.55) {
+      this.manualCamera = true;
       const nextK = 0.85;
       this.camera = {x: this.size.w / 2 - cx * nextK, y: this.size.h / 2 - cy * nextK, k: nextK};
       this.transform();
@@ -285,39 +303,76 @@ export class Canvas {
     }
   }
 
-  update(projection, selected, connect) {
-    this.request = {key: geometryKey(projection), projection, selected, connect};
+  update(projection, selected, connect, perspective, full) {
+    // A background snapshot can refresh the destination without cutting the
+    // current leg short. A new user selection or view takes precedence.
+    if (this.request?.perspective !== perspective || this.request?.selected !== selected) this.motion?.finish();
+    this.request = {projection, selected, connect, perspective, full};
     if (!this.working) void this.renderLatest();
+  }
+
+  async layoutFor(projection) {
+    const key = geometryKey(projection);
+    if (this.layouts.has(key)) return this.layouts.get(key);
+    if (!this.layout) this.message('正在布局…');
+    const layout = await computeLayout(projection, {engine: this.engine});
+    // Cache geometry for a round trip across all three views. Paint always
+    // reads the current snapshot for titles, states, pins and links.
+    if (this.layouts.size >= 3) this.layouts.delete(this.layouts.keys().next().value);
+    this.layouts.set(key, layout);
+    return layout;
   }
 
   async renderLatest() {
     this.working = true;
-    try {
-      while (this.request) {
-        const {key, projection} = this.request;
-        if (this.cache?.key !== key) {
-          this.svg.setAttribute('aria-busy', 'true');
-          this.message('正在布局…');
-          const layout = await computeLayout(projection, {engine: this.engine});
-          if (this.request?.key !== key) continue;
-          this.cache = {key, layout};
+    while (this.request) {
+      const request = this.request;
+      try {
+        const reduced = !this.layer.animate || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const path = viewPath(this.perspective, request.perspective, reduced);
+        this.svg.setAttribute('aria-busy', 'true');
+        for (const view of path) {
+          const intermediate = view !== request.perspective;
+          const projection = intermediate ? request.full() : request.projection;
+          const layout = await this.layoutFor(projection);
+          if (this.request !== request) break;
+          const changed = this.perspective && view !== this.perspective;
+          const animate = changed && !reduced && this.size && this.frame.clientWidth;
+          const before = animate ? this.previousScene() : null;
+          this.perspective = view;
+          this.svg.dataset.view = view;
+          this.paint(layout, {...request, projection}, changed, intermediate);
+          this.message(intermediate || layout.children.length ? '' : '没有符合条件的图谱节点');
+          if (before) {
+            this.motion = animateView(before, this, path.length === 2 ? 270 : 330);
+            await this.motion.done;
+            this.motion = null;
+            if (this.request !== request) break;
+          }
         }
-        const request = this.request;
-        this.request = null;
-        this.paint(this.cache.layout, request);
-        this.message(this.layout.children.length ? '' : '没有符合条件的图谱节点');
+      } catch (error) {
+        if (this.request === request) this.message(error.message);
       }
-    } catch (error) {
-      this.request = null;
-      this.svg.setAttribute('aria-busy', 'false');
-      this.message(error.message);
-    } finally {
-      this.working = false;
+      if (this.request === request) this.request = null;
     }
+    this.svg.setAttribute('aria-busy', 'false');
+    this.working = false;
   }
 
-  paint(layout, {projection, selected, connect}) {
+  previousScene() {
+    const previous = {camera: {...this.camera}, positions: this.positions, cards: this.cards,
+      layer: this.layer, edgeDefs: this.edgeDefs};
+    this.cards = new Map();
+    this.edgeDefs = svg('defs');
+    this.layer = svg('g');
+    this.svg.append(this.edgeDefs, this.layer);
+    this.transform();
+    return previous;
+  }
+
+  paint(layout, {projection, selected, connect}, changed, intermediate) {
     const old = this.positions.get(selected);
+    const geometryChanged = this.layout !== layout;
     const metadata = new Map(projection.edges.map(edge => [edge.id, edge.data]));
     function index(node) {
       metadata.set(node.id, node.data);
@@ -335,7 +390,8 @@ export class Canvas {
     this.layout = layout;
     this.selected = selected;
     this.svg.classList.toggle('connecting', !!connect);
-    this.svg.setAttribute('aria-busy', 'false');
+    this.svg.classList.toggle('research', projection.research);
+    this.paintId++;
 
     const visit = (node, x, y) => {
       const bounds = {x: x + node.x, y: y + node.y, width: node.width, height: node.height};
@@ -360,14 +416,14 @@ export class Canvas {
       const targetTone = nodeTone(metadata.get(edge.targets[0]));
       const markerTone = change === 'removed' ? 'danger' : targetTone;
       const group = svg('g', {class: `edge ${type} ${change}`, transform: `translate(${origin.x} ${origin.y})`});
-      const gradId = `edge-grad-${edgeIndex}`;
+      const gradId = `edge-grad-${this.paintId}-${edgeIndex}`;
       const gradient = change === 'removed' ? null : edgeGradient(gradId, edge.sections, sourceTone, targetTone);
       if (gradient) {
         gradients.push(gradient);
         group.style.setProperty('--edge-stroke', `url(#${gradId})`);
       }
       const label = relationLabels[type] || type;
-      const desc = (items || []).map(row => type === 'requires'
+      const desc = (items || []).map(row => type === 'via' ? '经论证 ' + row.via : type === 'requires'
         ? `#${row.blocker_id} → #${row.blocked_id}`
         : `${row.source_note_id} → ${row.target_type === 'ticket' ? `#${row.target_id}` : row.target_id}`);
       if (desc.length) group.append(svg('title', {}, `${label}\n${desc.join('\n')}`));
@@ -381,13 +437,23 @@ export class Canvas {
           ...(type === 'supports' ? [svg('path', {d, class: 'edge-core'})] : []),
         );
       }
-      group.addEventListener('click', event => {
+      const follow = event => {
         event.stopPropagation();
         const first = items?.[0];
         if (!first) return;
-        if (type === 'requires') this.actions.pickNode('ticket', first.blocked_id);
+        if (type === 'via') this.actions.pickNode('note', first.via);
+        else if (type === 'requires') this.actions.pickNode('ticket', first.blocked_id);
         else this.actions.pickNode('note', first.source_note_id);
-      });
+      };
+      group.addEventListener('click', follow);
+      if (type === 'via') {
+        group.setAttribute('tabindex', 0);
+        group.setAttribute('role', 'button');
+        group.setAttribute('aria-label', '查看论证 ' + items[0].via);
+        group.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); follow(event); }
+        });
+      }
       for (const label of edge.labels || []) {
         group.append(svg('text', {x: label.x + label.width / 2, y: label.y + 12,
           'text-anchor': 'middle'}, label.text));
@@ -399,9 +465,9 @@ export class Canvas {
     this.layer.replaceChildren(containers, edges, cards);
     this.highlight(this.pinned());
     const next = this.positions.get(selected);
-    if (this.fitPending) this.fit();
-    else if (old && next) this.pan((old.x - next.x) * this.camera.k, (old.y - next.y) * this.camera.k);
-    this.revealSelected();
+    if (this.fitPending || changed || (!this.manualCamera && geometryChanged)) this.fit();
+    else if (old && next) this.pan((old.x - next.x) * this.camera.k, (old.y - next.y) * this.camera.k, false);
+    if (!intermediate) this.revealSelected();
     if (focused) {
       const card = this.cards.get(focused);
       const control = focus.classList.contains('node-toggle') ? card?.querySelector('.node-toggle') : card;
@@ -412,11 +478,12 @@ export class Canvas {
   card(node, {x, y}, data, selected, connect) {
     const {ticket, note, hasChildren, collapsed, drift} = data;
     const item = ticket || note;
-    const width = item ? Math.min(244, node.width) : node.width;
-    const height = item ? 114 : collapsed ? 60 : 42;
+    const width = data.face?.width ?? (item ? Math.min(244, node.width) : node.width);
+    const height = data.face?.height ?? (item ? 114 : collapsed ? 60 : 42);
     const caption = item?.title ?? data.label;
     const classes = [
       'graph-node', ticket ? 'ticket' : note ? 'note' : 'group', item?._proposal,
+      collapsed ? 'is-collapsed' : '',
       ticket ? `status-${ticket.status}` : '', ticket?.ready ? 'is-ready' : '',
       ticket?.blockers?.length ? 'is-blocked' : '',
       ticket && ['done', 'closed'].includes(ticket.status) ? 'is-terminal' : '',
@@ -431,7 +498,8 @@ export class Canvas {
     if (item) {
       card.append(note ? noteAccentDashes(height) : svg('rect', {class: 'node-accent', x: 0, y: 0, width: 4, height}));
       if (typeof item.id !== 'number' && ticket && item.id.startsWith('new:')) card.classList.add('preview-item');
-      const label = ticket ? `#${item.id}  /  ${item.status}` : `${item.kind}  /  ${item.state}`;
+      const label = ticket ? `#${item.id}  /  ${item.status}` :
+        `${kindNames[note.kind]} · ${note.kind}  /  ${stateNames[note.state] || note.state}`;
       card.append(svg('text', {x: 14, y: 19, class: 'node-meta'}, label));
     }
     this.context.font = '600 14px system-ui, sans-serif';
@@ -441,12 +509,12 @@ export class Canvas {
       class: 'node-title', x: item ? 14 : 12, y: (item ? 41 : 25) + 17 * i,
     }, line)));
     const count = ticket?.blockers?.length || 0;
-    const premise = ticket?.review_notes?.length || note?.adoption_stale;
-    this.badges(card, 67, [
+    const premise = item?.review_notes?.length || note?.adoption_stale;
+    this.badges(card, data.face ? 65 : 67, [
       [count ? 'blocked' : 'ready', count ? `${count} 项阻塞` : ticket?.ready ? '可执行' : ''],
-      ['premise', premise ? '前提待复核' : ''],
+      ['premise', premise ? '依据待复核' : ''],
     ]);
-    this.badges(card, item ? 88 : 37, [
+    this.badges(card, data.face ? height - 22 : item ? 88 : 37, [
       ['drifted', drift?.drifted ? `代码已漂移 ${drift.drifted}` : ''],
       ['missing', drift?.missing ? `锚点缺失 ${drift.missing}` : ''],
     ]);

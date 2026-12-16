@@ -77,7 +77,9 @@ def create_mcp(store: Store, *, allowed_hosts: list[str] | None = None) -> FastM
     mcp = FastMCP("Moldloft", json_response=True, stateless_http=True, streamable_http_path="/mcp",
                   transport_security=security, instructions=(
                       "One SQLite workspace holds independent graphs. A -> B means B depends on A. "
-                      "Only done satisfies a blocker. Notes capture exploration and flag assumptions for review. "
+                      "Only done satisfies a blocker. Notes include claim and inference. An inference supports "
+                      "or challenges a claim. A claim uses assumes for dependent work and tested_by for tests. "
+                      "Review hints never block execution. "
                       "Verify pinned Git anchors for live drift. Submit proposals against a graph revision. "
                       "Only a human can approve and apply them in the workbench."))
 
