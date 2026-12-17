@@ -196,9 +196,32 @@ class ApiTests(StoreCase):
         result = self.tool("get_item", target="n-out")["item"]
         self.assertEqual(result["review_notes"], ["n-path"])
         self.assertEqual(self.tool("get_ready_work")["tickets"][0]["review_notes"], [])
-        self.api("PATCH", self.graph + "/notes/n-path", dict(version=1, fields=dict(state="accepted")))
+        self.api("PATCH", self.graph + "/notes/n-path",
+                 dict(version=1, revision=self.store.revision(), fields=dict(state="accepted")))
         self.assertEqual(self.tool("get_item", target="n-out")["item"]["review_notes"], [])
         self.assertEqual(self.tool("search", query="跨站结论")["results"][0]["item_id"], "n-out")
+
+    def test_stale_note_patch_and_batch_cannot_confirm_an_unseen_challenge(self):
+        self.note("n-c", kind="claim")
+        seen = self.api("GET", self.graph)
+        version = seen["notes"][0]["version"]
+        self.note("n-x", kind="evidence", links=[dict(relation="challenges", target_type="note", target_id="n-c")])
+        current = self.api("GET", self.graph)
+        self.assertEqual(current["notes"][0]["version"], version)
+        path = self.graph + "/notes/n-c"
+        for state in ("supported", "contested"):
+            fields = dict(state=state)
+            for guard in ({}, dict(revision=seen["revision"])):
+                with self.subTest(state=state, guard=guard):
+                    err = self.api("PATCH", path, dict(version=version, fields=fields, **guard), 409)
+                    self.assertEqual(err["current"], current["revision"])
+                    self.api("POST", self.graph + "/mutate", dict(operations=[
+                        dict(op="note_update", note_id="n-c", fields=fields)], **guard), 409)
+        self.assertEqual(self.api("GET", self.graph), current)
+        self.assertEqual(self.store.get_item("n-c")["item"]["open_challenges"], ["n-x"])
+        self.api("PATCH", path, dict(version=version, fields=dict(summary="Independent edit")))
+        self.api("PATCH", path, dict(version=version + 1, revision=self.store.revision(), fields=dict(state="supported")))
+        self.assertEqual(self.store.get_item("n-c")["item"]["open_challenges"], [])
 
     def test_agents_see_and_acknowledge_a_rewritten_premise(self):
         tid = self.ticket("Use")

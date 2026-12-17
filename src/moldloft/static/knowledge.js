@@ -5,6 +5,14 @@ const sourceRelations = {
   evidence: ['supports', 'challenges'], inference: ['supports', 'challenges'],
 };
 
+// Confirming a note also records its incoming links, which have their own
+// versions. Bind the edit to the graph that supplied the draft.
+export function reviewsInputs(kind, state) {
+  if (kind === 'assumption') return state === 'adopted';
+  if (kind === 'claim') return state === 'supported' || state === 'contested';
+  return kind === 'inference' && state === 'accepted';
+}
+
 export function outgoingRelations(kind) {
   return [...(sourceRelations[kind] || []), 'relates'];
 }

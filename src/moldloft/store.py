@@ -465,7 +465,11 @@ class Store:
                 _check_revision(before, revision)
             if versions is not None:
                 _check_versions(before, versions)
-            return _persist(conn, before, self._preview(conn, before, operations))
+            reduced = self._preview(conn, before, operations)
+            if revision is None and _reviews_inputs(before, reduced["operations"]):
+                raise DomainError("Reviewing inputs requires the graph revision you inspected", 409,
+                                  current=before["revision"])
+            return _persist(conn, before, reduced)
 
     def patch_ticket(self, ticket_id, fields, *, version, revision=None, graph_id="default"):
         if isinstance(fields, dict) and fields.keys() & {"group_name", "parent_id"} and revision is None:
@@ -473,9 +477,9 @@ class Store:
         return self.mutate([dict(op="ticket_update", ticket_id=ticket_id, fields=fields)], graph_id=graph_id,
                            revision=revision, versions={f"ticket:{ticket_id}": version})
 
-    def patch_note(self, note_id, fields, *, version, graph_id="default"):
+    def patch_note(self, note_id, fields, *, version, revision=None, graph_id="default"):
         return self.mutate([dict(op="note_update", note_id=note_id, fields=fields)], graph_id=graph_id,
-                           versions={f"note:{note_id}": version})
+                           revision=revision, versions={f"note:{note_id}": version})
 
     def verify_ground_truth(self, graph_id="default", target=None):
         anchors = self.snapshot(graph_id)["anchors"] if target is None else self.get_item(target, graph_id)["anchors"]
@@ -739,18 +743,33 @@ def _pending(record):
         raise DomainError(f"Proposal already {record['status']}", 409)
 
 
+def _reviews_inputs(graph, operations):
+    """A target's own version does not cover its incoming evidence."""
+    kinds = {row["id"]: row["kind"] for row in graph["notes"]}
+    for op in operations:
+        if op["op"] == "upstream_ack":
+            return True
+        if op["op"] != "note_update":
+            continue
+        fields = op["fields"]
+        kind = fields.get("kind", kinds.get(op["note_id"]))
+        kinds[op["note_id"]] = kind
+        state = fields.get("state")
+        if state and (state == CONFIRMED.get(kind) or (kind == "claim" and state == "contested")):
+            return True
+    return False
+
+
 def _proposal_versions(graph, operations):
+    if _reviews_inputs(graph, operations):
+        return None
     items, versions = _item_index(graph), {}
     for op in operations:
         if op["op"] not in ("ticket_update", "note_update") or {"parent_id", "group_name", "links"} & op["fields"].keys():
             return None
         kind = op["op"].split("_")[0]
         key = f"{kind}:{op[kind + '_id']}"
-        row = items[_target(key)]
-        state = op["fields"].get("state")
-        if kind == "note" and state and state == CONFIRMED.get(op["fields"].get("kind", row["kind"])):
-            return None  # A confirmation vouches for inputs that the note's own version does not cover.
-        versions[key] = row["version"]
+        versions[key] = items[_target(key)]["version"]
     return versions
 
 
@@ -761,7 +780,9 @@ def _conflict(record, graph):
         return f"Proposed target {record['deleted_target']} was deleted"
     if graph["revision"] == record["base_revision"]:
         return None
-    if record["base_versions"] is None:
+    # A v1 workspace or archive can carry a pending confirmation that saved
+    # only the item's version. Recheck the operations on every review path.
+    if record["base_versions"] is None or _reviews_inputs(graph, record["operations"]):
         return "Structural or confirming proposal requires its original graph revision"
     try:
         _check_versions(graph, record["base_versions"])

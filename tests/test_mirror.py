@@ -45,6 +45,27 @@ class MirrorTests(StoreCase):
         with patch.dict(os.environ, {"MOLDLOFT_MIRROR": str(target)}):
             self.assertEqual(resolve_mirror_path(), target.resolve())
 
+    def test_old_writers_refuse_the_manifest_before_pruning_files(self):
+        self.note("n-result", kind="claim", state="supported")
+        folder = self.root / "shared"
+        export_workspace(self.store, folder)
+        path = folder / "manifest.yaml"
+        manifest = yaml.safe_load(path.read_bytes())
+        self.assertEqual(manifest["min_writer_version"], 2)
+        # v1 _keys rejects extra fields even on equal revision or a forced sync.
+        self.assertTrue(manifest.keys() - {"format_version", "graphs", "sequences"})
+        doc = folder / "graphs/default/notes/n-result.md"
+        manifest.pop("min_writer_version")
+        path.write_bytes(yaml.safe_dump(manifest).encode())
+        doc.write_bytes(b"independent copy")
+        self.assertEqual(MirrorManager(self.store, folder).start()["state"], "synced")
+        self.assertEqual(doc.read_bytes(), b"independent copy")
+        self.assertEqual(yaml.safe_load(path.read_bytes())["min_writer_version"], 2)
+        manifest["min_writer_version"] = 3
+        path.write_bytes(yaml.safe_dump(manifest).encode())
+        self.assertEqual(MirrorManager(self.store, folder).sync(force=True)["state"], "error")
+        self.assertEqual(doc.read_bytes(), b"independent copy")
+
     def test_incremental_publish_skips_unchanged_files(self):
         first = self.ticket("Stable ticket")
         second = self.ticket("Changing ticket")

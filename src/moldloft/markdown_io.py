@@ -76,10 +76,13 @@ def _unescape(body):
 
 def _manifest(text):
     manifest = _load(text)
-    _keys(manifest, ("format_version", "graphs"), ("sequences",))
+    _keys(manifest, ("format_version", "graphs"), ("sequences", "min_writer_version"))
     version = manifest["format_version"]
     if type(version) is not int or not 1 <= version <= FORMAT_VERSION:
         raise DomainError(f"Unsupported workspace format {version}")
+    minimum = manifest.get("min_writer_version", 1)
+    if type(minimum) is not int or not 1 <= minimum <= FORMAT_VERSION:
+        raise DomainError(f"Unsupported minimum writer version {minimum}")
     return manifest
 
 
@@ -195,7 +198,8 @@ def edit_in_editor(store: Store, target: str, *, editor=None, graph_id=None) -> 
                 revision = loaded["revision"] if delta.keys() & {"group_name", "parent_id"} else None
                 result = store.patch_ticket(item["id"], delta, revision=revision, **base)
             else:
-                result = store.patch_note(item["id"], delta, **base)
+                revision = loaded["revision"] if "state" in delta else None
+                result = store.patch_note(item["id"], delta, revision=revision, **base)
             response = dict(changed=True, result=result)
     except DomainError as exc:
         raise DomainError(exc.message, exc.status, **(exc.details | {"draft_path": str(path)})) from exc
@@ -248,14 +252,34 @@ def read_archive_revisions(root: Path | str) -> dict[str, int] | None:
     manifest = _safe(root, root / "manifest.yaml")
     if not manifest.is_file():
         return None
-    old = _manifest(manifest.read_bytes().decode("utf-8"))
-    if not isinstance(old["graphs"], list):
+    return _revisions(_manifest(manifest.read_bytes().decode("utf-8")))
+
+
+def _revisions(manifest):
+    if not isinstance(manifest["graphs"], list):
         raise DomainError("Expected workspace graphs")
     revisions = {}
-    for graph in old["graphs"]:
+    for graph in manifest["graphs"]:
         _keys(graph, _GRAPH)
         revisions[graph["id"]] = graph["revision"]
     return revisions
+
+
+def protect_mirror(root: Path, expected: dict[str, int]) -> None:
+    """Protect an early format-2 mirror even when start() skips a full export."""
+    path = _safe(root, root / "manifest.yaml")
+    original = path.read_bytes()
+    manifest = _manifest(original.decode("utf-8"))
+    if manifest["format_version"] < 2 or "min_writer_version" in manifest:
+        return
+    # Equal revision counters need not imply identical data. Do not republish
+    # the database here or modify the archived documents.
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        staged = Path(temp) / "manifest.yaml"
+        staged.write_bytes(_yaml(dict(manifest, min_writer_version=FORMAT_VERSION)).encode("utf-8"))
+        if _revisions(manifest) != expected or path.read_bytes() != original:
+            raise MirrorDivergenceError("Archive changed while protecting the mirror")
+        staged.replace(path)
 
 
 def check_mirror_divergence(
@@ -380,7 +404,11 @@ def export_workspace(
             files[folder / "anchors.yaml"] = _yaml(snap["anchors"])
             files[folder / "proposals.yaml"] = _yaml(_rows(
                 conn, "SELECT rowid, * FROM proposals WHERE graph_id=? ORDER BY id", key))
-    files[root / "manifest.yaml"] = _yaml(dict(format_version=FORMAT_VERSION, graphs=graphs, sequences=sequences))
+    # v1 mirror writers check the set of keys but ignore format_version.
+    # This field makes them fail before replacing or pruning any files.
+    files[root / "manifest.yaml"] = _yaml(dict(format_version=FORMAT_VERSION,
+                                               min_writer_version=FORMAT_VERSION,
+                                               graphs=graphs, sequences=sequences))
     _publish(root, folders.values(), files)
     return dict(graphs=len(graphs), directory=str(root))
 

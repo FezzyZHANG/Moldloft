@@ -189,10 +189,11 @@ class GraphTests(StoreCase):
         self.assertFalse(self.store.get_ready_work())
         self.store.patch_ticket(a, {"status": "done"}, version=3)
         self.assertEqual([t["id"] for t in self.store.get_ready_work()], [b])
-        self.store.patch_note("n-direct", {"body": "changed", "state": "adopted"}, version=1)
+        self.store.patch_note("n-direct", {"body": "changed", "state": "adopted"},
+                              version=1, revision=self.store.revision())
         self.assertTrue(self.store.get_item("note:n-direct")["item"]["adoption_stale"])
         self.assertEqual(self.store.get_item(b)["item"]["review_notes"], ["n-chain", "n-direct"])
-        self.store.patch_note("n-direct", {"state": "adopted"}, version=2)
+        self.store.patch_note("n-direct", {"state": "adopted"}, version=2, revision=self.store.revision())
         self.assertFalse(self.store.get_item("n-direct")["item"]["adoption_stale"])
         self.store.patch_note("n-direct", {"in_graph": False}, version=3)
         self.assertEqual(self.store.get_item(b)["item"]["assumptions"], [])

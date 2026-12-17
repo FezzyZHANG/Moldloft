@@ -15,7 +15,7 @@ class ResearchTests(StoreCase):
         return self.store.get_item(ref)["item"]
 
     def change(self, ref, **fields):
-        self.store.patch_note(ref, fields, version=self.item(ref)["version"])
+        self.store.patch_note(ref, fields, version=self.item(ref)["version"], revision=self.store.revision())
 
     def test_typed_inputs_outputs_and_cleanup(self):
         claim = self.note("n-claim", kind="claim")
@@ -233,7 +233,8 @@ class ResearchTests(StoreCase):
 
     def ack(self, target, *operations):
         kind = "ticket" if isinstance(target, int) else "note"
-        self.store.mutate([*operations, dict(op="upstream_ack", target_type=kind, target_id=target)])
+        self.store.mutate([*operations, dict(op="upstream_ack", target_type=kind, target_id=target)],
+                          revision=self.store.revision())
 
     def test_rewritten_premise_asks_one_dependent_at_a_time(self):
         self.premise_chain()
@@ -278,7 +279,7 @@ class ResearchTests(StoreCase):
         rewrite = lambda kind, key, field: {"op": f"{kind}_update", f"{kind}_id": key, "fields": {field: "Revised"}}
         self.store.mutate([dict(op="upstream_ack", target_type="ticket", target_id=1),
                            rewrite("ticket", 2, "tech_notes"), rewrite("ticket", 1, "description"),
-                           rewrite("note", "n-c", "body")])
+                           rewrite("note", "n-c", "body")], revision=self.store.revision())
         self.assertEqual(self.upstream(), {2: [1], 3: [2]})
         for target in (9, "n-gone"):
             with self.assertRaises(DomainError):

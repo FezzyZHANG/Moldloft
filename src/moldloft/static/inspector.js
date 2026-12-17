@@ -1,6 +1,6 @@
 import {AnchorPanel} from './anchors.js';
 import {AttentionSaver, ItemDraft} from './draft.js';
-import {addNoteLink, canLink, linksFrom, outgoingRelations, sameLink} from './knowledge.js';
+import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs, sameLink} from './knowledge.js';
 import {markdown} from './markdown.js';
 import {api, findItem, graphPath, readTarget, targetName} from './store.js';
 import {bindForm, button, byId, element, field, kindNames, noteKinds, noteStates, options, priorities,
@@ -144,7 +144,8 @@ export class Inspector {
     this.draft = new ItemDraft(async (base, fields) => {
       const path = `${graphPath(graphId)}/${target.type}s/${encodeURIComponent(target.id)}`;
       const payload = {version: base.version, fields};
-      if (isTicket && ('group_name' in fields || 'parent_id' in fields)) payload.revision = base.revision;
+      if (isTicket ? 'group_name' in fields || 'parent_id' in fields :
+          reviewsInputs(fields.kind ?? base.kind, fields.state)) payload.revision = base.revision;
       try {
         const result = await api(path, 'PATCH', payload);
         await this.store.refresh(graphId).catch(this.actions.report);
@@ -305,6 +306,8 @@ export class Inspector {
       !(current.revision < conflict.revision) && (current.version !== draft.base.version ||
         current.revision !== draft.base.revision);
     if (usable) {
+      const recheck = this.target.type === 'note' && reviewsInputs(draft.values.kind, draft.patch.state);
+      if (recheck) box.append(element('p', {text: '图谱已变更，请先核对最新依据与反证。合入文字后需重新选择状态。'}));
       const describe = value => typeof value === 'string' ? value : JSON.stringify(value ?? null);
       for (const [key, value] of Object.entries(draft.patch)) {
         box.append(element('details', {}, element('summary', {text: fieldLabels[key]}),
@@ -313,10 +316,13 @@ export class Inspector {
       box.append(element('div', {className: 'toolbar'}, button('采用服务器版本', () => {
         draft.load(current);
         this.syncControls();
-      }), button('将草稿合入最新版本', () => {
+      }), button(recheck ? '保留文字，重新核对' : '将草稿合入最新版本', () => {
         draft.rebase(current);
+        if (recheck) {
+          draft.set('state', draft.values.kind === current.kind ? current.state : noteStates[draft.values.kind][0]);
+        }
         this.syncControls();
-        this.save();
+        if (!recheck) this.save();
       })));
     } else if (conflict.deleted) {
       box.append(element('p', {text: '此项目已被移除。可以从编辑器复制草稿内容。'}),
@@ -361,7 +367,8 @@ export class Inspector {
       actions.push(button(row.adoption_stale ? confirmation.label : '已权衡反证，维持结论', this.runAfterSave(async () => {
         const {kind, state} = this.current();
         if (kind !== row.kind || state !== confirmation.state) throw new Error('笔记状态已变更，请重新确认');
-        await store.mutate([{op: 'note_update', note_id: id, fields: {state}}]);
+        await store.mutate([{op: 'note_update', note_id: id, fields: {state}}],
+          {id: row.graph_id, revision: row.revision});
         await store.refresh();
       })));
     }
