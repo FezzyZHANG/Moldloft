@@ -89,11 +89,14 @@ layout for all three views. Their item faces measure 202 × 66 units plus
 21 units per visible badge row.
 See the [SVG drawing code](src/moldloft/static/canvas.js).
 
-Badges rank by urgency. Information (`--info`) marks ready work. A notice
-(`--attn-soft`, **反证待处理**) asks for a look when convenient. Attention
+Badges rank by urgency. Information (`--info`) marks ready work and pending
+evidence (**待纳入依据**). A notice
+(`--attn-soft`, **反证待评估**) asks for a look when convenient. Attention
 (`--attn`, **依据待复核**) asks for review before relying on the item. Danger
 (`--danger`) marks blocked work and drifted or missing pins. The status line under
-the canvas counts the notes with an open notice.
+the canvas counts individual open challenges and pending supports. The
+inspector lets readers expand each source and act on it individually.
+Refreshing the graph to a new revision closes the old review panels.
 
 ## Edges and navigation
 
@@ -101,6 +104,7 @@ the canvas counts the notes with an open notice.
 | --- | --- | --- | --- |
 | `requires` (blocker → blocked ticket) | `--edge-requires` | 2.5, solid | Filled triangle `M0 1 L10 5 L0 9 z` |
 | `assumes` | `--attn-soft` | 2, `10 5` | Open chevron `M1 1 L9 5 L1 9` |
+| `supports` while awaiting admission | `--info` | 2.5, `5 4` | Same as admitted support |
 | `supports` | `--info` | 5, solid, with a 1.8-unit `--canvas-bg` line drawn over its center to form two rails | Same filled triangle as `requires` |
 | `challenges` | `--danger` | 2.6, `9 3 2 3` | Terminal bar and stem `M8 1 L8 9 M0 5 L8 5` |
 | `tested_by` | `--struct` | 2.5, `12 4 3 4` | Diamond |

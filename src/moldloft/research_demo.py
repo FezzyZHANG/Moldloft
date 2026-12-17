@@ -35,9 +35,16 @@ def seed_research(store):
              "初稿将提升推广到了没有本站历史的新站。图 2 和摘要采用了这个判断。",
              ("assumes", "new:figure"), ("relates", "n-question")),
     ])
-    # The audit arrives after the premise was adopted, so it leaves a notice to handle.
-    store.mutate([note("n-audit", "evidence", "recorded", "4 个测试站均参与了训练",
-                       "训练日期和测试日期不同，但 21 至 24 号站在训练集中均有历史记录。", ("challenges", "n-split"))])
+    # These observations arrive later. A new supporting result and counterevidence
+    # have different review actions, neither of which changes a ticket's status.
+    store.mutate([
+        note("n-audit", "evidence", "recorded", "4 个测试站均参与了训练",
+             "训练日期和测试日期不同，但 21 至 24 号站在训练集中均有历史记录。实验 A 无法单独验证新站表现。",
+             ("challenges", "n-split"), ("challenges", "n-transfer")),
+        note("n-followup", "evidence", "recorded", "逐站复算也观察到改善",
+             "模拟复算中，4 个已有站点的平均绝对误差均下降。复算沿用了实验 A 的数据，不能算作独立重复实验。",
+             ("supports", "n-local")),
+    ])
     store.submit_proposal(
         [dict(op="note_update", note_id="n-split", fields=dict(state="refuted"))],
         base_revision=store.revision(), summary="根据站点审计否定互斥前提",

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {addNoteLink, canLink, linksFrom, outgoingRelations} from '../src/moldloft/static/knowledge.js';
+import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs} from '../src/moldloft/static/knowledge.js';
 import {edgeTypes, filterItems, previewOverlay, project} from '../src/moldloft/static/layout.js';
 import {noteStates} from '../src/moldloft/static/ui.js';
 import {animateView, startPose, viewPath} from '../src/moldloft/static/view-transition.js';
@@ -125,11 +125,46 @@ test('the editor preserves links and distinguishes claims, arguments, evidence a
   assert.equal(canLink('inference', 'challenges', 'note', 'claim'), true);
   assert.equal(canLink('evidence', 'supports', 'note', 'inference'), true);
   assert.equal(canLink('claim', 'assumes', 'note', 'inference'), true);
+  for (const kind of ['assumption', 'claim']) {
+    assert.equal(canLink(kind, 'assumes', 'note', 'claim'), false);
+    assert.equal(canLink(kind, 'assumes', 'note', 'inference'), true);
+    assert.equal(canLink(kind, 'assumes', 'ticket'), true);
+    assert.equal(canLink(kind, 'relates', 'note', 'claim'), true);
+  }
+  assert.equal(outgoingRelations('claim')[0], 'relates');
   const previous = linksFrom(graph, 'n-result');
   const link = {relation: 'tested_by', target_type: 'ticket', target_id: 1};
   assert.deepEqual(addNoteLink(graph, 'n-result', link).fields.links, [...previous, link]);
   assert.deepEqual(linksFrom(graph, 'n-result'), previous);
   assert.throws(() => addNoteLink(graph, 'n-result', previous[0]));
+});
+
+test('state edits bind every kind of full assessment to the graph the editor saw', () => {
+  for (const [kind, states] of Object.entries(noteStates)) {
+    for (const state of states) {
+      const guarded = ['assumption:adopted', 'claim:supported', 'claim:contested', 'inference:accepted'];
+      assert.equal(reviewsInputs(kind, state), guarded.includes(kind + ':' + state));
+    }
+    assert.equal(reviewsInputs(kind, undefined), false);
+  }
+});
+
+test('a pending support has its own cue without becoming a new graph relation', () => {
+  const graph = fixture();
+  graph.notes[2].pending_supports = ['n-a'];
+  graph.note_links.push({source_note_id: 'n-a', relation: 'supports', target_type: 'note', target_id: 'n-result'});
+  const before = structuredClone(graph);
+  for (const perspective of ['all', 'knowledge', 'engineering']) {
+    const view = project(graph, new Set(), {perspective});
+    const pending = view.edges.filter(edge => edge.data.pending);
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].data.type, 'supports');
+    assert.deepEqual(pending[0].sources, ['n:n-a']);
+    assert.deepEqual(pending[0].targets, ['n:n-result']);
+    const result = flatten(view).find(item => item.id === 'n:n-result');
+    assert.ok(result.height >= 87);
+  }
+  assert.deepEqual(graph, before);
 });
 
 test('both directions go through the full layout exactly once, except for reduced motion', () => {

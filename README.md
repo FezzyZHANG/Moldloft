@@ -89,13 +89,16 @@ still demonstrates Git verification.
 2. **知识** shows the evidence, assumption and inference behind the claim.
    **工程** shows tickets and directly linked notes. Click the dashed
    **经论证** connection to inspect the intervening inference.
-3. Select **训练站与测试站互不重合**. Its **反证待处理** notice points to an
-   audit that arrived after the premise was adopted. A notice stays on the
-   challenged note and can wait. Open the pending proposal, which acts on that
-   audit, and review its effect before applying it.
+3. Select **已有站点的预测得到改善**. Expand **待纳入依据** to read the later
+   station-by-station calculation. Choose **纳入依据** to include it in future
+   checks. Its dashed link becomes a double line.
+4. Select **校正也能改善新站的预测**. Expand **反证待评估** and choose
+   **标为已评估**. The claim stays supported. The same audit still awaits
+   review on **训练站与测试站互不重合**. Open the pending proposal there
+   and review its effect before applying it.
    Rejecting the station-split premise raises review hints for the inference,
    claim, figure and abstract. The original measurement remains available.
-4. In the claim inspector, **新建验证工单** creates a test that can run even if
+5. In the claim inspector, **新建验证工单** creates a test that can run even if
    the claim is in doubt. **添加支持论证** opens a new supporting argument.
 
 ## Plan and explore
@@ -111,7 +114,9 @@ matching tickets and their linked canvas notes.
   Add a dependency explicitly when one ticket must wait for another.
 - Write a `claim` (命题) for a testable statement and an `inference` (论证)
   for the reasoning behind it. Use **添加依据** on an inference to link
-  existing evidence or premises. An inference can support or challenge a claim.
+  existing evidence or premises. Use **关联** for a quick association.
+  For a logical dependency, route the premises through an inference that
+  supports or challenges the claim.
   The other note kinds are `assumption`, `question`, `evidence`, `decision` and
   general `note`. Reference notes can stay off the canvas.
 - A claim can supply a premise to a ticket (`assumes`) or link to a ticket
@@ -123,10 +128,14 @@ matching tickets and their linked canvas notes.
   resting on changed or withdrawn evidence flag the work that relies on them
   (**依据待复核**). An inference needs all of its inputs. A claim needs one valid
   support, so a rejected argument stays on record without a lasting warning.
-- Counter-evidence and counter-arguments leave a notice on the note they
-  challenge (**反证待处理**) and go no further. Change the note's state, or use
-  the inspector's confirm button to keep it. The same button acknowledges a
-  reviewed change. [Propagation rules](ARCHITECTURE.md#graph-reduction)
+- Direct evidence added to an already supported claim or adopted assumption
+  waits for **纳入依据**. It cannot replace a lost support while pending.
+- Counter-evidence and counter-arguments leave a local **反证待评估** notice.
+  **标为已评估** records which version you considered and when. A new or
+  revised challenge reopens the notice even on a **有争议** claim.
+  A full confirmation covers all current inputs and challenges. If the graph
+  changed during review, check the latest inputs before confirming again.
+  [Propagation rules](ARCHITECTURE.md#graph-reduction)
 
 ### Create and edit items from the CLI
 
@@ -270,8 +279,10 @@ the archive and restores it in one transaction. On an occupied workspace,
 
 This release writes database schema 2 and archive format 2. It upgrades a schema
 1 database the first time it opens one and still imports format 1 archives.
-Earlier releases refuse both, so update every machine that shares a mirror. To
-keep a way back, stop Moldloft and copy the database file before upgrading.
+New manifests include `min_writer_version: 2` to prevent an old mirror writer
+from replacing a newer archive. Stop all writers sharing the directory before
+upgrading. Copy the database first if you need a way back. Direct evidence
+without a saved review record appears as pending after migration.
 
 ## Connect an MCP client
 

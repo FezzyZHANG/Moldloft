@@ -1086,6 +1086,13 @@ body.resizing {
   pointer-events: none;
 }
 
+.edge.pending-support path.edge-main {
+  stroke-width: 2.5;
+  stroke-dasharray: 5 4;
+}
+
+.edge.pending-support path.edge-core { display: none; }
+
 :where(html:not(.touch-active)) .edge.supports:hover path.edge-main {
   stroke-width: 5.8;
 }
@@ -1357,7 +1364,28 @@ body.resizing {
 }
 
 .review-hints .muted { color: var(--attn); }
-.review-hints .challenged .muted { color: var(--attn-soft); }
+
+.input-reviews:not(:empty) {
+  display: grid;
+  gap: 6px;
+  margin-block: 0 12px;
+}
+
+.input-review {
+  --cue: var(--info);
+  min-width: 0;
+  border-left: 3px solid var(--cue);
+  background: color-mix(in srgb, var(--cue) 7%, var(--panel));
+}
+
+.input-review.open_challenges { --cue: var(--attn-soft); }
+.input-review summary { padding: 8px 10px; cursor: pointer; line-height: 1.5; }
+.input-review summary strong { color: var(--cue); }
+.input-review-body { padding: 0 10px 10px; }
+.input-review-body .markdown { max-height: 15rem; overflow: auto; }
+.input-review-body .toolbar { justify-content: space-between; margin-top: 8px; }
+.reviewed-challenge > .muted { display: block; font-size: 11px; }
+
 #item-context { overflow-wrap: anywhere; }
 
 .relation-row > span {

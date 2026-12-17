@@ -15,12 +15,18 @@
 - **Challenge notices.** `open_challenges` marks a note that has unweighed
   counter-evidence, at a level between information and a review hint. It does
   not propagate. The engineering view also draws folded counter-arguments.
+- Review individual challenges and pending direct evidence in the inspector.
+  A disputed claim still receives notices when counter-evidence changes.
+  A quick association uses `relates`. New logical premises for claims go
+  through an inference. Existing direct premises remain readable and removable.
 - **Upstream rewrites for agents.** `upstream_changes` tells an item that a
   direct premise, argument or blocker was rewritten. It reaches the next item only
   when this one is revised in turn. The new `upstream_ack` operation records that
   an item has been checked. The workbench does not show these hints.
-- A proposal that confirms a note now requires its original graph revision, so it
-  cannot vouch for inputs that changed after submission.
+- Confirmations and individual assessments require the reviewed graph
+  revision. This includes old pending proposals and ordinary note PATCH requests.
+- Format 2 manifests reject older mirror writers. An atomic final rename
+  keeps the previous manifest readable until the new one is published.
 - **Schema 2 and archive format 2.** Opening a version 1 database upgrades it in
   place. Earlier releases refuse the upgraded database and new archives. Version
   1 archives still import. Copy the database first if you may need to go back.

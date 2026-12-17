@@ -63,6 +63,8 @@ class ResearchTests(StoreCase):
                          ["n-reason", "n-transfer"])
         self.assertFalse(any(t["review_notes"] for t in self.store.snapshot()["tickets"]))
         self.assertEqual(self.item("n-split")["open_challenges"], ["n-audit"])
+        self.assertEqual(self.item("n-transfer")["open_challenges"], ["n-audit"])
+        self.assertEqual(self.item("n-local")["pending_supports"], ["n-followup"])
         before = [(t["id"], t["status"], t["ready"]) for t in self.store.snapshot()["tickets"]]
         self.store.apply_proposal(proposal["id"])
         snapshot = self.store.snapshot()

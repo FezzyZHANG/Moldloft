@@ -14,16 +14,18 @@ export function reviewsInputs(kind, state) {
 }
 
 export function outgoingRelations(kind) {
+  if (kind === 'claim') return ['relates', ...sourceRelations.claim];
   return [...(sourceRelations[kind] || []), 'relates'];
 }
 
 export function canLink(kind, relation, type, targetKind) {
   if (relation === 'relates') return true;
   if (!sourceRelations[kind]?.includes(relation)) return false;
+  if (relation === 'assumes' && type === 'note' && targetKind === 'claim') return false;
   if (kind === 'inference') return type === 'note' && targetKind === 'claim';
   if (kind === 'claim') {
     if (relation === 'tested_by') return type === 'ticket';
-    return type === 'ticket' || ['claim', 'inference'].includes(targetKind);
+    return type === 'ticket' || targetKind === 'inference';
   }
   return true;
 }

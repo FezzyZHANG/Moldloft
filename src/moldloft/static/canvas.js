@@ -412,7 +412,7 @@ export class Canvas {
 
     const gradients = [];
     for (const [edgeIndex, edge] of layout.edges.entries()) {
-      const {type, change, edges: items} = metadata.get(edge.id);
+      const {type, change, pending, edges: items} = metadata.get(edge.id);
       const origin = this.positions.get(edge.container) || {x: 0, y: 0};
       const sourceTone = nodeTone(metadata.get(edge.sources[0]));
       const targetTone = nodeTone(metadata.get(edge.targets[0]));
@@ -424,7 +424,8 @@ export class Canvas {
         gradients.push(gradient);
         group.style.setProperty('--edge-stroke', `url(#${gradId})`);
       }
-      const label = relationLabels[type] || type;
+      if (pending) group.classList.add('pending-support');
+      const label = pending ? '待纳入依据' : relationLabels[type] || type;
       const desc = (items || []).map(row => viaLabels[type] ? `${viaLabels[type]} ${row.via}` : type === 'requires'
         ? `#${row.blocker_id} → #${row.blocked_id}`
         : `${row.source_note_id} → ${row.target_type === 'ticket' ? `#${row.target_id}` : row.target_id}`);
@@ -512,10 +513,14 @@ export class Canvas {
     }, line)));
     const count = ticket?.blockers?.length || 0;
     const premise = item?.review_notes?.length || note?.adoption_stale;
+    const challenge = note?.open_challenges?.length;
+    const pending = note?.pending_supports?.length;
+    const compact = premise && challenge && pending;
     this.badges(card, data.face ? 65 : 67, [
       [count ? 'blocked' : 'ready', count ? `${count} 项阻塞` : ticket?.ready ? '可执行' : ''],
-      ['premise', premise ? '依据待复核' : ''],
-      ['challenged', note?.open_challenges?.length ? '反证待处理' : ''],
+      ['premise', premise ? compact ? '待复核' : '依据待复核' : ''],
+      ['challenged', challenge ? compact ? '有反证' : '反证待评估' : ''],
+      ['pending', pending ? compact ? '待纳入' : '待纳入依据' : ''],
     ]);
     this.badges(card, data.face ? height - 22 : item ? 88 : 37, [
       ['drifted', drift?.drifted ? `代码已漂移 ${drift.drifted}` : ''],

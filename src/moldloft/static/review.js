@@ -8,7 +8,9 @@ const stateNames = {pending: '待审核', expired: '已过期', applied: '已应
 const fieldNames = {confirmed_basis: '确认时的依据与反证', seen_text: '下游对上游改写的核对（agent）'};
 // Keep the recorded state and a short digest, which tell two confirmations apart.
 const showBasis = value => value && Object.entries(JSON.parse(value))
-  .map(([key, mark]) => `${key}  ${mark.replace(/:(.{8}).*/, ' $1')}`.trim()).join('\n');
+  .map(([key, mark]) => key.startsWith('weighed_at:') ?
+    `反证评估时间 · ${key.slice(11)}  ${mark || '应用时记录'}` :
+    `${key}  ${mark.replace(/:(.{8}).*/, ' $1')}`.trim()).join('\n');
 const readable = {confirmed_basis: showBasis, seen_text: value => value ? '待核对' : '已核对'};
 const showValue = value => value === null ? '∅' : typeof value === 'string' ? value : JSON.stringify(value);
 const showField = (name, value) => showValue(readable[name] ? readable[name](value) : value);

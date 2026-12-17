@@ -1,5 +1,6 @@
 import {AnchorPanel} from './anchors.js';
 import {AttentionSaver, ItemDraft} from './draft.js';
+import {inputReviews, reviewedLabel} from './input-review.js';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs, sameLink} from './knowledge.js';
 import {markdown} from './markdown.js';
 import {api, findItem, graphPath, readTarget, targetName} from './store.js';
@@ -141,11 +142,15 @@ export class Inspector {
     const isTicket = target.type === 'ticket';
     const graphId = this.store.graph.id;
     this.controls = new Map();
+    this.stateRevision = null;
     this.draft = new ItemDraft(async (base, fields) => {
       const path = `${graphPath(graphId)}/${target.type}s/${encodeURIComponent(target.id)}`;
       const payload = {version: base.version, fields};
-      if (isTicket ? 'group_name' in fields || 'parent_id' in fields :
-          reviewsInputs(fields.kind ?? base.kind, fields.state)) payload.revision = base.revision;
+      if (isTicket && ('group_name' in fields || 'parent_id' in fields)) payload.revision = base.revision;
+      if (!isTicket && reviewsInputs(fields.kind ?? base.kind, fields.state)) {
+        // An earlier text save can complete after the state has been chosen.
+        payload.revision = this.stateRevision ?? base.revision;
+      }
       try {
         const result = await api(path, 'PATCH', payload);
         await this.store.refresh(graphId).catch(this.actions.report);
@@ -186,13 +191,16 @@ export class Inspector {
         this.syncNoteStates(select.value);
         return select.value;
       });
-      fields.append(element('div', {className: 'field-grid'}, kind, this.select('state', [])),
+      this.reviewScope = element('div', {className: 'muted', role: 'status', hidden: ''});
+      fields.append(element('div', {className: 'field-grid'}, kind, this.select('state', [])), this.reviewScope,
         this.control('in_graph', element('input', {type: 'checkbox'}), node => node.checked, true),
         this.text('summary', 1000, true), this.markdownField('body'));
     }
     this.quick = element('div', {className: 'toolbar inspector-actions'});
     this.relations = element('section', {className: 'inspector-section'});
-    this.root.append(title, this.conflict, fields, this.quick, this.relations, this.anchorSection);
+    this.reviewRevision = null;
+    this.reviewInputs = element('section', {className: 'input-reviews', 'aria-label': '待核对材料'});
+    this.root.append(title, this.conflict, this.reviewInputs, fields, this.quick, this.relations, this.anchorSection);
     this.draft.load(current);
     this.syncControls();
   }
@@ -200,6 +208,7 @@ export class Inspector {
   control(key, node, read = control => control.value, toggle = false) {
     this.controls.set(key, {node, read});
     node.addEventListener(node.matches('select, [type=checkbox]') ? 'change' : 'input', () => {
+      if (key === 'state') this.stateRevision = this.store.graph.revision;
       this.draft.set(key, read(node));
       if (key === 'kind') {
         this.renderQuick();
@@ -289,6 +298,13 @@ export class Inspector {
   renderSave() {
     const draft = this.draft;
     if (!draft || !this.saveStatus) return;
+    if (this.target.type === 'note' && this.reviewScope) {
+      const {kind, state} = draft.values;
+      this.reviewScope.hidden = !!draft.conflict || state === draft.base?.state || !reviewsInputs(kind, state);
+      this.reviewScope.textContent = state === 'contested' ?
+        '保存时将当前反证标为已评估。以后新增或改写的反证会再次提醒。' :
+        '保存时将确认当前全部依据，并把现有反证标为已评估。';
+    }
     this.saveStatus.textContent = saveLabels[draft.state];
     this.saveStatus.dataset.state = draft.state;
     const box = this.conflict;
@@ -297,13 +313,13 @@ export class Inspector {
     const current = this.current();
     const conflict = draft.conflict;
     box.replaceChildren(element('strong', {text: conflict ? '版本冲突 · 本地草稿已保留' : '保存失败 · 本地草稿已保留'}));
-    if (draft.error) box.append(element('p', {text: draft.error.message}));
+    if (draft.error && !conflict) box.append(element('p', {text: draft.error.message}));
     if (!conflict) {
       box.append(button('重试保存', () => this.save()));
       return;
     }
     const usable = current && !conflict.deleted && !(current.version < conflict.current?.version) &&
-      !(current.revision < conflict.revision) && (current.version !== draft.base.version ||
+      !(current.revision < conflict.revision) && (Number.isInteger(conflict.revision) || current.version !== draft.base.version ||
         current.revision !== draft.base.revision);
     if (usable) {
       const recheck = this.target.type === 'note' && reviewsInputs(draft.values.kind, draft.patch.state);
@@ -336,6 +352,22 @@ export class Inspector {
     return () => this.actions.run(() => this.actions.guard(action));
   }
 
+  reviewAction(row, operation) {
+    // Capture the revision now. Saving another draft or polling the server
+    // between reading and clicking must never advance a review's base.
+    const graph = {id: row.graph_id, revision: row.revision};
+    return this.runAfterSave(async () => {
+      try {
+        await this.store.mutate([operation], graph);
+      } catch (error) {
+        if (error.status !== 409) throw error;
+        await this.store.refresh(graph.id);
+        throw new Error('图谱已更新，本次确认没有生效。请核对最新材料后再确认。');
+      }
+      await this.store.refresh(graph.id);
+    });
+  }
+
   renderQuick() {
     const {store, target} = this;
     const isTicket = target.type === 'ticket';
@@ -361,16 +393,10 @@ export class Inspector {
         button('新建验证工单', () => this.actions.run(() => this.actions.create('ticket', 'note', id))));
     }
     const confirmation = confirmations[row.kind];
-    if (row.state === confirmation?.state && (row.adoption_stale || row.open_challenges?.length)) {
-      // Confirming records the inputs and challenges in view, so guard it with the
-      // graph revision. The note's own version does not change when they do.
-      actions.push(button(row.adoption_stale ? confirmation.label : '已权衡反证，维持结论', this.runAfterSave(async () => {
-        const {kind, state} = this.current();
-        if (kind !== row.kind || state !== confirmation.state) throw new Error('笔记状态已变更，请重新确认');
-        await store.mutate([{op: 'note_update', note_id: id, fields: {state}}],
-          {id: row.graph_id, revision: row.revision});
-        await store.refresh();
-      })));
+    if (row.state === confirmation?.state && row.adoption_stale) {
+      const bulk = row.open_challenges?.length || row.pending_supports?.length;
+      actions.push(button(confirmation.label + (bulk ? '（含全部依据与反证）' : ''),
+        this.reviewAction(row, {op: 'note_update', note_id: id, fields: {state: row.state}})));
     }
     actions.push(button('删除', this.runAfterSave(async () => {
       if (!confirm(`删除「${this.current().title}」？`)) return;
@@ -456,6 +482,11 @@ export class Inspector {
         }));
       }
       const allowed = outgoingRelations(kind);
+      if (kind === 'claim' || kind === 'inference') {
+        rows.push(element('li', {className: 'muted', text: kind === 'claim' ?
+          '用「关联」快速连接笔记。需要共同前提时，先添加支持论证。不同论证是独立的支持路径。' :
+          '一条论证中的前提和证据必须共同成立。'}));
+      }
       const relation = options(element('select', {'aria-label': '链接类型'}),
         allowed.map(key => [key, relationLabels[key]]));
       const other = element('select', {'aria-label': '链接目标'});
@@ -480,16 +511,27 @@ export class Inspector {
       updateTargets();
       rows.push(element('li', {className: 'link-editor'}, relation, other, add));
     }
-    const reviews = (this.current()?.review_notes || []).map(note =>
+    const current = this.current();
+    const reviews = (current?.review_notes || []).map(note =>
       row('依据待复核', targetButton('note', note)));
-    for (const note of this.current()?.open_challenges || []) {
-      const notice = row('反证待处理', targetButton('note', note));
-      notice.classList.add('challenged');
-      reviews.push(notice);
+    if (this.reviewRevision !== current?.revision) {
+      this.reviewRevision = current?.revision;
+      const prompts = current && target.type === 'note' ?
+        inputReviews(graph, current, ref => this.actions.reference(ref), (item, op) => this.reviewAction(item, op)) : [];
+      this.reviewInputs.replaceChildren(...prompts);
     }
     const inference = this.draft.values.kind === 'inference';
     const backlinks = graph.note_links.filter(link => link.target_type === target.type && link.target_id === target.id)
-      .map(link => row(relationLabels[link.relation], targetButton('note', link.source_note_id)));
+      .map(({relation, source_note_id: id}) => {
+        let label = relationLabels[relation];
+        if (relation === 'supports' && current?.pending_supports?.includes(id)) label = '待纳入依据';
+        if (relation === 'challenges' && Object.hasOwn(current?.challenge_reviews || {}, id)) {
+          return element('li', {className: 'reviewed-challenge'},
+            targetButton('note', id),
+            element('span', {className: 'muted', text: reviewedLabel(current.challenge_reviews[id])}));
+        }
+        return row(label, targetButton('note', id));
+      });
     relations.replaceChildren(...(reviews.length ? [element('ul', {className: 'relations review-hints'}, ...reviews)] : []),
       element('h3', {text: target.type === 'ticket' ? '依赖与前提' : inference ? '论证指向' : '链接'}),
       ...(rows.length ? [element('ul', {className: 'relations'}, ...rows)] :

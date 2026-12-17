@@ -211,7 +211,7 @@ export function project(graph, collapsed = new Set(), filter = {}) {
       const {ticket, note, drift} = node.data;
       if (!ticket && !note) continue;
       const badge = ticket?.ready || ticket?.blockers?.length || (note || ticket).review_notes?.length ||
-        note?.adoption_stale || note?.open_challenges?.length;
+        note?.adoption_stale || note?.open_challenges?.length || note?.pending_supports?.length;
       node.width = 202;
       node.height = 66 + (badge ? 21 : 0) + (drift ? 21 : 0);
       node.data.face = {width: node.width, height: node.height};
@@ -228,6 +228,9 @@ export function project(graph, collapsed = new Set(), filter = {}) {
     const id = JSON.stringify([source, target, type, change]);
     if (!bundles.has(id)) {
       bundles.set(id, {id, sources: [source], targets: [target], data: {type, change, edges: []}});
+    }
+    if (type === 'supports' && visible.get(target)?.data.note?.pending_supports?.includes(row.source_note_id)) {
+      bundles.get(id).data.pending = true;
     }
     bundles.get(id).data.edges.push(row);
   }
