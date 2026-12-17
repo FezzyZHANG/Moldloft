@@ -4,10 +4,18 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+import sys
 
 from .errors import DomainError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# Statements that bring a database from the keyed version to the next one.
+_UPGRADES = {
+    1: ("ALTER TABLE notes ADD COLUMN confirmed_basis TEXT",
+        "ALTER TABLE ticket_edges ADD COLUMN seen_text TEXT",
+        "ALTER TABLE note_links ADD COLUMN seen_text TEXT"),
+}
 
 _SCHEMA = """
 CREATE TABLE graphs (
@@ -23,18 +31,18 @@ CREATE TABLE tickets (
 );
 CREATE TABLE ticket_edges (
     blocker_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-    blocked_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    blocked_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE, seen_text TEXT,
     PRIMARY KEY (blocker_id, blocked_id), CHECK (blocker_id != blocked_id)
 );
 CREATE TABLE notes (
     id TEXT PRIMARY KEY, graph_id TEXT NOT NULL REFERENCES graphs(id) ON DELETE CASCADE,
     title TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
     body TEXT NOT NULL DEFAULT '', in_graph INTEGER NOT NULL DEFAULT 1, adopted_body_hash TEXT,
-    version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, confirmed_basis TEXT
 );
 CREATE TABLE note_links (
     source_note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE, relation TEXT NOT NULL,
-    target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+    target_type TEXT NOT NULL, target_id TEXT NOT NULL, seen_text TEXT,
     PRIMARY KEY (source_note_id, relation, target_type, target_id)
 );
 CREATE TABLE anchors (
@@ -98,7 +106,13 @@ def init_db(db_path: Path) -> Path:
                     conn.execute(statement)
                 now = utc_now()
                 conn.execute("INSERT INTO graphs VALUES ('default', 'Default', 0, ?, ?)", (now, now))
-                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            for step in range(version or SCHEMA_VERSION, SCHEMA_VERSION):
+                for statement in _UPGRADES[step]:
+                    conn.execute(statement)
+            conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    if 0 < version < SCHEMA_VERSION:
+        print(f"info: upgraded {db_path} from schema version {version} to {SCHEMA_VERSION}; "
+              "earlier Moldloft releases can no longer open it", file=sys.stderr)
     return db_path
 
 

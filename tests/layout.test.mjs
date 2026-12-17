@@ -171,6 +171,29 @@ test('vendored layout is deterministic for compound parent endpoints and packed 
   }
 });
 
+test('research projections route short cards, parent links and drift badges in the real worker', async () => {
+  const input = graph([ticket(1), ticket(2, 1), ticket(3)], [edge(1, 2), edge(2, 3)], [
+    {...note('n-e'), kind: 'evidence'}, {...note('n-i'), kind: 'inference'},
+    {...note('n-c'), kind: 'claim', review_notes: ['n-i']},
+  ], [link('n-e', 'relates', 'ticket', 1), link('n-e', 'supports', 'note', 'n-i'),
+    link('n-i', 'supports', 'note', 'n-c'), link('n-c', 'tested_by', 'ticket', 3)]);
+  const drift = new Map([[1, {target_type: 'note', target_id: 'n-c', status: 'missing'}]]);
+  for (const perspective of ['knowledge', 'all', 'engineering']) {
+    const projection = project(input, new Set(), {perspective, drift});
+    const output = await compute(projection);
+    verifyGeometry(output);
+    assert.equal(output.edges.length, projection.edges.length);
+    const claim = flatten(output).find(n => n.id === noteKey('n-c'));
+    assert.ok(claim.height >= 108);
+    assert.equal(claim.data.drift.missing, 1);
+    if (perspective === 'engineering') {
+      const via = output.edges.find(e => e.data.type === 'via');
+      assert.equal(via.labels[0].text, '经论证');
+      assert.ok(Number.isFinite(via.labels[0].x));
+    }
+  }
+});
+
 test('a collapsed-group cycle keeps both routed dependencies', async () => {
   const input = graph([ticket(1, null, 'A'), ticket(2, null, 'B'), ticket(3, null, 'B'), ticket(4, null, 'A')],
     [edge(1, 2), edge(3, 4)]);

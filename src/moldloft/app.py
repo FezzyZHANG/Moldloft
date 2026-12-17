@@ -58,7 +58,7 @@ class NoteCreate(Payload):
     fields: dict
 
 
-class NotePatch(Payload):
+class NotePatch(Revision):
     fields: dict
     version: int
 

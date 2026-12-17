@@ -65,7 +65,7 @@ export class WorkbenchStore {
   connection = 'offline';
   mirror = null;
   collapsed = new Set();
-  view = {mode: 'graph', search: '', status: '', group: '', local: false, direction: 'both', depth: 1,
+  view = {mode: 'graph', perspective: 'all', search: '', status: '', group: '', local: false, direction: 'both', depth: 1,
     showNotes: true, types: new Set(edgeTypes), connect: null};
   listeners = new Set();
   opening = 0;

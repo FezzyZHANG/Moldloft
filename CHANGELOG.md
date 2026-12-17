@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- **Research notes.** Claims and inferences share the note editor, anchors,
+  search, proposals and archives. An inference can support or challenge a
+  claim. Tickets using a claim as a premise receive review hints separately
+  from tickets created to test it.
+- **Review hints.** Confirming a claim or inference now records its text and
+  inputs, as adopting an assumption does for its text. Edited, withdrawn or
+  unlinked evidence reaches the arguments, claims and tickets that rely on it.
+  An inference needs every input. A claim needs one valid support, so a rejected
+  or superseded argument no longer leaves a permanent hint. All notes expose
+  `review_notes`.
+- **Challenge notices.** `open_challenges` marks a note that has unweighed
+  counter-evidence, at a level between information and a review hint. It does
+  not propagate. The engineering view also draws folded counter-arguments.
+- Review individual challenges and pending direct evidence in the inspector.
+  A disputed claim still receives notices when counter-evidence changes.
+  A quick association uses `relates`. New logical premises for claims go
+  through an inference. Existing direct premises remain readable and removable.
+- **Upstream rewrites for agents.** `upstream_changes` tells an item that a
+  direct premise, argument or blocker was rewritten. It reaches the next item only
+  when this one is revised in turn. The new `upstream_ack` operation records that
+  an item has been checked. The workbench does not show these hints.
+- Confirmations and individual assessments require the reviewed graph
+  revision. This includes old pending proposals and ordinary note PATCH requests.
+- Format 2 manifests reject older mirror writers. An atomic final rename
+  keeps the previous manifest readable until the new one is published.
+- **Schema 2 and archive format 2.** Opening a version 1 database upgrades it in
+  place. Earlier releases refuse the upgraded database and new archives. Version
+  1 archives still import. Copy the database first if you may need to go back.
+- **Three perspectives.** Switch between the full graph, knowledge and
+  engineering. The canvas carries the selection through the full layout.
+  Try the synthetic station study with `moldloft demo --research`.
 - **Touch input.** `serve --input auto|mouse|touch` (or `MOLDLOFT_INPUT`)
   selects pointer handling, reported to the page by `GET /api/ui`. In `auto`
   and `touch` the canvas pans with one finger (also from a card or edge),

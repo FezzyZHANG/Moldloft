@@ -76,6 +76,31 @@ repository-relative paths. A trailing slash matches files under that directory.
 Other entries match the exact path and its descendants. Pinning, verification
 and suggestions respect the same rules.
 
+## Try the three views
+
+Run `moldloft demo --research` and open <http://127.0.0.1:8791>. The station
+study uses synthetic results and a temporary database. It needs no checkout
+mapping. Stopping the demo discards edits. The original `moldloft demo`
+still demonstrates Git verification.
+
+1. Select **校正也能改善新站的预测**. Switch between **全量** (all),
+   **知识** (knowledge) and **工程** (engineering). The graph and table share
+   the same data. The inspector keeps your selection across views.
+2. **知识** shows the evidence, assumption and inference behind the claim.
+   **工程** shows tickets and directly linked notes. Click the dashed
+   **经论证** connection to inspect the intervening inference.
+3. Select **已有站点的预测得到改善**. Expand **待纳入依据** to read the later
+   station-by-station calculation. Choose **纳入依据** to include it in future
+   checks. Its dashed link becomes a double line.
+4. Select **校正也能改善新站的预测**. Expand **反证待评估** and choose
+   **标为已评估**. The claim stays supported. The same audit still awaits
+   review on **训练站与测试站互不重合**. Open the pending proposal there
+   and review its effect before applying it.
+   Rejecting the station-split premise raises review hints for the inference,
+   claim, figure and abstract. The original measurement remains available.
+5. In the claim inspector, **新建验证工单** creates a test that can run even if
+   the claim is in doubt. **添加支持论证** opens a new supporting argument.
+
 ## Plan and explore
 
 Create or switch graphs in the top bar. Select a ticket or note to open its
@@ -87,12 +112,30 @@ matching tickets and their linked canvas notes.
   direct blocker is `done`. A `closed` blocker still blocks.
 - A parent groups its descendants. Children inherit their root's group name.
   Add a dependency explicitly when one ticket must wait for another.
-- Write an `assumption`, `question`, `evidence`, `decision` or general `note`.
-  Use `assumes` for a premise, `supports` or `challenges` for evidence and
-  `relates` for a general connection. Reference notes can stay off the canvas.
-- Adopting an assumption records a hash of its title and body. On-graph
-  premises that are unadopted or have changed flag linked and downstream
-  tickets for review. Re-adopt a reviewed assumption to acknowledge the edit.
+- Write a `claim` (命题) for a testable statement and an `inference` (论证)
+  for the reasoning behind it. Use **添加依据** on an inference to link
+  existing evidence or premises. Use **关联** for a quick association.
+  For a logical dependency, route the premises through an inference that
+  supports or challenges the claim.
+  The other note kinds are `assumption`, `question`, `evidence`, `decision` and
+  general `note`. Reference notes can stay off the canvas.
+- A claim can supply a premise to a ticket (`assumes`) or link to a ticket
+  testing that claim (`tested_by`). Only the former carries review hints.
+  [Link rules and states](MCP.md#ticket-and-note-fields) also apply to CLI
+  batches and imports.
+- Adopting an assumption, marking a claim `supported` or accepting an inference
+  records its text and inputs. On-graph notes that are unconfirmed, edited or
+  resting on changed or withdrawn evidence flag the work that relies on them
+  (**依据待复核**). An inference needs all of its inputs. A claim needs one valid
+  support, so a rejected argument stays on record without a lasting warning.
+- Direct evidence added to an already supported claim or adopted assumption
+  waits for **纳入依据**. It cannot replace a lost support while pending.
+- Counter-evidence and counter-arguments leave a local **反证待评估** notice.
+  **标为已评估** records which version you considered and when. A new or
+  revised challenge reopens the notice even on a **有争议** claim.
+  A full confirmation covers all current inputs and challenges. If the graph
+  changed during review, check the latest inputs before confirming again.
+  [Propagation rules](ARCHITECTURE.md#graph-reduction)
 
 ### Create and edit items from the CLI
 
@@ -103,6 +146,8 @@ use the ID returned by `new`.
 moldloft new "Check the release window" --group Release --priority high
 moldloft new "Publish the release" --after 1
 moldloft new "Window is available" --note n-window --kind assumption
+moldloft new "The fix reduces latency" --note n-latency --kind claim
+moldloft new "Compare matched workloads" --note n-comparison --kind inference
 moldloft ready --json
 moldloft done 1
 moldloft ls --status open
@@ -231,6 +276,13 @@ against silently overwriting an archive whose manifest is ahead of or diverged
 from the live database. Import validates
 the archive and restores it in one transaction. On an occupied workspace,
 `import DIR --replace` replaces the entire target's graph data.
+
+This release writes database schema 2 and archive format 2. It upgrades a schema
+1 database the first time it opens one and still imports format 1 archives.
+New manifests include `min_writer_version: 2` to prevent an old mirror writer
+from replacing a newer archive. Stop all writers sharing the directory before
+upgrading. Copy the database first if you need a way back. Direct evidence
+without a saved review record appears as pending after migration.
 
 ## Connect an MCP client
 

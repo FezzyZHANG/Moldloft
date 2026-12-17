@@ -106,7 +106,9 @@ def _args(argv):
     restore = commands.add_parser("import", help="restore a workspace archive")
     restore.add_argument("directory", metavar="DIR")
     restore.add_argument("--replace", action="store_true")
-    commands.add_parser("demo", help="serve a disposable example").add_argument("--port", type=int, default=8791)
+    demo = commands.add_parser("demo", help="serve a disposable example")
+    demo.add_argument("--port", type=int, default=8791)
+    demo.add_argument("--research", action="store_true", help="explore claims, inferences and ticket views")
     if not rest or (rest[0].startswith("-") and rest[0] not in ("--help", "-h")):
         rest.insert(0, "serve")
     args = parser.parse_args(rest, namespace=settings)
@@ -156,9 +158,15 @@ def _serve(path, roots, host, port, reload=False, mirror=None, input_mode="auto"
                     os.environ[k] = value
 
 
-def _demo(port):
+def _demo(port, *, research=False):
     with TemporaryDirectory(prefix="moldloft-demo-") as temp:
         root = Path(temp)
+        if research:
+            from .research_demo import seed_research
+            store = Store(root / "research.db")
+            seed_research(store)
+            _serve(store.db_path, {}, "127.0.0.1", port)
+            return
         repo = root / "example"
         repo.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -313,7 +321,7 @@ def main(argv=None) -> int:
         args = _args(argv)
         command, graph = args.command, args.graph or "default"
         if command == "demo":
-            _demo(args.port)
+            _demo(args.port, research=args.research)
             return 0
         path = resolve_db_path(args.db)
         if args.db is None and not os.environ.get("MOLDLOFT_DB"):

@@ -11,6 +11,7 @@ from moldloft.config import default_db_path, load_env_file, RepoConfig, resolve_
 from moldloft.db import connect, init_db, rebuild_fts, utc_now, write_tx
 from moldloft.errors import DomainError
 from moldloft.reducer import reduce_graph
+from moldloft.store import Store
 from tests import StoreCase
 
 
@@ -24,15 +25,32 @@ class DatabaseTests(StoreCase):
         self.assertEqual(init_db(path), path)
         self.assertRegex(utc_now(), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         with closing(connect(path)) as conn:
-            for pragma, expected in (("journal_mode", "wal"), ("foreign_keys", 1), ("busy_timeout", 5000), ("user_version", 1)):
+            for pragma, expected in (("journal_mode", "wal"), ("foreign_keys", 1), ("busy_timeout", 5000), ("user_version", 2)):
                 self.assertEqual(conn.execute(f"PRAGMA {pragma}").fetchone()[0], expected)
             with self.assertRaises(ValueError), write_tx(conn):
                 conn.execute("UPDATE graphs SET name='Transient'")
                 raise ValueError()
             self.assertEqual(conn.execute("SELECT name FROM graphs").fetchone()["name"], "Default")
-            conn.execute("PRAGMA user_version=2")
-        with self.assertRaisesRegex(DomainError, "version 2"):
+            conn.execute("PRAGMA user_version=3")
+        with self.assertRaisesRegex(DomainError, "version 3"):
             init_db(path)
+
+    def test_version_one_database_is_upgraded_in_place(self):
+        path = self.store.db_path
+        self.note("n-old", kind="assumption", state="adopted", links=[link("ticket", self.ticket("Use"))])
+        with closing(connect(path)) as conn, write_tx(conn):
+            conn.execute("ALTER TABLE notes DROP COLUMN confirmed_basis")
+            for table in ("ticket_edges", "note_links"):
+                conn.execute(f"ALTER TABLE {table} DROP COLUMN seen_text")
+            conn.execute("PRAGMA user_version=1")
+        with patch("sys.stderr") as stderr:
+            before = Store(path).snapshot()
+            self.assertIn("schema version 1 to 2", "".join(c.args[0] for c in stderr.write.call_args_list))
+        self.assertEqual(before["tickets"][0]["review_notes"], [])
+        self.assertFalse(before["notes"][0]["adoption_stale"])
+        with patch("sys.stderr") as stderr:
+            self.assertEqual(Store(path).snapshot(), before)
+            stderr.write.assert_not_called()
 
     def test_explicit_configuration_and_precedence(self):
         with patch.dict(os.environ, {"LOCALAPPDATA": str(self.root)}, clear=True):
@@ -171,10 +189,11 @@ class GraphTests(StoreCase):
         self.assertFalse(self.store.get_ready_work())
         self.store.patch_ticket(a, {"status": "done"}, version=3)
         self.assertEqual([t["id"] for t in self.store.get_ready_work()], [b])
-        self.store.patch_note("n-direct", {"body": "changed", "state": "adopted"}, version=1)
+        self.store.patch_note("n-direct", {"body": "changed", "state": "adopted"},
+                              version=1, revision=self.store.revision())
         self.assertTrue(self.store.get_item("note:n-direct")["item"]["adoption_stale"])
         self.assertEqual(self.store.get_item(b)["item"]["review_notes"], ["n-chain", "n-direct"])
-        self.store.patch_note("n-direct", {"state": "adopted"}, version=2)
+        self.store.patch_note("n-direct", {"state": "adopted"}, version=2, revision=self.store.revision())
         self.assertFalse(self.store.get_item("n-direct")["item"]["adoption_stale"])
         self.store.patch_note("n-direct", {"in_graph": False}, version=3)
         self.assertEqual(self.store.get_item(b)["item"]["assumptions"], [])

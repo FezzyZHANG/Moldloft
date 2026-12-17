@@ -49,15 +49,18 @@ proposal receipt has just the three keys listed below.
 - **Graphs and ready work.** Graph rows contain `id`, `name`, `revision`,
   `ticket_count`, `note_count` and `pending_proposals`. Ready rows contain
   `id`, `title`, `status`, `ready`, `priority`, `version`, `parent_id`,
-  `group_name`, `blockers`, `review_notes`, `assumptions` and `anchor_count`.
+  `group_name`, `blockers`, `review_notes`, `upstream_changes`, `assumptions`
+  and `anchor_count`.
   Only open tickets with zero unfinished direct blockers qualify.
 - **Items.** A target is a string such as `"12"`, `"#12"`, `"ticket:12"`,
   `"n-window"` or `"note:n-window"`. Omitting `graph_id` in `get_item` looks up
   the owning graph. Neighbors contain `target_type`, `target_id`, `title`,
   `relation` and `direction` (`in` or `out`). Ticket relationships here are
   `contains` and `blocks`. Notes use the relations below. The `item` contains
-  the stored row, plus `blockers`, `ready`, `assumptions` and `review_notes`
-  for a ticket or `adoption_stale` for a note. Outgoing note links appear in
+  the stored row, plus `blockers`, `ready`, `assumptions`, `review_notes` and
+  `upstream_changes` for a ticket. A note has `adoption_stale`, `review_notes`,
+  `pending_supports`, `open_challenges`, `challenge_reviews` and `upstream_changes`.
+  Outgoing note links appear in
   `neighbors`. Saved `anchors` carry the authored and computed fields described
   below, plus `id`, `graph_id`, `target_type`, `target_id` and `created_at`.
 - **Search.** Use `kind` of `"ticket"`, `"note"` or `null`. ID, full-text prefix
@@ -93,6 +96,9 @@ and anchor targets. A new note needs a workspace-unique ID matching
 | `anchor_add` | `target_type`, `target_id`, `anchor` | Pin evidence on a `ticket` or `note`. |
 | `anchor_update` | `anchor_id`, `anchor` | Merge the supplied coordinates or text with the existing anchor and resolve the pin again. |
 | `anchor_remove` | `anchor_id` | Remove the saved anchor. |
+| `upstream_ack` | `target_type`, `target_id` | Record that a `ticket` or `note` has taken its `upstream_changes` into account. |
+| `basis_accept` | `note_id`, `source_note_id` | Include one recorded evidence note listed in the target's `pending_supports`. |
+| `challenge_ack` | `note_id`, `source_note_id` | Mark one current `open_challenges` entry as assessed, leaving the verdict unchanged. |
 
 ### Ticket and note fields
 
@@ -109,6 +115,8 @@ Titles must contain non-whitespace text. Limits in characters are 200 for
 | Note kind | States (default first on create or change of kind) | Outgoing relations |
 | --- | --- | --- |
 | `assumption` | `proposed`, `adopted`, `refuted`, `retired` | `assumes`, `relates` |
+| `claim` | `proposed`, `supported`, `contested`, `refuted`, `superseded` | `assumes`, `tested_by`, `relates` |
+| `inference` | `proposed`, `accepted`, `rejected`, `superseded` | `supports`, `challenges`, `relates` |
 | `question` | `open`, `resolved` | `relates` |
 | `evidence` | `recorded`, `superseded` | `supports`, `challenges`, `relates` |
 | `decision` | `proposed`, `accepted`, `superseded` | `relates` |
@@ -118,6 +126,52 @@ Each entry in `fields.links` requires `relation`, `target_type` (`ticket` or
 `note`) and `target_id`. Targets must exist in the resulting graph. Duplicate
 and self links are invalid. On update, omitting `links` preserves the list.
 Supplying `[]` clears it.
+
+A claim's `assumes` link points to a ticket or inference using it as a
+premise. Use `relates` for a quick association. To make a claim depend on
+premises, link each assumption or claim to an inference with `assumes`, then
+link that inference to the conclusion with `supports`. Existing direct
+premise links to claims can be kept or removed. A `tested_by` link points to a
+verification ticket. An inference's `supports` and `challenges` links must
+point to claims. Evidence can support or challenge either an inference or
+the claim itself. To attach inputs to an inference, update the originating
+evidence, assumption or claim, preserving its other outgoing links.
+
+| Computed field | Level | Meaning |
+| --- | --- | --- |
+| `review_notes` | Warning | Notes whose condition undermines this item. Review before relying on it. |
+| `adoption_stale` | Warning | The text or an input changed after the note was confirmed. |
+| `pending_supports` | Information | Late direct evidence waiting for admission to a supported claim or adopted assumption. |
+| `open_challenges` | Notice | Counter-evidence or counter-arguments not yet weighed. Handle it when convenient. Between information and a warning, and never passed on to other items. |
+| `challenge_reviews` | Record | Current assessed challenges keyed by source ID. The value is a UTC timestamp, null for an undated older assessment or an empty string for a proposed assessment. |
+| `upstream_changes` | Agent | Direct premises, arguments or blockers rewritten since this item last took them into account. The workbench does not show it. |
+
+Review hints follow `assumes`, `supports` and downstream ticket dependencies.
+Sources are unconfirmed or changed assumptions, claims and inferences, and
+superseded evidence. An inference relies on all of its inputs. A claim relies
+on any one valid support, so a rejected, superseded or proposed inference raises
+a hint only when no admitted evidence or accepted inference remains. A test of a
+claim, a challenge and a general association do not pass hints along.
+`assumptions` contains only actual assumption IDs.
+
+For a single assessment, propose a `basis_accept` or `challenge_ack` operation.
+For example, `{"op":"challenge_ack","note_id":"n-transfer","source_note_id":"n-audit"}`
+leaves the same audit on other targets untouched. Both notes must be on the graph.
+Only human approval applies the proposal. A `note_update` that sets the same
+confirmed state again (`adopted`, `supported` or `accepted`) without changing
+the title or body confirms the entire current basis and all active challenges.
+Entering `contested` weighs the current challenges. Later changes raise fresh notices.
+[Full rules](ARCHITECTURE.md#graph-reduction)
+
+`upstream_changes` moves one step at a time. When it is not empty, compare the
+item with the rewritten text, revise the item only if the rewrite forces a
+change, and put `upstream_ack` for it in the same batch. An item that stays as
+it is ends the trace. A revised item raises `upstream_changes` on its own direct
+dependents. Confirming a note again also acknowledges them.
+
+The canvas can fold a path through an inference in engineering view.
+The displayed `via` and `via_challenges` edges are never API links or proposal
+operations.
 
 These `propose_changes` arguments queue a ticket and its premise for review on
 a new default graph. For an existing graph, read its current `revision` first.
@@ -181,10 +235,11 @@ anchors. They perform an `anchor_update` directly.
    submitted operation includes the field. Rejection requires a nonblank reason.
 4. **Recheck on apply.** For a batch consisting entirely of `ticket_update`
    and/or `note_update` operations that omit `parent_id`, `group_name` and
-   `links`, the server captures each target's `version` at submission. Such a
-   batch can survive an unrelated graph revision if every target still has its
-   captured version. Deleting and recreating a target note invalidates the
-   original edit. Every other batch requires its original graph revision.
+   `links`, and that neither confirm a note nor mark it contested, the server captures each target's
+   `version` at submission. Such a batch can survive an unrelated graph revision
+   if every target still has its captured version. Deleting and recreating a
+   target note invalidates the original edit. Every other batch requires its
+   original graph revision.
 5. **Read the decision.** Inspecting a stale proposal leaves it pending. An apply
    attempt with a revision, version or deleted-target conflict records `expired`
    and returns a conflict. Apply also validates the amended batch and resolves

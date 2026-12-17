@@ -8,7 +8,9 @@ are in the [user guide](README.md).
 
 ## Persistence and identity
 
-`db.py` owns schema version **1** (`PRAGMA user_version`). A new workspace starts
+`db.py` owns schema version **2** (`PRAGMA user_version`). Opening a version 1
+database upgrades it in place and prints an `info:` line. Earlier releases refuse
+the upgraded file. A new workspace starts
 with a graph named Default whose ID is `default`. Connections enable foreign keys,
 and initialization enables WAL. Each graph snapshot reads from one transaction.
 
@@ -17,7 +19,7 @@ and initialization enables WAL. Each graph snapshot reads from one transaction.
 | `graphs` | Stable ID, display name, revision and timestamps |
 | `tickets` | Global integer ID, graph, authored fields, status, priority, parent and version |
 | `ticket_edges` | Unique directed pair of blocker and blocked ticket IDs |
-| `notes` | Global `n-…` ID, graph, title, kind, state, summary, body, visibility, adoption hash and version |
+| `notes` | Global `n-…` ID, graph, title, kind, state, summary, body, visibility, confirmed text hash and basis, and version |
 | `note_links` | Source note, relation and typed ticket or note target |
 | `anchors` | Target, authored Git coordinates and evidence captured at pin time |
 | `proposals` | Submitted batch, base revision, review decision and application result |
@@ -42,13 +44,73 @@ references in parents, edges, links and anchors.
 | --- | --- |
 | Ticket containment | Each ticket has at most one parent in its graph. The reducer rejects cycles and propagates the root's group to descendants. |
 | Ticket dependency | `A → B` means B depends on A. The reducer checks this DAG independently. An open ticket is ready when all direct blockers are done. |
-| Note link | `assumes` starts at an assumption. `supports` and `challenges` start at evidence. `relates` accepts any note kind. Targets belong to the same graph. |
+| Note link | The reducer validates both endpoints against the completed batch, including links to new items. The [note types and link rules](MCP.md#ticket-and-note-fields) apply within one graph. |
 
-Snapshot enrichment derives blockers, readiness and review hints. Assumptions
-reach tickets through `assumes` links and downstream dependencies. Traversal
-stops at off-graph notes and tracks visited items. An adopted assumption stores
-the SHA-256 of its title and body encoded as a compact UTF-8 JSON array.
-A changed digest or an unadopted premise raises a review hint.
+Snapshot enrichment derives blockers, readiness, review hints and challenge
+notices. They never change an authored state, a blocker or readiness. Traversal
+stops at off-graph notes and tracks visited items. Claims and inferences use the
+existing note IDs, version checks, search index and Git anchors.
+
+**Confirmation.** Choosing `adopted` for an assumption, `supported` for a claim
+or `accepted` for an inference confirms it. `adopted_body_hash` stores the
+SHA-256 of its title and body encoded as a compact UTF-8 JSON array.
+`confirmed_basis` is a JSON object that maps each incoming `relation:note-id`
+to a fingerprint once the whole batch is applied. Evidence and challenges are
+fingerprinted by state and text. Assumptions, claims and supporting inferences
+have their own confirmation and get an empty fingerprint. `adoption_stale` is
+true once the text or a relevant input differs. Setting the same state again
+without editing the text records the current view. `basis.py` calculates these
+records and derives review cues without reading the clock.
+
+An incoming link can change without increasing the target's version.
+Note PATCH requests that confirm or mark a dispute therefore require both
+`version` and the reviewed graph `revision`. Review operations also require
+the graph revision in a batch. The store checks it inside the write transaction
+and returns 409 on a conflict. A pending proposal is checked for these operations
+even if an older release saved a per-item version map. Reading a note takes no
+long-lived write lock.
+
+**Support.** Use `relates` for an association. New premises of a claim must
+pass through an inference. An older direct `assumes` link can remain in place.
+Removing a previously confirmed premise raises a review hint.
+An inference needs all of its inputs, so adding, editing,
+withdrawing or unlinking one makes an accepted inference stale. Any other
+target stands while one support remains valid, which means recorded evidence
+or an accepted inference. Rejected, superseded and proposed support then has no
+effect. Without a valid support, a `supported` claim lists every remaining
+route for review. Direct evidence first linked after a claim or assumption
+was confirmed appears in `pending_supports`. It cannot replace a lost route.
+`basis_accept` records one current fingerprint. A full confirmation records all
+inputs. Imported adoptions with no saved basis treat direct evidence as pending.
+
+**Review hints.** Sources are unconfirmed or stale assumptions, claims and
+inferences, and superseded evidence. Hints follow `assumes`, standing `supports`
+links and ticket dependencies. They skip notes that are already `refuted`,
+`retired`, `rejected` or `superseded`. A problem with an accepted inference, such
+as a refuted premise, calls for review of its claim even if another route still
+supports it.
+
+**Challenge notices.** `open_challenges` ranks between information and a review
+hint. It lists recorded evidence and open inferences that challenge a note, stays
+on that note and reaches nothing downstream. Confirming the note again or
+entering `contested` weighs current challenges. `challenge_ack` weighs one
+source without changing the verdict. New or changed challenges reopen a notice
+even while a claim remains disputed. Concluded sources and targets are quiet.
+In `confirmed_basis`, `challenges:ID` identifies the reviewed state and
+title/body digest. `weighed_at:ID` records UTC time at application. The
+fingerprint determines freshness even within one second. `challenge_reviews`
+shows only matches for active sources. Receipts are shared per target and
+source in the local workspace.
+
+**Upstream rewrites.** Editing the title or body of an assumption, claim or
+inference asks each direct dependent to look, through `assumes` or
+`inference → supports → claim`. `seen_text` on that link or dependency keeps a
+digest of the text the dependent last saw and is null otherwise, so restoring
+the text withdraws the request. `upstream_ack` or confirming the dependent clears
+it. Nothing goes further on its own. A rewritten note asks its own dependents. A
+ticket does so through its dependencies only if its title, description or
+technical notes change while it is being asked, which leaves ordinary ticket
+edits silent. `upstream_changes` lists the open requests for agents.
 
 Direct ticket and note PATCH requests require the item's `version`. Changing a
 ticket's parent or group also requires the graph's `revision`. Deleting a ticket
@@ -110,14 +172,18 @@ flushes on shutdown, streams mirror state over `/api/graphs/{graph_id}/events`
 and exposes `GET /api/mirror` plus `POST /api/mirror/sync`. Automatic mirroring
 checks `manifest.yaml` before publishing and refuses to silently overwrite an
 archive that is ahead of or diverged from the live database. An export
-reads one SQLite snapshot and publishes the manifest last. For example, the
+reads one SQLite snapshot and replaces the old manifest in one final rename.
+The root key `min_writer_version: 2` makes version 1 writers fail their key
+check before pruning files. Startup also protects existing format 2 mirrors
+whose revisions match the database without rewriting their documents.
+For example, the
 default graph can produce these files.
 
 ```text
-manifest.yaml                      # format version 1, graphs, ID sequences
+manifest.yaml                      # format version 2, graphs, ID sequences
 graphs/default/tickets/0001.md     # identity and fields, description, technical notes
 graphs/default/notes/n-window.md   # identity and fields, outgoing links, Markdown body
-graphs/default/edges.yaml          # [blocker_id, blocked_id] pairs
+graphs/default/edges.yaml          # [blocker_id, blocked_id] pairs, plus any seen_text
 graphs/default/anchors.yaml        # saved pins, hashes and excerpts
 graphs/default/proposals.yaml      # review records and decisions
 ```
@@ -126,6 +192,7 @@ Graph directory names normally use the graph ID. Unsafe or colliding names use
 a tilde and a SHA-256 digest. UTF-8 Markdown files start with YAML frontmatter.
 The line `<!-- moldloft:tech_notes -->` separates ticket description from
 technical notes. Escaping preserves literal separators and carriage returns.
+Import accepts format versions 1 and 2, and a mirror never overwrites a newer format.
 Import checks identities, both DAGs, typed relations and stored pin metadata
 offline, then restores rows, ID sequences and FTS in a transaction. `edit`
 checks the original item identity and version and retains the temporary file
@@ -140,11 +207,12 @@ when saving fails.
 | Modules under `static/` | Responsibility |
 | --- | --- |
 | `main.js`, `store.js` | Selection, URL navigation, API calls, graph snapshots and revision events |
+| `knowledge.js`, `view-transition.js` | Editing note links and animating projections through the full layout |
 | `sidebar.js`, `palette.js` | Graph navigation, lists, search and keyboard commands |
 | `panes.js`, `theme.js` | Pane sizes, visibility and theme preferences in browser local storage |
 | `layout.js`, `compact-layered.js`, `text-layout.js` | Graph projection, ELK layout and label wrapping |
 | `canvas.js` | SVG cards and edges, pan, zoom, selection and reveal |
-| `inspector.js`, `draft.js` | Versioned field edits, IME-aware saves and visible conflict handling |
+| `inspector.js`, `input-review.js`, `draft.js` | Versioned field edits, per-source review, IME-aware saves and visible conflict handling |
 | `anchors.js`, `review.js` | Pin inspection, suggestions, verification, proposal preview and decisions |
 | `markdown.js`, `ui.js` | DOM-only rich Markdown rendering and shared DOM helpers |
 
