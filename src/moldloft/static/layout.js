@@ -4,7 +4,10 @@ export const groupKey = name => `g:${name}`;
 export const noteKey = id => `n:${id}`;
 export const itemKey = (type, id) => type === 'ticket' ? ticketKey(id) : noteKey(id);
 export const edgeTypes = ['requires', 'assumes', 'supports', 'challenges', 'tested_by', 'relates'];
+export const viaLabels = {via: '经论证', via_challenges: '经论证反驳'};
 export const perspectives = ['all', 'knowledge', 'engineering'];
+// A rejected or superseded argument no longer carries its conclusion either way.
+const concluded = new Set(['rejected', 'superseded']);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const edgeId = row => [row.blocker_id, row.blocked_id];
 const linkId = row => [row.source_note_id, row.relation, row.target_type, row.target_id];
@@ -32,7 +35,7 @@ function viewRelations(graph, filter, types) {
   if (filter.perspective !== 'engineering' || filter.showNotes === false) return rows;
   const attached = new Set((graph.note_links || []).filter(l => l.target_type === 'ticket').map(l => l.source_note_id));
   const hidden = new Set((graph.notes || []).filter(n => n.in_graph !== false && n.kind === 'inference' &&
-    !attached.has(n.id)).map(n => n.id));
+    !concluded.has(n.state) && !attached.has(n.id)).map(n => n.id));
   const visible = [];
   const inputs = new Map();
   const outputs = [];
@@ -43,8 +46,8 @@ function viewRelations(graph, filter, types) {
       visible.push(entry);
     } else {
       if (filter.focus === from || filter.focus === to) visible.push(entry);
-      if (row._proposal || (type !== 'supports' && type !== 'assumes')) continue;
-      if (hidden.has(row.target_id) && attached.has(row.source_note_id)) {
+      if (row._proposal || !['supports', 'assumes', 'challenges'].includes(type)) continue;
+      if (type !== 'challenges' && hidden.has(row.target_id) && attached.has(row.source_note_id)) {
         if (!inputs.has(to)) inputs.set(to, []);
         inputs.get(to).push(from);
       } else if (hidden.has(row.source_note_id) && attached.has(row.target_id)) {
@@ -52,9 +55,10 @@ function viewRelations(graph, filter, types) {
       }
     }
   }
-  for (const [mid, to, , row] of outputs) {
+  for (const [mid, to, type, row] of outputs) {
     for (const from of inputs.get(mid) || []) {
-      visible.push([from, to, 'via', {via: row.source_note_id, from, to}]);
+      visible.push([from, to, type === 'challenges' ? 'via_challenges' : 'via',
+        {via: row.source_note_id, from, to}]);
     }
   }
   return visible;
@@ -207,7 +211,7 @@ export function project(graph, collapsed = new Set(), filter = {}) {
       const {ticket, note, drift} = node.data;
       if (!ticket && !note) continue;
       const badge = ticket?.ready || ticket?.blockers?.length || (note || ticket).review_notes?.length ||
-        note?.adoption_stale;
+        note?.adoption_stale || note?.open_challenges?.length;
       node.width = 202;
       node.height = 66 + (badge ? 21 : 0) + (drift ? 21 : 0);
       node.data.face = {width: node.width, height: node.height};
@@ -230,10 +234,11 @@ export function project(graph, collapsed = new Set(), filter = {}) {
   const edges = [...bundles.values()].sort((a, b) => compare(a.id, b.id));
   for (const edge of edges) {
     const rows = edge.data.edges;
-    const identity = edge.data.type === 'requires' ? edgeId : edge.data.type === 'via' ? row => row.via : linkId;
+    const via = viaLabels[edge.data.type];
+    const identity = edge.data.type === 'requires' ? edgeId : via ? row => row.via : linkId;
     rows.sort((a, b) => compare(JSON.stringify(identity(a)), JSON.stringify(identity(b))));
-    if (rows.length > 1 || edge.data.type === 'via') {
-      const text = (edge.data.type === 'via' ? '经论证' : '') + (rows.length > 1 ? `×${rows.length}` : '');
+    if (rows.length > 1 || via) {
+      const text = (via || '') + (rows.length > 1 ? `×${rows.length}` : '');
       edge.labels = [{id: `${edge.id}:label`, text, width: 12 * text.length + 6, height: 16}];
     }
   }
@@ -251,6 +256,8 @@ export function previewOverlay(base, inspection) {
     const mark = row => marks.get(JSON.stringify([table, identity(row)]));
     graph[table] = (graph[table] || []).map(row => {
       const action = mark(row);
+      // Relations have no authored fields. An update only tracks who has seen a rewrite.
+      if (links && action === 'update') return row;
       return action ? {...row, _proposal: action === 'create' ? 'added' : 'changed'} : row;
     });
     for (const row of base[table] || []) {

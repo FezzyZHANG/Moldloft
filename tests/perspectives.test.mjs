@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {addNoteLink, canLink, linksFrom, outgoingRelations} from '../src/moldloft/static/knowledge.js';
-import {edgeTypes, filterItems, project} from '../src/moldloft/static/layout.js';
+import {edgeTypes, filterItems, previewOverlay, project} from '../src/moldloft/static/layout.js';
 import {noteStates} from '../src/moldloft/static/ui.js';
 import {animateView, startPose, viewPath} from '../src/moldloft/static/view-transition.js';
 
@@ -63,10 +63,41 @@ test('engineering honors filters, local neighborhoods, collapsed owners and hidd
   assert.ok(!types(show()).includes('via'));
   graph.notes[1].in_graph = true;
   graph.note_links[2].relation = 'challenges';
+  const opposed = show().edges.find(e => e.data.type === 'via_challenges');
+  assert.deepEqual([opposed.sources[0], opposed.targets[0]], ['n:n-a', 'n:n-result']);
+  assert.equal(opposed.labels[0].text, '经论证反驳');
   assert.ok(!types(show()).includes('via'));
+  graph.notes[1].state = 'rejected';
+  assert.ok(!types(show()).includes('via_challenges'));
+  graph.note_links[2].relation = 'supports';
+  assert.ok(!types(show()).includes('via'));
+  graph.notes[1].state = 'accepted';
+  graph.note_links[1].relation = 'challenges';
+  assert.ok(!types(show()).some(type => type.startsWith('via')));
+  graph.note_links[1].relation = 'supports';
   graph.note_links[2].relation = 'supports';
   graph.note_links[1]._proposal = 'removed';
   assert.ok(!types(show()).includes('via'));
+});
+
+test('acknowledging a rewrite leaves the previewed relations and folded paths unmarked', () => {
+  const graph = fixture();
+  const inspection = {preview: structuredClone(graph), changes: [
+    {entity: 'note_links', id: ['n-step', 'supports', 'note', 'n-result'], action: 'update'},
+    {entity: 'edges', id: [1, 2], action: 'update'},
+  ]};
+  const preview = previewOverlay(graph, inspection);
+  assert.deepEqual(types(project(preview, new Set(), {perspective: 'engineering'})),
+    types(project(graph, new Set(), {perspective: 'engineering'})));
+  assert.ok([...preview.edges, ...preview.note_links].every(row => !row._proposal));
+});
+
+test('a notice badge reserves its own row on a research card', () => {
+  const graph = fixture();
+  const height = () => project(graph).children.find(n => n.id === 'n:n-result').height;
+  const plain = height();
+  graph.notes[2].open_challenges = ['n-a'];
+  assert.equal(height(), plain + 21);
 });
 
 test('local view retains the projected neighbors of a selection hidden by a perspective switch', () => {

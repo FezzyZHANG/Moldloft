@@ -6,6 +6,12 @@ import {api, findItem, graphPath, readTarget, targetName} from './store.js';
 import {bindForm, button, byId, element, field, kindNames, noteKinds, noteStates, options, priorities,
   relationLabels, showDialog, stateNames, statuses} from './ui.js';
 
+// Repeating the confirmed state acknowledges the current text, inputs and challenges.
+const confirmations = {
+  assumption: {state: 'adopted', label: '重新采纳前提'},
+  claim: {state: 'supported', label: '重新确认命题'},
+  inference: {state: 'accepted', label: '重新接受论证'},
+};
 const ticketFields = ['title', 'description', 'tech_notes', 'status', 'priority', 'group_name', 'parent_id'];
 const noteFields = ['title', 'summary', 'body', 'kind', 'state', 'in_graph', 'links'];
 const fieldLabels = {title: '标题', description: '说明', tech_notes: '技术笔记', status: '状态',
@@ -347,12 +353,15 @@ export class Inspector {
     } else if (this.draft.values.kind === 'claim') {
       actions.push(button('添加支持论证', () => this.actions.run(() => this.actions.create('note', 'inference', id))),
         button('新建验证工单', () => this.actions.run(() => this.actions.create('ticket', 'note', id))));
-    } else if (row.adoption_stale) {
-      actions.push(button('重新采纳前提', this.runAfterSave(async () => {
-        const item = this.current();
-        if (item.kind !== 'assumption' || item.state !== 'adopted') throw new Error('当前笔记不是已采纳的前提');
-        await api(`${graphPath(item.graph_id)}/notes/${id}`, 'PATCH',
-          {fields: {state: 'adopted'}, version: item.version});
+    }
+    const confirmation = confirmations[row.kind];
+    if (row.state === confirmation?.state && (row.adoption_stale || row.open_challenges?.length)) {
+      // Confirming records the inputs and challenges in view, so guard it with the
+      // graph revision. The note's own version does not change when they do.
+      actions.push(button(row.adoption_stale ? confirmation.label : '已权衡反证，维持结论', this.runAfterSave(async () => {
+        const {kind, state} = this.current();
+        if (kind !== row.kind || state !== confirmation.state) throw new Error('笔记状态已变更，请重新确认');
+        await store.mutate([{op: 'note_update', note_id: id, fields: {state}}]);
         await store.refresh();
       })));
     }
@@ -466,6 +475,11 @@ export class Inspector {
     }
     const reviews = (this.current()?.review_notes || []).map(note =>
       row('依据待复核', targetButton('note', note)));
+    for (const note of this.current()?.open_challenges || []) {
+      const notice = row('反证待处理', targetButton('note', note));
+      notice.classList.add('challenged');
+      reviews.push(notice);
+    }
     const inference = this.draft.values.kind === 'inference';
     const backlinks = graph.note_links.filter(link => link.target_type === target.type && link.target_id === target.id)
       .map(link => row(relationLabels[link.relation], targetButton('note', link.source_note_id)));

@@ -234,8 +234,10 @@ function renderCanvas() {
       button(knowledge ? '转到工程' : '转到知识', () => switchPerspective(next)));
   }
   const ready = graph.tickets.filter(row => row.ready).length;
+  const notices = graph.notes.filter(row => row.open_challenges?.length).length;
   byId('graph-stats').textContent =
-    `${graph.tickets.length} 工单 · ${ready} 可执行 · ${graph.notes.length} 笔记 · ${graph.edges.length} 依赖 · r${graph.revision}`;
+    `${graph.tickets.length} 工单 · ${ready} 可执行 · ${graph.notes.length} 笔记 · ${graph.edges.length} 依赖` +
+    `${notices ? ` · ${notices} 项反证待处理` : ''} · r${graph.revision}`;
   if (!show) {
     canvas.suspend();
     return;

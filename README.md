@@ -89,7 +89,10 @@ still demonstrates Git verification.
 2. **知识** shows the evidence, assumption and inference behind the claim.
    **工程** shows tickets and directly linked notes. Click the dashed
    **经论证** connection to inspect the intervening inference.
-3. Open the pending proposal and review its effect before applying it.
+3. Select **训练站与测试站互不重合**. Its **反证待处理** notice points to an
+   audit that arrived after the premise was adopted. A notice stays on the
+   challenged note and can wait. Open the pending proposal, which acts on that
+   audit, and review its effect before applying it.
    Rejecting the station-split premise raises review hints for the inference,
    claim, figure and abstract. The original measurement remains available.
 4. In the claim inspector, **新建验证工单** creates a test that can run even if
@@ -115,9 +118,15 @@ matching tickets and their linked canvas notes.
   testing that claim (`tested_by`). Only the former carries review hints.
   [Link rules and states](MCP.md#ticket-and-note-fields) also apply to CLI
   batches and imports.
-- Adopting an assumption records a hash of its title and body. On-graph
-  premises that are unadopted or have changed flag linked and downstream
-  tickets for review. Re-adopt a reviewed assumption to acknowledge the edit.
+- Adopting an assumption, marking a claim `supported` or accepting an inference
+  records its text and inputs. On-graph notes that are unconfirmed, edited or
+  resting on changed or withdrawn evidence flag the work that relies on them
+  (**依据待复核**). An inference needs all of its inputs. A claim needs one valid
+  support, so a rejected argument stays on record without a lasting warning.
+- Counter-evidence and counter-arguments leave a notice on the note they
+  challenge (**反证待处理**) and go no further. Change the note's state, or use
+  the inspector's confirm button to keep it. The same button acknowledges a
+  reviewed change. [Propagation rules](ARCHITECTURE.md#graph-reduction)
 
 ### Create and edit items from the CLI
 
@@ -258,6 +267,11 @@ against silently overwriting an archive whose manifest is ahead of or diverged
 from the live database. Import validates
 the archive and restores it in one transaction. On an occupied workspace,
 `import DIR --replace` replaces the entire target's graph data.
+
+This release writes database schema 2 and archive format 2. It upgrades a schema
+1 database the first time it opens one and still imports format 1 archives.
+Earlier releases refuse both, so update every machine that shares a mirror. To
+keep a way back, stop Moldloft and copy the database file before upgrading.
 
 ## Connect an MCP client
 

@@ -200,6 +200,21 @@ class ApiTests(StoreCase):
         self.assertEqual(self.tool("get_item", target="n-out")["item"]["review_notes"], [])
         self.assertEqual(self.tool("search", query="跨站结论")["results"][0]["item_id"], "n-out")
 
+    def test_agents_see_and_acknowledge_a_rewritten_premise(self):
+        tid = self.ticket("Use")
+        self.note("n-premise", kind="assumption", state="adopted", links=[
+            dict(relation="assumes", target_type="ticket", target_id=tid)])
+        self.api("PATCH", self.graph + "/notes/n-premise", dict(version=1, fields=dict(body="Rewritten")))
+        self.assertEqual(self.tool("get_ready_work")["tickets"][0]["upstream_changes"], ["n-premise"])
+        pid = self.tool("propose_changes", operations=[dict(op="upstream_ack", target_type="ticket", target_id=tid)],
+                        base_revision=self.store.revision(), summary="No change needed",
+                        rationale="Still holds")["proposal_id"]
+        change, = self.api("GET", f"/api/proposals/{pid}")["changes"]
+        self.assertEqual((change["entity"], change["action"], change["fields"]["seen_text"]["after"]),
+                         ("note_links", "update", None))
+        self.api("POST", f"/api/proposals/{pid}/apply", {})
+        self.assertEqual(self.tool("get_item", target=str(tid))["item"]["upstream_changes"], [])
+
     def test_payload_budget_and_mcp_hosts(self):
         title, body = "Budget", "数" * 20000
         tid = self.ticket(title, description=body, tech_notes=body)

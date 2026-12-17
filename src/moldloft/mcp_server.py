@@ -79,7 +79,9 @@ def create_mcp(store: Store, *, allowed_hosts: list[str] | None = None) -> FastM
                       "One SQLite workspace holds independent graphs. A -> B means B depends on A. "
                       "Only done satisfies a blocker. Notes include claim and inference. An inference supports "
                       "or challenges a claim. A claim uses assumes for dependent work and tested_by for tests. "
-                      "Review hints never block execution. "
+                      "Review hints never block execution. upstream_changes lists direct premises, arguments or "
+                      "blockers rewritten since an item last took them into account. Check the item, revise it only "
+                      "if the rewrite forces a change, and add upstream_ack for it to the same batch. "
                       "Verify pinned Git anchors for live drift. Submit proposals against a graph revision. "
                       "Only a human can approve and apply them in the workbench."))
 
@@ -90,12 +92,12 @@ def create_mcp(store: Store, *, allowed_hosts: list[str] | None = None) -> FastM
 
     @mcp.tool()
     def get_ready_work(graph_id: str = "default", limit: int = 50) -> dict:
-        """List open tickets whose blockers are done, with assumptions and review hints."""
+        """List open tickets whose blockers are done, with assumptions, review hints and upstream rewrites."""
         limit = _limit(limit)
         snap = store.snapshot(graph_id)
         counts = Counter(a["target_id"] for a in snap["anchors"] if a["target_type"] == "ticket")
         keys = ("id", "title", "status", "ready", "priority", "version", "parent_id", "group_name",
-                "blockers", "review_notes", "assumptions")
+                "blockers", "review_notes", "upstream_changes", "assumptions")
         tickets = [dict({k: t[k] for k in keys}, anchor_count=counts[t["id"]])
                    for t in snap["tickets"] if t["ready"]][:limit]
         return _bounded(graph_id=graph_id, revision=snap["revision"], tickets=tickets)

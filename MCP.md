@@ -49,16 +49,17 @@ proposal receipt has just the three keys listed below.
 - **Graphs and ready work.** Graph rows contain `id`, `name`, `revision`,
   `ticket_count`, `note_count` and `pending_proposals`. Ready rows contain
   `id`, `title`, `status`, `ready`, `priority`, `version`, `parent_id`,
-  `group_name`, `blockers`, `review_notes`, `assumptions` and `anchor_count`.
+  `group_name`, `blockers`, `review_notes`, `upstream_changes`, `assumptions`
+  and `anchor_count`.
   Only open tickets with zero unfinished direct blockers qualify.
 - **Items.** A target is a string such as `"12"`, `"#12"`, `"ticket:12"`,
   `"n-window"` or `"note:n-window"`. Omitting `graph_id` in `get_item` looks up
   the owning graph. Neighbors contain `target_type`, `target_id`, `title`,
   `relation` and `direction` (`in` or `out`). Ticket relationships here are
   `contains` and `blocks`. Notes use the relations below. The `item` contains
-  the stored row, plus `blockers`, `ready`, `assumptions` and `review_notes`
-  for a ticket or `adoption_stale` for a note. Claims and inferences also
-  include `review_notes`. Outgoing note links appear in
+  the stored row, plus `blockers`, `ready`, `assumptions`, `review_notes` and
+  `upstream_changes` for a ticket. A note has `adoption_stale`, `review_notes`,
+  `open_challenges` and `upstream_changes`. Outgoing note links appear in
   `neighbors`. Saved `anchors` carry the authored and computed fields described
   below, plus `id`, `graph_id`, `target_type`, `target_id` and `created_at`.
 - **Search.** Use `kind` of `"ticket"`, `"note"` or `null`. ID, full-text prefix
@@ -94,6 +95,7 @@ and anchor targets. A new note needs a workspace-unique ID matching
 | `anchor_add` | `target_type`, `target_id`, `anchor` | Pin evidence on a `ticket` or `note`. |
 | `anchor_update` | `anchor_id`, `anchor` | Merge the supplied coordinates or text with the existing anchor and resolve the pin again. |
 | `anchor_remove` | `anchor_id` | Remove the saved anchor. |
+| `upstream_ack` | `target_type`, `target_id` | Record that a `ticket` or `note` has taken its `upstream_changes` into account. |
 
 ### Ticket and note fields
 
@@ -129,15 +131,35 @@ point to claims. Evidence can support or challenge either an inference or
 the claim itself. To attach inputs to an inference, update the originating
 evidence, assumption or claim, preserving its other outgoing links.
 
-Review hints follow `assumes`, `inference → supports → claim` and downstream
-ticket dependencies. Sources are changed or unadopted assumptions, claims
-outside `supported` and inferences outside `accepted`. A test of a claim,
-a challenge and a general association do not pass these hints along.
-`assumptions` contains only actual assumption IDs. `review_notes` can include
-all three kinds. Claim state is always an explicit choice.
+| Computed field | Level | Meaning |
+| --- | --- | --- |
+| `review_notes` | Warning | Notes whose condition undermines this item. Review before relying on it. |
+| `adoption_stale` | Warning | The text or an input changed after the note was confirmed. |
+| `open_challenges` | Notice | Counter-evidence or counter-arguments not yet weighed. Handle it when convenient. Between information and a warning, and never passed on to other items. |
+| `upstream_changes` | Agent | Direct premises, arguments or blockers rewritten since this item last took them into account. The workbench does not show it. |
+
+Review hints follow `assumes`, `supports` and downstream ticket dependencies.
+Sources are unconfirmed or changed assumptions, claims and inferences, and
+superseded evidence. An inference relies on all of its inputs. A claim relies
+on any one valid support, so a rejected, superseded or proposed inference raises
+a hint only when no recorded evidence or accepted inference remains. A test of a
+claim, a challenge and a general association do not pass hints along.
+`assumptions` contains only actual assumption IDs.
+
+To acknowledge a change or a challenge, propose a `note_update` that sets the
+same confirmed state again (`adopted`, `supported` or `accepted`) without
+editing the title or body. Claim state is always an explicit choice.
+[Full rules](ARCHITECTURE.md#graph-reduction)
+
+`upstream_changes` moves one step at a time. When it is not empty, compare the
+item with the rewritten text, revise the item only if the rewrite forces a
+change, and put `upstream_ack` for it in the same batch. An item that stays as
+it is ends the trace. A revised item raises `upstream_changes` on its own direct
+dependents. Confirming a note again also acknowledges them.
 
 The canvas can fold a path through an inference in engineering view.
-The displayed `via` edge is never an API link or a proposal operation.
+The displayed `via` and `via_challenges` edges are never API links or proposal
+operations.
 
 These `propose_changes` arguments queue a ticket and its premise for review on
 a new default graph. For an existing graph, read its current `revision` first.
@@ -201,10 +223,11 @@ anchors. They perform an `anchor_update` directly.
    submitted operation includes the field. Rejection requires a nonblank reason.
 4. **Recheck on apply.** For a batch consisting entirely of `ticket_update`
    and/or `note_update` operations that omit `parent_id`, `group_name` and
-   `links`, the server captures each target's `version` at submission. Such a
-   batch can survive an unrelated graph revision if every target still has its
-   captured version. Deleting and recreating a target note invalidates the
-   original edit. Every other batch requires its original graph revision.
+   `links`, and that do not confirm a note, the server captures each target's
+   `version` at submission. Such a batch can survive an unrelated graph revision
+   if every target still has its captured version. Deleting and recreating a
+   target note invalidates the original edit. Every other batch requires its
+   original graph revision.
 5. **Read the decision.** Inspecting a stale proposal leaves it pending. An apply
    attempt with a revision, version or deleted-target conflict records `expired`
    and returns a conflict. Apply also validates the amended batch and resolves

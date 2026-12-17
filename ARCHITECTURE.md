@@ -8,7 +8,9 @@ are in the [user guide](README.md).
 
 ## Persistence and identity
 
-`db.py` owns schema version **1** (`PRAGMA user_version`). A new workspace starts
+`db.py` owns schema version **2** (`PRAGMA user_version`). Opening a version 1
+database upgrades it in place and prints an `info:` line. Earlier releases refuse
+the upgraded file. A new workspace starts
 with a graph named Default whose ID is `default`. Connections enable foreign keys,
 and initialization enables WAL. Each graph snapshot reads from one transaction.
 
@@ -17,7 +19,7 @@ and initialization enables WAL. Each graph snapshot reads from one transaction.
 | `graphs` | Stable ID, display name, revision and timestamps |
 | `tickets` | Global integer ID, graph, authored fields, status, priority, parent and version |
 | `ticket_edges` | Unique directed pair of blocker and blocked ticket IDs |
-| `notes` | Global `n-…` ID, graph, title, kind, state, summary, body, visibility, adoption hash and version |
+| `notes` | Global `n-…` ID, graph, title, kind, state, summary, body, visibility, confirmed text hash and basis, and version |
 | `note_links` | Source note, relation and typed ticket or note target |
 | `anchors` | Target, authored Git coordinates and evidence captured at pin time |
 | `proposals` | Submitted batch, base revision, review decision and application result |
@@ -44,18 +46,50 @@ references in parents, edges, links and anchors.
 | Ticket dependency | `A → B` means B depends on A. The reducer checks this DAG independently. An open ticket is ready when all direct blockers are done. |
 | Note link | The reducer validates both endpoints against the completed batch, including links to new items. The [note types and link rules](MCP.md#ticket-and-note-fields) apply within one graph. |
 
-Snapshot enrichment derives blockers, readiness and review hints. Assumptions
-reach tickets through `assumes`, supporting inferences and downstream dependencies. Traversal
-stops at off-graph notes and tracks visited items. An adopted assumption stores
-the SHA-256 of its title and body encoded as a compact UTF-8 JSON array.
-A changed digest or an unadopted premise raises a review hint.
+Snapshot enrichment derives blockers, readiness, review hints and challenge
+notices. They never change an authored state, a blocker or readiness. Traversal
+stops at off-graph notes and tracks visited items. Claims and inferences use the
+existing note IDs, version checks, search index and Git anchors.
 
-Claims and inferences use the existing note IDs, version checks, search index,
-Git anchors and archive format. An unsettled claim or inference also sends
-review hints along the paths that rely on it. The hints are computed from the
-current snapshot. They never change the authored state, a blocker or readiness.
-Each independent inference keeps its own inputs. A problem on one route calls
-for review of its conclusion even if another route still supports it.
+**Confirmation.** Choosing `adopted` for an assumption, `supported` for a claim
+or `accepted` for an inference confirms it. `adopted_body_hash` stores the
+SHA-256 of its title and body encoded as a compact UTF-8 JSON array.
+`confirmed_basis` is a JSON object that maps each incoming `relation:note-id`
+to a fingerprint once the whole batch is applied. Evidence and challenges are
+fingerprinted by state and text. Assumptions, claims and supporting inferences
+have their own confirmation and get an empty fingerprint. `adoption_stale` is
+true once the text or a relevant input differs. Setting the same state again
+without editing the text records the current view.
+
+**Support.** An inference needs all of its inputs, so adding, editing,
+withdrawing or unlinking one makes an accepted inference stale. Any other
+target stands while one support remains valid, which means recorded evidence
+or an accepted inference. Rejected, superseded and proposed support then has no
+effect. Without a valid support, a `supported` claim lists every remaining
+route for review.
+
+**Review hints.** Sources are unconfirmed or stale assumptions, claims and
+inferences, and superseded evidence. Hints follow `assumes`, standing `supports`
+links and ticket dependencies. They skip notes that are already `refuted`,
+`retired`, `rejected` or `superseded`. A problem with an accepted inference, such
+as a refuted premise, calls for review of its claim even if another route still
+supports it.
+
+**Challenge notices.** `open_challenges` ranks between information and a review
+hint. It lists recorded evidence and open inferences that challenge a note, stays
+on that note and reaches nothing downstream. Confirming the note again, marking
+a claim `contested`, or concluding either side settles it. An edited or newly
+accepted challenge reopens it.
+
+**Upstream rewrites.** Editing the title or body of an assumption, claim or
+inference asks each direct dependent to look, through `assumes` or
+`inference → supports → claim`. `seen_text` on that link or dependency keeps a
+digest of the text the dependent last saw and is null otherwise, so restoring
+the text withdraws the request. `upstream_ack` or confirming the dependent clears
+it. Nothing goes further on its own. A rewritten note asks its own dependents. A
+ticket does so through its dependencies only if its title, description or
+technical notes change while it is being asked, which leaves ordinary ticket
+edits silent. `upstream_changes` lists the open requests for agents.
 
 Direct ticket and note PATCH requests require the item's `version`. Changing a
 ticket's parent or group also requires the graph's `revision`. Deleting a ticket
@@ -121,10 +155,10 @@ reads one SQLite snapshot and publishes the manifest last. For example, the
 default graph can produce these files.
 
 ```text
-manifest.yaml                      # format version 1, graphs, ID sequences
+manifest.yaml                      # format version 2, graphs, ID sequences
 graphs/default/tickets/0001.md     # identity and fields, description, technical notes
 graphs/default/notes/n-window.md   # identity and fields, outgoing links, Markdown body
-graphs/default/edges.yaml          # [blocker_id, blocked_id] pairs
+graphs/default/edges.yaml          # [blocker_id, blocked_id] pairs, plus any seen_text
 graphs/default/anchors.yaml        # saved pins, hashes and excerpts
 graphs/default/proposals.yaml      # review records and decisions
 ```
@@ -133,6 +167,7 @@ Graph directory names normally use the graph ID. Unsafe or colliding names use
 a tilde and a SHA-256 digest. UTF-8 Markdown files start with YAML frontmatter.
 The line `<!-- moldloft:tech_notes -->` separates ticket description from
 technical notes. Escaping preserves literal separators and carriage returns.
+Import accepts format versions 1 and 2, and a mirror never overwrites a newer format.
 Import checks identities, both DAGs, typed relations and stored pin metadata
 offline, then restores rows, ID sequences and FTS in a transaction. `edit`
 checks the original item identity and version and retains the temporary file

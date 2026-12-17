@@ -23,8 +23,10 @@ provides the starting point for finding its visible neighbors.
 Reference notes stay off the canvas. In the engineering view, two directly
 attached notes may share a path through a hidden inference. A dashed
 **经论证** edge represents a premise or supporting input followed by a support
-link. Click it or press Enter to inspect the underlying inference. The projection
-never writes that shortcut back into the graph.
+link. **经论证反驳** ends in a challenge, so a counter-argument stays visible in
+this view. Click either or press Enter to inspect the underlying inference.
+Rejected and superseded inferences are not folded into a path. The projection
+never writes these shortcuts back into the graph.
 
 Knowledge and engineering transitions pass through the full layout. The
 intermediate scene never changes the URL, selection or filters. Cards travel
@@ -87,6 +89,12 @@ layout for all three views. Their item faces measure 202 × 66 units plus
 21 units per visible badge row.
 See the [SVG drawing code](src/moldloft/static/canvas.js).
 
+Badges rank by urgency. Information (`--info`) marks ready work. A notice
+(`--attn-soft`, **反证待处理**) asks for a look when convenient. Attention
+(`--attn`, **依据待复核**) asks for review before relying on the item. Danger
+(`--danger`) marks blocked work and drifted or missing pins. The status line under
+the canvas counts the notes with an open notice.
+
 ## Edges and navigation
 
 | Canvas edge | Fallback token | Width and dash array (SVG units) | End marker (SVG path) |
@@ -97,6 +105,7 @@ See the [SVG drawing code](src/moldloft/static/canvas.js).
 | `challenges` | `--danger` | 2.6, `9 3 2 3` | Terminal bar and stem `M8 1 L8 9 M0 5 L8 5` |
 | `tested_by` | `--struct` | 2.5, `12 4 3 4` | Diamond |
 | `via` (display only) | `--attn-soft` | 2.5, `5 6` | Open chevron |
+| `via_challenges` (display only) | `--danger` | 2.5, `5 6` | Terminal bar and stem, as for `challenges` |
 | `relates` | `--muted` | 1.6, `2 5`, round caps | None |
 
 Each rendered edge receives a `userSpaceOnUse` SVG linear gradient from its

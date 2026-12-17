@@ -15,7 +15,7 @@ from .config import resolve_db_path
 from .db import connect, delete_fts_item, init_db, sync_fts_item, utc_now, write_tx
 from .errors import DomainError
 from .git_truth import GitTruth
-from .reducer import (ANCHOR_FIELDS, EDGE_KEY, LINK_KEY, NOTE_DEFAULTS, NOTE_ID_RE,
+from .reducer import (ANCHOR_FIELDS, CONFIRMED, EDGE_KEY, LINK_KEY, NOTE_AUDIT, NOTE_DEFAULTS, NOTE_ID_RE,
                       TICKET_DEFAULTS, enrich, graph_changes, reduce_graph)
 
 # New graph IDs appear in workbench URLs and archive folder names.
@@ -50,6 +50,9 @@ def _snapshot(conn, graph_id):
     for row in graph["note_links"] + graph["anchors"]:
         if row["target_type"] == "ticket":
             row["target_id"] = int(row["target_id"])
+    for row in graph["edges"] + graph["note_links"]:
+        if row["seen_text"] is None:  # Set only while a dependent has a rewrite to look at.
+            del row["seen_text"]
     return graph
 
 
@@ -119,13 +122,15 @@ def _check_revision(graph, revision):
 
 def _sync_relations(conn, table, keys, old, new):
     def identities(rows):
-        return {tuple(row[k] for k in keys) for row in rows}
+        return {tuple(row[k] for k in keys): row.get("seen_text") for row in rows}
     before, after = identities(old), identities(new)
     where = " AND ".join(f"{k}=?" for k in keys)
     params = ",".join("?" for _ in keys)
-    conn.executemany(f"DELETE FROM {table} WHERE {where}", before - after)
-    conn.executemany(f"INSERT INTO {table} VALUES ({params})", after - before)
-    return before ^ after
+    conn.executemany(f"DELETE FROM {table} WHERE {where}", before.keys() - after.keys())
+    conn.executemany(f"INSERT INTO {table} ({','.join(keys)}) VALUES ({params})", after.keys() - before.keys())
+    conn.executemany(f"UPDATE {table} SET seen_text=? WHERE {where}",
+                     [(seen, *key) for key, seen in after.items() if key in before and before[key] != seen])
+    return before.keys() ^ after.keys()
 
 
 def _persist(conn, before, reduced):
@@ -136,7 +141,7 @@ def _persist(conn, before, reduced):
     old = _item_index(before)
     fresh = set()
     touched = {("note", op["note_id"]) for op in reduced["operations"] if op["op"] == "note_delete"}
-    for kind, fields in (("ticket", TICKET_DEFAULTS), ("note", (*NOTE_DEFAULTS, "adopted_body_hash"))):
+    for kind, fields in (("ticket", TICKET_DEFAULTS), ("note", (*NOTE_DEFAULTS, *NOTE_AUDIT))):
         for row in graph[kind + "s"]:
             key = row["id"]
             if (kind, key) in old:
@@ -180,7 +185,7 @@ def _persist(conn, before, reduced):
         conn.execute("DELETE FROM anchors WHERE id=?", (key,))
         touched.add((row["target_type"], row["target_id"]))
     for (kind, key), row in items.items():
-        fields = TICKET_DEFAULTS if kind == "ticket" else (*NOTE_DEFAULTS, "adopted_body_hash")
+        fields = TICKET_DEFAULTS if kind == "ticket" else (*NOTE_DEFAULTS, *NOTE_AUDIT)
         original = old.get((kind, key), {})
         changed = {k: row[k] for k in fields if row[k] != original.get(k)}
         if (kind, key) in fresh:
@@ -343,7 +348,7 @@ class Store:
                 SELECT t.id FROM tickets t JOIN subtree s ON t.parent_id=s.id)
                 SELECT id FROM subtree ORDER BY id""", ticket_id)
             moved = {r["id"] for r in rows}
-            edges = _rows(conn, """SELECT e.* FROM ticket_edges e JOIN tickets t ON t.id=e.blocker_id
+            edges = _rows(conn, """SELECT e.blocker_id, e.blocked_id FROM ticket_edges e JOIN tickets t ON t.id=e.blocker_id
                 WHERE t.graph_id=? ORDER BY blocker_id, blocked_id""", source)
             crossing = [e for e in edges if (e["blocker_id"] in moved) != (e["blocked_id"] in moved)]
             if crossing:
@@ -741,7 +746,11 @@ def _proposal_versions(graph, operations):
             return None
         kind = op["op"].split("_")[0]
         key = f"{kind}:{op[kind + '_id']}"
-        versions[key] = items[_target(key)]["version"]
+        row = items[_target(key)]
+        state = op["fields"].get("state")
+        if kind == "note" and state and state == CONFIRMED.get(op["fields"].get("kind", row["kind"])):
+            return None  # A confirmation vouches for inputs that the note's own version does not cover.
+        versions[key] = row["version"]
     return versions
 
 
@@ -753,7 +762,7 @@ def _conflict(record, graph):
     if graph["revision"] == record["base_revision"]:
         return None
     if record["base_versions"] is None:
-        return "Structural proposal requires its original graph revision"
+        return "Structural or confirming proposal requires its original graph revision"
     try:
         _check_versions(graph, record["base_versions"])
     except DomainError as exc:

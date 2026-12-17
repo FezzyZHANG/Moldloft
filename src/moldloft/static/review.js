@@ -5,7 +5,13 @@ const amendable = new Set(['title', 'description', 'tech_notes', 'group_name', '
 const entityNames = {tickets: '工单', notes: '笔记', edges: '依赖', note_links: '笔记链接', anchors: '锚点'};
 const changeNames = {create: '新增', delete: '删除', update: '修改'};
 const stateNames = {pending: '待审核', expired: '已过期', applied: '已应用', rejected: '已拒绝'};
+const fieldNames = {confirmed_basis: '确认时的依据与反证', seen_text: '下游对上游改写的核对（agent）'};
+// Keep the recorded state and a short digest, which tell two confirmations apart.
+const showBasis = value => value && Object.entries(JSON.parse(value))
+  .map(([key, mark]) => `${key}  ${mark.replace(/:(.{8}).*/, ' $1')}`.trim()).join('\n');
+const readable = {confirmed_basis: showBasis, seen_text: value => value ? '待核对' : '已核对'};
 const showValue = value => value === null ? '∅' : typeof value === 'string' ? value : JSON.stringify(value);
+const showField = (name, value) => showValue(readable[name] ? readable[name](value) : value);
 
 export class Review {
   constructor(store, actions) {
@@ -117,10 +123,10 @@ export class Review {
         open: open.has(key) ? '' : null},
       element('summary', {text: `${changeNames[action]} ${entityNames[entity]} ${Array.isArray(id) ? id.join(' / ') : id}`}),
       ...Object.entries(fields).map(([name, delta]) => element('div', {className: 'field-diff'},
-        element('strong', {text: name}),
+        element('strong', {text: fieldNames[name] || name}),
         delta.diff ? diffBlock(delta.diff) : element('div', {},
-          element('pre', {className: 'removed', text: showValue(delta.before)}),
-          element('pre', {className: 'added', text: showValue(delta.after)})))));
+          element('pre', {className: 'removed', text: showField(name, delta.before)}),
+          element('pre', {className: 'added', text: showField(name, delta.after)})))));
     }));
     if (!(items || []).length) container.append(element('p', {className: 'empty', text: '暂无可显示的变更'}));
   }

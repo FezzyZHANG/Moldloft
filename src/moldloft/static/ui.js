@@ -86,4 +86,4 @@ export const stateNames = {proposed: '待审', supported: '有支持', contested
   superseded: '已取代', accepted: '已接受', rejected: '已驳回', adopted: '已采纳', retired: '已停用',
   open: '未解', resolved: '已解', recorded: '已记录', active: '使用中', archived: '已归档'};
 export const relationLabels = {requires: '依赖', assumes: '前提', supports: '支持', challenges: '反证',
-  tested_by: '验证工单', relates: '关联', via: '展开论证'};
+  tested_by: '验证工单', relates: '关联', via: '展开论证', via_challenges: '展开反驳论证'};

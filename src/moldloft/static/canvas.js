@@ -1,6 +1,7 @@
 import {computeLayout} from './compact-layered.js';
 import {PointerGestures} from './gestures.js';
 import {byId, kindNames, relationLabels, stateNames} from './ui.js';
+import {viaLabels} from './layout.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
 
@@ -81,6 +82,7 @@ export class Canvas {
       challenges: 'M8 1 L8 9 M0 5 L8 5',
       tested_by: 'M0 5 L5 1 L10 5 L5 9 z',
       via: 'M1 1 L9 5 L1 9',
+      via_challenges: 'M8 1 L8 9 M0 5 L8 5',
     };
     for (const [type, d] of Object.entries(markerShapes)) {
       for (const tone of EDGE_TONES) {
@@ -423,7 +425,7 @@ export class Canvas {
         group.style.setProperty('--edge-stroke', `url(#${gradId})`);
       }
       const label = relationLabels[type] || type;
-      const desc = (items || []).map(row => type === 'via' ? '经论证 ' + row.via : type === 'requires'
+      const desc = (items || []).map(row => viaLabels[type] ? `${viaLabels[type]} ${row.via}` : type === 'requires'
         ? `#${row.blocker_id} → #${row.blocked_id}`
         : `${row.source_note_id} → ${row.target_type === 'ticket' ? `#${row.target_id}` : row.target_id}`);
       if (desc.length) group.append(svg('title', {}, `${label}\n${desc.join('\n')}`));
@@ -441,12 +443,12 @@ export class Canvas {
         event.stopPropagation();
         const first = items?.[0];
         if (!first) return;
-        if (type === 'via') this.actions.pickNode('note', first.via);
+        if (viaLabels[type]) this.actions.pickNode('note', first.via);
         else if (type === 'requires') this.actions.pickNode('ticket', first.blocked_id);
         else this.actions.pickNode('note', first.source_note_id);
       };
       group.addEventListener('click', follow);
-      if (type === 'via') {
+      if (viaLabels[type]) {
         group.setAttribute('tabindex', 0);
         group.setAttribute('role', 'button');
         group.setAttribute('aria-label', '查看论证 ' + items[0].via);
@@ -513,6 +515,7 @@ export class Canvas {
     this.badges(card, data.face ? 65 : 67, [
       [count ? 'blocked' : 'ready', count ? `${count} 项阻塞` : ticket?.ready ? '可执行' : ''],
       ['premise', premise ? '依据待复核' : ''],
+      ['challenged', note?.open_challenges?.length ? '反证待处理' : ''],
     ]);
     this.badges(card, data.face ? height - 22 : item ? 88 : 37, [
       ['drifted', drift?.drifted ? `代码已漂移 ${drift.drifted}` : ''],

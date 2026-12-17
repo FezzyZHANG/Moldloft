@@ -793,6 +793,7 @@ body.resizing {
 .challenges { --edge: var(--danger); }
 .tested_by { --edge: var(--struct); }
 .via { --edge: var(--attn-soft); }
+.via_challenges { --edge: var(--danger); }
 .relates { --edge: var(--muted); }
 
 .canvas-message {
@@ -998,6 +999,8 @@ body.resizing {
 
 .node-badge { --hint: var(--info); }
 .node-badge.premise { --hint: var(--attn); }
+/* A notice sits between information and attention: handle it when convenient. */
+.node-badge.challenged { --hint: var(--attn-soft); }
 .node-badge.blocked,
 .node-badge.drifted,
 .node-badge.missing { --hint: var(--danger); }
@@ -1093,14 +1096,16 @@ body.resizing {
 }
 
 .edge.tested_by path.edge-main { stroke-dasharray: 12 4 3 4; }
-.edge.via path.edge-main { stroke-dasharray: 5 6; }
-.edge.via text {
+.edge.via path.edge-main,
+.edge.via_challenges path.edge-main { stroke-dasharray: 5 6; }
+.edge:is(.via, .via_challenges) text {
   fill: var(--attn);
   stroke: var(--canvas-bg);
   stroke-width: 5px;
   font-weight: 600;
 }
-.edge.via:focus-visible path.edge-main { stroke: var(--attn); }
+.edge.via_challenges text { fill: var(--danger); }
+.edge:is(.via, .via_challenges):focus-visible path.edge-main { stroke: var(--attn); }
 
 .edge.relates path.edge-main {
   stroke-width: 1.6;
@@ -1125,6 +1130,7 @@ body.resizing {
 
 .arrow.assumes,
 .arrow.via,
+.arrow.via_challenges,
 .arrow.challenges {
   fill: none;
   stroke: var(--edge);
@@ -1351,6 +1357,7 @@ body.resizing {
 }
 
 .review-hints .muted { color: var(--attn); }
+.review-hints .challenged .muted { color: var(--attn-soft); }
 #item-context { overflow-wrap: anywhere; }
 
 .relation-row > span {

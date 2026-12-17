@@ -28,8 +28,6 @@ def seed_research(store):
              "这个判断只覆盖实验 A 的站点和测试时段。"),
         note("n-split", "assumption", "adopted", "训练站与测试站互不重合",
              "初稿采用了这一前提。请对照站点审计，决定是否保留。", ("assumes", "n-reason")),
-        note("n-audit", "evidence", "recorded", "4 个测试站均参与了训练",
-             "训练日期和测试日期不同，但 21 至 24 号站在训练集中均有历史记录。", ("challenges", "n-split")),
         note("n-reason", "inference", "accepted", "将实验 A 的表现外推到新站",
              "若测试站点从未参与训练，实验 A 可用于评价新站。这个解释依赖站点互斥的前提。",
              ("supports", "n-transfer")),
@@ -37,6 +35,9 @@ def seed_research(store):
              "初稿将提升推广到了没有本站历史的新站。图 2 和摘要采用了这个判断。",
              ("assumes", "new:figure"), ("relates", "n-question")),
     ])
+    # The audit arrives after the premise was adopted, so it leaves a notice to handle.
+    store.mutate([note("n-audit", "evidence", "recorded", "4 个测试站均参与了训练",
+                       "训练日期和测试日期不同，但 21 至 24 号站在训练集中均有历史记录。", ("challenges", "n-split"))])
     store.submit_proposal(
         [dict(op="note_update", note_id="n-split", fields=dict(state="refuted"))],
         base_revision=store.revision(), summary="根据站点审计否定互斥前提",
