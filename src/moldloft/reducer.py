@@ -3,10 +3,10 @@
 from collections import defaultdict
 from copy import deepcopy
 from difflib import unified_diff
-from hashlib import sha256
-import json
 import re
 
+from .basis import (CONFIRMED, CONCLUDED, annotate_inputs, body_hash, confirm_inputs, digest,
+                    inputs_for, keep_challenge_reviews, review_input, standing_support)
 from .errors import DomainError
 from .git_truth import anchor_spec
 
@@ -17,11 +17,6 @@ NOTE_KINDS = {"assumption": ("proposed", "adopted", "refuted", "retired"),
               "inference": ("proposed", "accepted", "rejected", "superseded"),
               "question": ("open", "resolved"), "evidence": ("recorded", "superseded"),
               "decision": ("proposed", "accepted", "superseded"), "note": ("active", "archived")}
-# A person stands behind these kinds by choosing this state. Confirming records
-# the text and inputs in view, so that a later change asks for another look.
-CONFIRMED = {"assumption": "adopted", "claim": "supported", "inference": "accepted"}
-# A note in one of these states has had its final verdict and needs no review itself.
-CONCLUDED = ("refuted", "retired", "rejected", "superseded")
 NOTE_RELATIONS = ("assumes", "supports", "challenges", "tested_by", "relates")
 NOTE_ID_RE = re.compile(r"n-[a-z0-9][a-z0-9-]{0,62}\Z")
 TEMP_ID_RE = re.compile(r"new:[A-Za-z0-9_-]{1,40}\Z")
@@ -40,15 +35,8 @@ _OP_KEYS = {
     "anchor_add": ("target_type", "target_id", "anchor"), "anchor_update": ("anchor_id", "anchor"),
     "anchor_remove": ("anchor_id",),
     "upstream_ack": ("target_type", "target_id"),
+    "basis_accept": ("note_id", "source_note_id"), "challenge_ack": ("note_id", "source_note_id"),
 }
-
-
-def _digest(text):
-    return sha256(json.dumps(text, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
-
-
-def body_hash(title: str, body: str) -> str:
-    return _digest([title, body])
 
 
 def _text(kind, row):
@@ -118,7 +106,7 @@ def _topological(items, children, name):
     return reversed(order)
 
 
-def _check_link(source, relation, target, row):
+def _check_link(source, relation, target, row, *, legacy_premise):
     """Check both ends against the completed batch, including forward references."""
     if relation == "relates":
         return
@@ -126,50 +114,14 @@ def _check_link(source, relation, target, row):
         if source != "claim" or target != "ticket":
             raise DomainError("tested_by requires a claim and a verification ticket")
     elif relation == "assumes":
+        if target == "note" and row["kind"] == "claim" and not legacy_premise:
+            raise DomainError("Use relates for an association or an inference for a claim's premises")
         if source == "assumption":
             return
         if source != "claim" or (target == "note" and row["kind"] not in ("inference", "claim")):
             raise DomainError("assumes requires an assumption or a claim used by a ticket, inference or claim")
     elif source != "evidence" and not (source == "inference" and target == "note" and row["kind"] == "claim"):
         raise DomainError(f"{relation} requires evidence or an inference directed at a claim")
-
-
-def _inputs(links, notes):
-    """Map each note to what bears on it, as {"relation:source": fingerprint}."""
-    inputs = defaultdict(dict)
-    for source, relation, target, key in links:
-        note = notes[source]
-        if target != "note" or relation not in ("assumes", "supports", "challenges") or not note["in_graph"]:
-            continue
-        # A premise or argument has a confirmation of its own, which flags its edits.
-        # Evidence has none, and a challenge must be weighed again when it changes.
-        own = note["kind"] in CONFIRMED and relation != "challenges"
-        inputs[key][f"{relation}:{source}"] = "" if own else f"{note['state']}:{body_hash(note['title'], note['body'])}"
-    return inputs
-
-
-def _changed_inputs(kind, seen, current):
-    """IDs of the inputs that no longer match what a reviewer confirmed."""
-    relations = ("assumes", "supports") if kind == "inference" else ("supports",)
-    old, new = ({k: v for k, v in basis.items() if k.partition(":")[0] in relations} for basis in (seen, current))
-    if kind == "inference":  # An argument stands on all of its inputs.
-        changed = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
-    elif new:  # Other notes stand while any support remains, so only an edit matters here.
-        changed = {k for k in old.keys() & new.keys() if old[k] != new[k] and not new[k].startswith("superseded:")}
-    else:
-        changed = old
-    return {k.partition(":")[2] for k in changed}
-
-
-def _standing_support(target, sources):
-    """Choose the supporting notes whose condition still matters to the target."""
-    kind, state = target.get("kind"), target.get("state")
-    if kind == "inference":  # Once accepted, its recorded basis tracks withdrawn evidence.
-        return [s for s in sources if state != "accepted" or s["state"] == "recorded"]
-    valid = [s for s in sources if s["state"] in ("accepted", "recorded")]
-    if valid or kind != "claim" or state == "supported":
-        return valid or sources
-    return [s for s in sources if s["state"] not in CONCLUDED]
 
 
 def enrich(graph: dict) -> dict:
@@ -189,14 +141,19 @@ def enrich(graph: dict) -> dict:
         if link.get("seen_text") and notes[link["source_note_id"]]["in_graph"]:
             rewrites[link["target_type"], link["target_id"]].add(link["source_note_id"])
     links = [tuple(link[k] for k in LINK_KEY) for link in graph["note_links"]]
-    inputs = _inputs(links, notes)
+    inputs = inputs_for(links, notes)
+    excluded = {}
+    for key, note in notes.items():
+        changed, excluded[key] = annotate_inputs(note, inputs.get(key, {}))
+        reviews["note", key] |= changed & notes.keys()
     for source, relation, kind, key in links:
         if relation == "assumes":
             outgoing["note", source].append((kind, key))
-        elif relation == "supports" and notes[source]["in_graph"]:
+        elif (relation == "supports" and notes[source]["in_graph"] and
+              (kind != "note" or f"supports:{source}" not in excluded[key])):
             support[kind, key].append(notes[source])
     for (kind, key), sources in support.items():
-        for source in _standing_support((tickets if kind == "ticket" else notes)[key], sources):
+        for source in standing_support((tickets if kind == "ticket" else notes)[key], sources):
             outgoing["note", source["id"]].append((kind, key))
 
     def dependents(key, *, reviewing):
@@ -218,18 +175,6 @@ def enrich(graph: dict) -> dict:
     for key, note in notes.items():
         kind, state = note["kind"], note["state"]
         confirmed = state == CONFIRMED.get(kind)
-        seen = json.loads(note.get("confirmed_basis") or "{}")
-        current = inputs.get(key, {})
-        changed = _changed_inputs(kind, seen, current) if confirmed else set()
-        reviews["note", key] |= changed & notes.keys()
-        note["adoption_stale"] = confirmed and (
-            bool(changed) or note.get("adopted_body_hash") != body_hash(note["title"], note["body"]))
-        # A challenge is a notice for its target alone. Confirming again, or recording
-        # the dispute in the target's state, settles it until the challenge changes.
-        weigh = kind in CONFIRMED and state not in (*CONCLUDED, "contested")
-        note["open_challenges"] = sorted(
-            k.partition(":")[2] for k, mark in current.items() if weigh and k.startswith("challenges:")
-            and mark.partition(":")[0] not in CONCLUDED and seen.get(k) != mark)
         if not note["in_graph"]:
             continue
         if kind == "assumption":
@@ -288,6 +233,11 @@ class _Graph:
         self.edges = {tuple(r[k] for k in EDGE_KEY) for r in graph["edges"]}
         self.links = {tuple(r[k] for k in LINK_KEY) for r in graph["note_links"]}
         self.confirmed, self.acknowledged = set(), set()
+        self.disputed, self.reviews = set(), []
+        # Keep existing direct premises editable and removable, but require an
+        # explicit inference for new logical dependencies on a claim.
+        self.legacy_premises = {link for link in self.links if link[1:3] == ("assumes", "note")
+                                and self.notes.get(link[3], {}).get("kind") == "claim"}
         # Relations whose dependent has yet to look at a rewrite, with a digest of the text it last saw.
         self.unseen = {tuple(r[k] for k in keys): r["seen_text"] for table, keys in
                        (("edges", EDGE_KEY), ("note_links", LINK_KEY)) for r in graph[table] if r.get("seen_text")}
@@ -331,14 +281,20 @@ class _Graph:
         kind = _choice(fields.get("kind", row["kind"]), NOTE_KINDS, "note kind")
         confirmed = kind == row["kind"] and row["state"] == CONFIRMED.get(kind)
         if kind != row["kind"] or creating:
+            row.update(dict.fromkeys(NOTE_AUDIT))
             row["state"] = NOTE_KINDS[kind][0]
+        entering_dispute = fields.get("state") == "contested" and row["state"] != "contested"
         row.update({k: v for k, v in fields.items() if k != "links"})
         _validate_text(row)
         _choice(row["state"], NOTE_KINDS[kind], "note state")
         if type(row["in_graph"]) is not bool:
             raise DomainError("in_graph must be a boolean")
         if row["state"] != CONFIRMED.get(kind):
-            row.update(dict.fromkeys(NOTE_AUDIT))
+            self.confirmed.discard(key)
+            row["adopted_body_hash"] = None
+            row["confirmed_basis"] = keep_challenge_reviews(row) if kind in CONFIRMED else None
+            if entering_dispute:
+                self.disputed.add(key)
         elif not confirmed or ("state" in fields and not changed_text):
             row["adopted_body_hash"] = body_hash(row["title"], row["body"])
             self.confirmed.add(key)
@@ -368,6 +324,9 @@ class _Graph:
             self.edges = {e for e in self.edges if key not in e}
         else:
             del self.notes[key]
+            self.confirmed.discard(key)
+            self.disputed.discard(key)
+            self.legacy_premises = {p for p in self.legacy_premises if key not in (p[0], p[3])}
         self.links = {l for l in self.links if l[2:] != (kind, key) and not (kind == "note" and l[0] == key)}
         self.anchors = {k: a for k, a in self.anchors.items() if (a["target_type"], a["target_id"]) != (kind, key)}
 
@@ -399,8 +358,8 @@ class _Graph:
         def visit(relation, source, target, *, forward=True):
             old, new = self.texts.get(source), _text(source[0], self.target(*source))
             if forward and relation in self.known and old not in (None, new):
-                self.unseen.setdefault(relation, _digest(old))
-            if relation in self.unseen and self.unseen[relation] == _digest(new):
+                self.unseen.setdefault(relation, digest(old))
+            if relation in self.unseen and self.unseen[relation] == digest(new):
                 del self.unseen[relation]  # The text is back to what the dependent saw.
             if relation in self.unseen:
                 asked.add(target)
@@ -415,7 +374,7 @@ class _Graph:
             for b in dependencies[a]:
                 visit((a, b), ("ticket", a), ("ticket", b), forward=("ticket", a) in asked)
 
-    def finish(self):
+    def finish(self, reviewed_at=""):
         parents, dependencies = defaultdict(list), defaultdict(list)
         for key, row in self.tickets.items():
             if (parent := row["parent_id"]) is not None:
@@ -429,15 +388,20 @@ class _Graph:
         for key in _topological(self.tickets, parents, "Containment"):
             for child in parents[key]:
                 self.tickets[child]["group_name"] = self.tickets[key]["group_name"]
-        for source, relation, target, key in self.links:
-            _check_link(self.notes[source]["kind"], relation, target, self.target(target, key))
-        # Later operations can still attach inputs, so record the basis of the whole batch.
-        inputs = _inputs(self.links, self.notes)
-        for key in self.confirmed & self.notes.keys():
+        for link in self.links:
+            source, relation, target, key = link
+            _check_link(self.notes[source]["kind"], relation, target, self.target(target, key),
+                        legacy_premise=link in self.legacy_premises)
+        # Later operations can attach inputs, so review the completed batch.
+        inputs = inputs_for(self.links, self.notes)
+        for key in self.confirmed | self.disputed:
             row = self.notes[key]
-            if row["state"] == CONFIRMED.get(row["kind"]):
-                row["confirmed_basis"] = json.dumps(inputs.get(key, {}), sort_keys=True, separators=(",", ":"))
+            if key in self.confirmed or row["state"] == "contested":
+                confirm_inputs(row, inputs.get(key, {}), reviewed_at)
+            if key in self.confirmed:
                 self.acknowledged.add(("note", key))
+        for action, key, source in self.reviews:
+            review_input(self.target("note", key), inputs.get(key, {}), action, source, reviewed_at)
         self.trace_rewrites(order, dependencies)
         for row in self.anchors.values():
             self.target(row["target_type"], row["target_id"])
@@ -450,7 +414,7 @@ class _Graph:
                     anchors=list(self.anchors.values()))
 
 
-def reduce_graph(before: dict, operations: list[dict]) -> dict:
+def reduce_graph(before: dict, operations: list[dict], *, reviewed_at="") -> dict:
     if not isinstance(operations, list) or not 1 <= len(operations) <= 100:
         raise DomainError("Expected 1 to 100 operations")
     graph = _Graph(before)
@@ -476,6 +440,8 @@ def reduce_graph(before: dict, operations: list[dict]) -> dict:
                 if edge not in graph.edges:
                     raise DomainError("Unknown dependency", 404)
                 graph.edges.remove(edge)
+        elif action in ("basis_accept", "challenge_ack"):
+            graph.reviews.append((action, _id(op["note_id"], "note"), _id(op["source_note_id"], "note")))
         elif action == "upstream_ack":
             kind = _choice(op["target_type"], ("ticket", "note"), "target type")
             op["target_id"] = _id(op["target_id"], kind)
@@ -483,5 +449,5 @@ def reduce_graph(before: dict, operations: list[dict]) -> dict:
             graph.acknowledged.add((kind, op["target_id"]))
         else:
             graph.anchor(op, i)
-    after = before | graph.finish()
+    after = before | graph.finish(reviewed_at)
     return dict(preview=enrich(after), operations=normalized, changes=graph_changes(before, after))

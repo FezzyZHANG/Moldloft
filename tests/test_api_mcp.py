@@ -223,6 +223,30 @@ class ApiTests(StoreCase):
         self.api("PATCH", path, dict(version=version + 1, revision=self.store.revision(), fields=dict(state="supported")))
         self.assertEqual(self.store.get_item("n-c")["item"]["open_challenges"], [])
 
+    def test_proposed_source_reviews_record_the_time_only_on_approval(self):
+        self.note("n-c", kind="claim", state="supported")
+        for key, relation in (("n-e", "supports"), ("n-x", "challenges")):
+            self.note(key, kind="evidence", links=[dict(relation=relation, target_type="note", target_id="n-c")])
+        def get():
+            return self.tool("get_item", target="n-c")["item"]
+        before = get()
+        self.assertEqual((before["pending_supports"], before["open_challenges"]), (["n-e"], ["n-x"]))
+        ops = [dict(op="basis_accept", note_id="n-c", source_note_id="n-e"),
+               dict(op="challenge_ack", note_id="n-c", source_note_id="n-x")]
+        pid = self.tool("propose_changes", operations=ops, base_revision=self.store.revision(),
+                        summary="Review two sources", rationale="Compare with data")["proposal_id"]
+        preview = self.api("GET", f"/api/proposals/{pid}")["preview"]
+        proposed = next(row for row in preview["notes"] if row["id"] == "n-c")
+        self.assertEqual(proposed["challenge_reviews"], {"n-x": ""})
+        self.assertEqual(get(), before)
+        when = "2026-12-17T10:00:01Z"
+        with patch("moldloft.store.utc_now", return_value=when):
+            self.api("POST", f"/api/proposals/{pid}/apply", {})
+        after = get()
+        self.assertEqual((after["pending_supports"], after["open_challenges"]), ([], []))
+        self.assertEqual(after["challenge_reviews"], {"n-x": when})
+        self.assertEqual(after["state"], before["state"])
+
     def test_agents_see_and_acknowledge_a_rewritten_premise(self):
         tid = self.ticket("Use")
         self.note("n-premise", kind="assumption", state="adopted", links=[

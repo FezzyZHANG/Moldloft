@@ -59,14 +59,29 @@ to a fingerprint once the whole batch is applied. Evidence and challenges are
 fingerprinted by state and text. Assumptions, claims and supporting inferences
 have their own confirmation and get an empty fingerprint. `adoption_stale` is
 true once the text or a relevant input differs. Setting the same state again
-without editing the text records the current view.
+without editing the text records the current view. `basis.py` calculates these
+records and derives review cues without reading the clock.
 
-**Support.** An inference needs all of its inputs, so adding, editing,
+An incoming link can change without increasing the target's version.
+Note PATCH requests that confirm or mark a dispute therefore require both
+`version` and the reviewed graph `revision`. Review operations also require
+the graph revision in a batch. The store checks it inside the write transaction
+and returns 409 on a conflict. A pending proposal is checked for these operations
+even if an older release saved a per-item version map. Reading a note takes no
+long-lived write lock.
+
+**Support.** Use `relates` for an association. New premises of a claim must
+pass through an inference. An older direct `assumes` link can remain in place.
+Removing a previously confirmed premise raises a review hint.
+An inference needs all of its inputs, so adding, editing,
 withdrawing or unlinking one makes an accepted inference stale. Any other
 target stands while one support remains valid, which means recorded evidence
 or an accepted inference. Rejected, superseded and proposed support then has no
 effect. Without a valid support, a `supported` claim lists every remaining
-route for review.
+route for review. Direct evidence first linked after a claim or assumption
+was confirmed appears in `pending_supports`. It cannot replace a lost route.
+`basis_accept` records one current fingerprint. A full confirmation records all
+inputs. Imported adoptions with no saved basis treat direct evidence as pending.
 
 **Review hints.** Sources are unconfirmed or stale assumptions, claims and
 inferences, and superseded evidence. Hints follow `assumes`, standing `supports`
@@ -77,9 +92,15 @@ supports it.
 
 **Challenge notices.** `open_challenges` ranks between information and a review
 hint. It lists recorded evidence and open inferences that challenge a note, stays
-on that note and reaches nothing downstream. Confirming the note again, marking
-a claim `contested`, or concluding either side settles it. An edited or newly
-accepted challenge reopens it.
+on that note and reaches nothing downstream. Confirming the note again or
+entering `contested` weighs current challenges. `challenge_ack` weighs one
+source without changing the verdict. New or changed challenges reopen a notice
+even while a claim remains disputed. Concluded sources and targets are quiet.
+In `confirmed_basis`, `challenges:ID` identifies the reviewed state and
+title/body digest. `weighed_at:ID` records UTC time at application. The
+fingerprint determines freshness even within one second. `challenge_reviews`
+shows only matches for active sources. Receipts are shared per target and
+source in the local workspace.
 
 **Upstream rewrites.** Editing the title or body of an assumption, claim or
 inference asks each direct dependent to look, through `assumes` or
@@ -151,7 +172,11 @@ flushes on shutdown, streams mirror state over `/api/graphs/{graph_id}/events`
 and exposes `GET /api/mirror` plus `POST /api/mirror/sync`. Automatic mirroring
 checks `manifest.yaml` before publishing and refuses to silently overwrite an
 archive that is ahead of or diverged from the live database. An export
-reads one SQLite snapshot and publishes the manifest last. For example, the
+reads one SQLite snapshot and replaces the old manifest in one final rename.
+The root key `min_writer_version: 2` makes version 1 writers fail their key
+check before pruning files. Startup also protects existing format 2 mirrors
+whose revisions match the database without rewriting their documents.
+For example, the
 default graph can produce these files.
 
 ```text
@@ -187,7 +212,7 @@ when saving fails.
 | `panes.js`, `theme.js` | Pane sizes, visibility and theme preferences in browser local storage |
 | `layout.js`, `compact-layered.js`, `text-layout.js` | Graph projection, ELK layout and label wrapping |
 | `canvas.js` | SVG cards and edges, pan, zoom, selection and reveal |
-| `inspector.js`, `draft.js` | Versioned field edits, IME-aware saves and visible conflict handling |
+| `inspector.js`, `input-review.js`, `draft.js` | Versioned field edits, per-source review, IME-aware saves and visible conflict handling |
 | `anchors.js`, `review.js` | Pin inspection, suggestions, verification, proposal preview and decisions |
 | `markdown.js`, `ui.js` | DOM-only rich Markdown rendering and shared DOM helpers |
 

@@ -440,8 +440,9 @@ class Store:
                   AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')
                 ORDER BY rowid LIMIT ?""", graph_id, kind, kind, like, like, like, limit)
 
-    def _preview(self, conn, before, operations):
-        reduced = reduce_graph(before, operations)
+    def _preview(self, conn, before, operations, *, applying=False):
+        # Previews are deterministic. Only an actual human decision gets a timestamp.
+        reduced = reduce_graph(before, operations, reviewed_at=utc_now() if applying else "")
         for op in reduced["operations"]:
             if op["op"] == "note_create" and conn.execute(
                     "SELECT 1 FROM notes WHERE id=? AND graph_id<>?", (op["id"], before["id"])).fetchone():
@@ -465,7 +466,7 @@ class Store:
                 _check_revision(before, revision)
             if versions is not None:
                 _check_versions(before, versions)
-            reduced = self._preview(conn, before, operations)
+            reduced = self._preview(conn, before, operations, applying=True)
             if revision is None and _reviews_inputs(before, reduced["operations"]):
                 raise DomainError("Reviewing inputs requires the graph revision you inspected", 409,
                                   current=before["revision"])
@@ -572,7 +573,7 @@ class Store:
                 return _receipt(record, replayed=True)
             before = _snapshot(conn, graph_id)
             _check_revision(before, base_revision)
-            reduced = self._preview(conn, before, operations)
+            reduced = self._preview(conn, before, operations, applying=True)
             result = _persist(conn, before, reduced)
             changes = _translate_changes(reduced["changes"], result["created"])
             key, now = uuid4().hex, utc_now()
@@ -666,7 +667,7 @@ class Store:
                              (conflict, utc_now(), proposal_id))
             else:
                 amended = _amend(record["operations"], edits)
-                reduced = self._preview(conn, before, amended)
+                reduced = self._preview(conn, before, amended, applying=True)
                 result = _persist(conn, before, reduced)
                 applied_changes = _translate_changes(reduced["changes"], result["created"])
                 conn.execute("""UPDATE proposals SET status='applied', decision_note=?, result_json=?, decided_at=?
@@ -747,7 +748,7 @@ def _reviews_inputs(graph, operations):
     """A target's own version does not cover its incoming evidence."""
     kinds = {row["id"]: row["kind"] for row in graph["notes"]}
     for op in operations:
-        if op["op"] == "upstream_ack":
+        if op["op"] in ("upstream_ack", "basis_accept", "challenge_ack"):
             return True
         if op["op"] != "note_update":
             continue

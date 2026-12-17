@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from contextlib import ExitStack, closing
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -441,6 +442,15 @@ def _archived_document(path, graph_id, table, version):
             if not isinstance(basis, dict):
                 raise DomainError("Invalid confirmed basis")
             _text_fields(basis, basis)
+            for name, value in basis.items():
+                if name.startswith("weighed_at:"):
+                    source = name.partition(":")[2]
+                    if not NOTE_ID_RE.fullmatch(source) or f"challenges:{source}" not in basis:
+                        raise DomainError("Missing challenge for assessment date")
+                    try:
+                        datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+                    except ValueError as exc:
+                        raise DomainError("Invalid challenge assessment date") from exc
         for link in fields.pop("links"):
             if link["target_type"] == "note" and link["target_id"] == meta["id"]:
                 raise DomainError("Self note link")
