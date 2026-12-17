@@ -348,8 +348,11 @@ def _publish(root, folders, files):
         to_write.append(path)
     if to_remove or to_write:
         with tempfile.TemporaryDirectory(dir=root) as temp, ExitStack() as rollback:
-            # The manifest is published last. All renames stay on the destination filesystem.
+            # Publish the manifest last in one rename. Moving it aside for a
+            # backup would let concurrent readers mistake a live mirror for an empty one.
             for index, path in enumerate([*to_remove, *to_write]):
+                if path == manifest:
+                    continue
                 _safe(root, path)
                 backup = Path(temp) / str(index)
                 if path in encoded:
@@ -361,6 +364,10 @@ def _publish(root, folders, files):
                 if path in encoded:
                     staged.replace(path)
                     rollback.callback(path.unlink)
+            if manifest in encoded:
+                staged = Path(temp) / "manifest.yaml"
+                staged.write_bytes(encoded[manifest])
+                staged.replace(_safe(root, manifest))
             rollback.pop_all()
     for folder in set(previous) - set(folders):
         for directory in (folder / "tickets", folder / "notes", folder):
