@@ -49,21 +49,21 @@ export class Motion {
     this.checkbox.checked = enabled;
     document.documentElement.dataset.motion = enabled ? 'on' : 'off';
     this.canvas.setMotionEnabled(enabled);
-    this.show(this.visible);
+    this.show(this.scene);
   }
 
-  show(visible) {
-    this.visible = visible;
-    const active = !!visible && this.checkbox.checked;
+  show(scene) {
+    this.scene = scene;
+    const active = this.checkbox.checked ? scene : null;
     if (this.active === active) return;
     this.active = active;
     this.detach?.();
     this.detach = null;
     if (!active) return;
-    import('./parallax.js').then(({followPointer}) => {
-      if (this.active && !this.detach) {
-        this.detach = followPointer(this.atlas.root, (x,y) => this.atlas.paint(x,y));
-      }
-    }).catch(() => { /* The static map remains fully operable. */ });
+    import('./parallax.js').then(({followPointer, followGraph}) => {
+      if (this.active !== active || this.detach) return;
+      this.detach = active === 'graph' ? followGraph(this.canvas)
+        : followPointer(this.atlas.root, (x,y) => this.atlas.paint(x,y));
+    }).catch(() => { /* The static scene remains fully operable. */ });
   }
 }

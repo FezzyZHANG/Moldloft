@@ -3,7 +3,7 @@ import test from 'node:test';
 import {readMode} from '../src/moldloft/static/shell.js';
 import {columns} from '../src/moldloft/static/atlas.js';
 import {Motion} from '../src/moldloft/static/motion.js';
-import {followPointer} from '../src/moldloft/static/parallax.js';
+import {followPointer, graphPose} from '../src/moldloft/static/parallax.js';
 
 test('a new visit opens the panorama, legacy deep links open the graph', () => {
   const read = search => readMode(new URLSearchParams(search));
@@ -83,6 +83,19 @@ test('motion follows the system by default and a reversible local override takes
   check(true, false);
 });
 
+test('one oblique projection displaces all graph planes in proportion to depth', () => {
+  const center = graphPose(0, 0);
+  assert.deepEqual(center, {grid:[0,0], marks:[0,0], plate:[3,3.84]});
+  for (const u of [-1, 0, .5, 1]) for (const v of [-1, .2, 1]) {
+    const {grid, marks, plate} = graphPose(u, v);
+    for (const i of [0, 1]) {
+      assert.equal(marks[i] * 2, grid[i]);
+      assert.ok(Math.abs((plate[i] - center.plate[i]) / 10 - grid[i] / 64) < 1e-6);
+      assert.ok(plate[i] > 0 && plate[i] < 6);
+    }
+  }
+});
+
 test('the scene coalesces pointer input and has no callbacks or residual pose after disposal', t => {
   const globals = ['document','window','requestAnimationFrame','cancelAnimationFrame'];
   const original = globals.map(name => globalThis[name]);
@@ -101,6 +114,10 @@ test('the scene coalesces pointer input and has no callbacks or residual pose af
   const dispose = followPointer(surface,(x,y) => poses.push([x,y]));
   const aim = x => surface.dispatchEvent(Object.assign(new Event('pointermove'),
     {clientX:x, clientY:50, pointerType:'mouse'}));
+  for (const pointer of [{pointerType:'mouse', buttons:1}, {pointerType:'touch'}, {pointerType:'pen'}]) {
+    surface.dispatchEvent(Object.assign(new Event('pointermove'), {clientX:0, clientY:50}, pointer));
+  }
+  assert.equal(frames.size,0);
   aim(0);
   aim(200);
   assert.equal(frames.size,1);

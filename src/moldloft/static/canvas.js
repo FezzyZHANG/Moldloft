@@ -71,6 +71,9 @@ export class Canvas {
   constructor(actions) {
     this.actions = actions;
     this.svg = byId('dag');
+    this.relief = byId('graph-relief');
+    this.plates = byId('card-backs');
+    this.zoomLevel = byId('zoom-level');
     this.frame = byId('canvas-frame');
     this.tools = byId('canvas-tools');
     this.empty = byId('canvas-empty');
@@ -304,7 +307,11 @@ export class Canvas {
       k >= (this.svg.classList.contains('with-summary') ? .42 : .44));
     if (detail !== 'text') this.svg.style.setProperty('--landmark-size', Math.min(70, Math.round(11 / k)) + 'px');
     this.peek.hidden = true;
-    this.layer.setAttribute('transform', `translate(${x} ${y}) scale(${k})`);
+    const pose = `translate(${x} ${y}) scale(${k})`;
+    this.layer.setAttribute('transform', pose);
+    this.relief.querySelector('g').setAttribute('transform', pose);
+    this.relief.style.setProperty('--depth-scale', k);
+    this.zoomLevel.textContent = (k * 100).toFixed(k < .1 ? 1 : 0) + '%';
     this.renderLandmarks();
   }
 
@@ -383,6 +390,7 @@ export class Canvas {
     this.layouts.clear();
     this.layout = null;
     this.positions.clear();
+    this.plates.removeAttribute('d');
     this.edgeDefs.replaceChildren();
     this.layer.replaceChildren();
     this.fitPending = true;
@@ -519,7 +527,9 @@ export class Canvas {
           this.message(intermediate || layout.children.length ? '' : '没有符合条件的图谱节点');
           if (before) {
             this.motion = animateView(before, this, path.length === 2 ? 150 : 200);
+            this.relief.style.visibility = 'hidden';
             await this.motion.done;
+            this.relief.style.visibility = '';
             this.motion = null;
             if (this.request !== request) break;
           }
@@ -585,6 +595,9 @@ export class Canvas {
     const containers = svg('g');
     const edges = svg('g');
     const cards = svg('g');
+    // One silhouette for the entire layout. Pointer movement only transforms
+    // its surface and never walks, measures or redraws individual nodes.
+    const plates = [];
     this.cards.clear();
     this.routes = new Map();
     this.highlighted = null;
@@ -604,6 +617,7 @@ export class Canvas {
         width: data.face?.width ?? (item ? Math.min(244, node.width) : node.width),
         height: data.face?.height ?? (item ? 114 : data.collapsed ? 60 : 42)};
       this.positions.set(node.id, bounds);
+      if (item) plates.push(`M${bounds.x} ${bounds.y}h${bounds.width}v${bounds.height}h-${bounds.width}Z`);
       if (node.children?.length) {
         containers.append(svg('rect', {x: bounds.x, y: bounds.y, width: node.width, height: node.height,
           class: 'compound-frame'}));
@@ -675,6 +689,7 @@ export class Canvas {
     }
     this.edgeDefs.replaceChildren(...gradients);
     this.layer.replaceChildren(containers, edges, cards);
+    this.plates.setAttribute('d', plates.join(''));
     this.highlight(this.pinned());
     const next = this.positions.get(selected);
     if (intermediate || !this.restoreCamera(request)) {
@@ -714,6 +729,8 @@ export class Canvas {
     const activate = () => item ? this.actions.pickNode(ticket ? 'ticket' : 'note', item.id) : toggle();
     card.append(svg('rect', {class: 'node-surface', width, height}));
     if (item) {
+      card.append(svg('path', {class: 'node-sights', 'aria-hidden': 'true',
+        d: `M-5 6V-5H6 M${width - 6} -5h11V6 M${width + 5} ${height - 6}v11h-11 M6 ${height + 5}H-5v-11`}));
       card.append(note ? noteAccentDashes(height) : svg('rect', {class: 'node-accent', x: 0, y: 0, width: 4, height}));
       const shortLabel = center ? '中心 ' + index : index;
       const available = width - (hasChildren ? 60 : 30);

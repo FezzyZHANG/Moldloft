@@ -700,9 +700,6 @@ body.resizing {
   flex: 1;
   min-height: 0;
   background-color: var(--canvas-bg);
-  background-image: linear-gradient(var(--grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 24px 24px;
 }
 
 /* Keep the keyboard focus ring on the fixed viewport, inside its clipping edge. */

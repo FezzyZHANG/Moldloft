@@ -216,7 +216,21 @@
       <div id="outside-view" class="canvas-message" role="status" hidden></div>
       <div id="graph-stage">
         <div id="canvas-frame" tabindex="0" role="group" aria-label="交互式图谱，使用方向键平移">
+          <div id="graph-grid" aria-hidden="true"></div>
+          <svg id="graph-marks" aria-hidden="true">
+            <pattern id="registration" width="112" height="112" patternUnits="userSpaceOnUse">
+              <path d="M51 56.5h11 M56.5 51v11"/>
+            </pattern>
+            <rect width="100%" height="100%" fill="url(#registration)"/>
+          </svg>
           <div id="graph-surface">
+            <svg id="graph-relief" aria-hidden="true">
+              <defs><path id="card-backs"/></defs>
+              <g>
+                <use href="#card-backs" x="4" y="5" class="card-shadow"/>
+                <use href="#card-backs" class="card-plate"/>
+              </g>
+            </svg>
             <svg id="dag">
               <title>依赖图谱</title>
             </svg>
@@ -231,6 +245,7 @@
             <button id="zoom-out" aria-label="缩小">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16"/></svg>
             </button>
+            <span id="zoom-level" aria-label="当前缩放比例"></span>
             <button id="zoom-in" aria-label="放大">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
             </button>

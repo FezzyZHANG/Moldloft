@@ -229,6 +229,7 @@
   box-shadow:0 4px 12px #0002;
 }
 .canvas-tools button { border:0; height:32px; }
+#zoom-level { min-width:5ch; color:var(--ink2); font:12px var(--mono); text-align:center; }
 .local-tools select { padding: 4px; border-color: var(--rule2); }
 .graph-stats { padding: 8px 16px; }
 #shade {
@@ -283,6 +284,7 @@
   .graph-stats { font-size:11px; }
 }
 @container (max-width:620px) {
+  #zoom-level { display:none; }
   .perspective-bar { gap: 4px; padding-inline:6px; }
   .perspective-bar button { padding-inline:7px; }
   .perspectives button { min-width:45px; }

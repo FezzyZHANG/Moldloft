@@ -1,3 +1,39 @@
+/* The work surface and its two registration planes share the projection in
+   parallax.js. Overscan exceeds the largest possible pointer displacement. */
+#graph-grid, #graph-marks, #graph-relief {
+  position:absolute;
+  inset:-28px;
+  width:calc(100% + 56px);
+  height:calc(100% + 56px);
+  pointer-events:none;
+  user-select:none;
+}
+#graph-grid {
+  background:
+    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(124deg, color-mix(in srgb,var(--info) 4%,transparent) 16%,transparent 16% 80%,
+      color-mix(in srgb,var(--ink2) 3%,transparent) 80%),
+    radial-gradient(ellipse at 16% 10%,color-mix(in srgb,var(--info) 6%,transparent),transparent 62%);
+}
+#graph-marks path { stroke:var(--ink2); stroke-opacity:.37; }
+#graph-relief {
+  inset:0;
+  width:100%;
+  height:100%;
+  overflow:visible;
+  z-index:-1;
+  transform: translate(calc(var(--plate-x, 3px) * var(--depth-scale, 1)),
+    calc(var(--plate-y, 3.84px) * var(--depth-scale, 1)));
+}
+html[data-motion="on"] :is(#graph-grid, #graph-marks, #graph-relief) { will-change:transform; }
+.card-plate { fill:color-mix(in srgb,var(--node-border) 76%,var(--canvas-bg)); }
+.card-shadow { fill:#0005; }
+.compound-frame { fill-opacity:.55; }
+.node-sights { display:none; fill:none; stroke:var(--attn); stroke-width:2; pointer-events:none; }
+.graph-node:is(.selected, :focus-visible, .connect-source) .node-sights { display:block; }
+#dag[data-detail="map"] .node-sights { display:none; }
+
 /* Switch detail only at the end of a gesture. Keep the geometry, tab order,
    hit regions and badge colors intact at every scale. */
 .node-index, .node-summary {

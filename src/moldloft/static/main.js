@@ -310,11 +310,11 @@ function renderCanvas(reason) {
     (store.view.mode === 'graph' && store.localKey === store.selectedKey);
   if (store.view.mode === 'overview') {
     if (['open','view','snapshot'].includes(reason)) overview.render();
-    motion.show(!!overview.groups?.length && !shell.root.dataset.drawer);
+    motion.show(overview.groups?.length && !shell.root.dataset.drawer ? 'overview' : null);
     canvas.suspend();
     return;
   }
-  motion.show(false);
+  motion.show(store.view.mode === 'graph' ? 'graph' : null);
   const {view, ...scene} = store.canvasState();
   const {graph, preview, projectView} = scene;
   const inspection = store.inspection?.status === 'pending' ? store.inspection : null;
