@@ -4,7 +4,7 @@ import test from 'node:test';
 import {cameraDelta, CameraMotion, detailAt, fitCamera, viewport} from '../src/moldloft/static/camera.js';
 import {Canvas} from '../src/moldloft/static/canvas.js';
 import {cachedLayout, geometryKey, packGeometry, unpackGeometry} from '../src/moldloft/static/layout-cache.js';
-import {pendingSignature} from '../src/moldloft/static/store.js';
+import {pendingSignature, WorkbenchStore} from '../src/moldloft/static/store.js';
 
 function globals(t, values) {
   for (const [key, value] of Object.entries(values)) {
@@ -160,6 +160,36 @@ test('highlighting touches adjacent cards and routes only', () => {
   assert.equal(changes.filter(([, , value]) => !value).length, 4);
 });
 
+test('leaving a review restores the pinned camera without consuming the full graph camera', () => {
+  const canvas = Object.assign(Object.create(Canvas.prototype), {
+    savedCameras: [], working: true, size: viewport(800, 600, 24, 80),
+    manualCamera: true, transform() {}, fit: () => assert.fail('unexpected refit'),
+  });
+  const show = (ids, options = {}) => {
+    const projection = {children: ids.map(id => ({id})), edges: []};
+    const request = {projection, perspective: 'all', ...options};
+    canvas.update(request);
+    canvas.restoreCamera(request);
+    canvas.drawn = request;
+  };
+  const full = {x: 85, y: -30, k: 0.8};
+  const pinned = {x: 10, y: 95, k: 1.5};
+  show(['t:1', 't:2']);
+  canvas.camera = {...full};
+  show(['t:1'], {focus: 't:1'});
+  canvas.camera = {...pinned};
+  show(['t:1', 't:2'], {preview: 'p'});
+  assert.equal(canvas.fitPending, true);
+  canvas.camera.x += 200;
+  show(['t:1'], {focus: 't:1'});
+  assert.deepEqual(canvas.camera, pinned);
+  assert.equal(canvas.fitPending, false);
+  // The index opened and the floating toolbar wrapped before leaving local mode.
+  canvas.size = viewport(740, 600, 24, 120);
+  show(['t:1', 't:2']);
+  assert.deepEqual(canvas.camera, {...full, x: full.x - 30, y: full.y - 20});
+});
+
 test('persistent geometry contains only numbers and restores current IDs, routes and labels', async t => {
   globals(t, {crypto: webcrypto, requestIdleCallback: fn => fn(), localStorage: new Map()});
   let saved;
@@ -198,4 +228,54 @@ test('SSE signature covers the complete pending set in server order, never a par
   const digest = createHash('sha256').update('ab').digest('hex');
   assert.equal(await pendingSignature({pending_proposals: 2}, rows), digest);
   assert.equal(await pendingSignature({pending_proposals: 3}, rows), null);
+});
+
+async function connectedStore(t) {
+  globals(t, {crypto: webcrypto, EventSource: class extends EventTarget { close() {} }});
+  const graph = {id: 'g', revision: 7, pending_proposals: 0, anchors: []};
+  const store = new WorkbenchStore(assert.fail);
+  store.read = async () => [graph, []];
+  await store.open('g', null, () => true);
+  t.after(() => store.stopEvents());
+  const revision = (ids, revision = 7) => store.events.dispatchEvent(Object.assign(new Event('revision'), {
+    data: JSON.stringify({revision, pending_sig: createHash('sha256').update(ids).digest('hex')}),
+  }));
+  const requests = [];
+  const refresh = store.refresh.bind(store);
+  store.refresh = (...args) => { requests.push(refresh(...args)); return requests.at(-1); };
+  revision('');
+  assert.equal(requests.length, 0, 'the initial event matches the fetched snapshot');
+  return {graph, store, requests, revision};
+}
+
+test('an SSE queue that returns to empty invalidates the pending read at the same revision', async t => {
+  const {graph, store, requests, revision} = await connectedStore(t);
+  const snapshots = [];
+  store.subscribe(reason => {
+    if (reason === 'snapshot') snapshots.push([store.graph.pending_proposals, store.proposals.length]);
+  });
+  let finish;
+  store.read = () => new Promise(resolve => { finish = resolve; });
+  revision('p');
+  store.read = async () => [graph, []];
+  revision('');
+  finish([{...graph, pending_proposals: 1}, [{id: 'p'}]]);
+  await Promise.all(requests);
+  assert.deepEqual(store.proposals, []);
+  assert.equal(store.graph.pending_proposals, 0);
+  assert.ok(snapshots.every(([count, rows]) => !count && !rows), 'no stale snapshot reached the UI');
+});
+
+test('an awaited refresh after a write can publish a snapshot matching the newer event', async t => {
+  const {graph, store, requests, revision} = await connectedStore(t);
+  const next = [{...graph, revision: 8}, []];
+  const reads = [];
+  store.read = () => new Promise(resolve => reads.push(resolve));
+  const afterWrite = store.refresh();
+  revision('', 8);
+  reads[0](next);
+  await afterWrite;
+  assert.equal(store.graph.revision, 8);
+  reads[1](next);
+  await Promise.all(requests);
 });

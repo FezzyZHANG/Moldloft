@@ -264,6 +264,97 @@ test('local notes survive selection changes, while non-canvas items cannot start
   assert.equal(store.canToggleLocal, false);
 });
 
+const canvas = store => {
+  const {view, projectView} = store.canvasState();
+  return projectView(view.perspective);
+};
+
+test('review shows a disconnected deletion and leaves the pinned neighborhood intact', () => {
+  const store = new WorkbenchStore();
+  store.graph = {...fixture(), edges: [], note_links: []};
+  const center = {type: 'ticket', id: 1};
+  store.select(center);
+  store.toggleLocal();
+  store.updateView({search: 'Collect', status: 'done', group: 'A', showNotes: false, types: new Set()});
+  store.collapsed.add('g:B');
+  const original = canvas(store);
+  assert.deepEqual(visible(original), ['t:1']);
+  store.select({type: 'proposal', id: 'p'});
+  store.inspection = {id: 'p', status: 'pending', preview: {tickets: store.graph.tickets.slice(0, 1)},
+    changes: [{entity: 'tickets', id: 2, action: 'delete'}]};
+  const deleted = flatten(canvas(store)).find(node => node.id === 't:2');
+  assert.equal(deleted?.data.ticket._proposal, 'deleted');
+  assert.equal(store.canvasState().focus, null);
+  assert.equal(store.canvasState().persist, false);
+  assert.equal(store.canToggleLocal, false);
+  assert.equal(store.graph.tickets[1]._proposal, undefined);
+  store.select(store.reviewOrigin);
+  assert.equal(store.selectedKey, 't:1');
+  assert.equal(store.localKey, 't:1');
+  assert.deepEqual(canvas(store), original);
+  assert.ok(store.collapsed.has('g:B'));
+});
+
+test('review temporarily unfolds all note and edge types even in a restricted perspective', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  store.updateView({perspective: 'knowledge', knowledgeScope: 'decisions', types: new Set(), showNotes: false});
+  store.select({type: 'proposal', id: 'p'});
+  store.inspection = {id: 'p', status: 'pending', preview: {note_links: store.graph.note_links.slice(1)},
+    changes: [{entity: 'note_links', id: ['n-a', 'relates', 'ticket', 1], action: 'delete'}]};
+  const removed = canvas(store).edges.find(edge => edge.data.change === 'removed');
+  assert.deepEqual([removed.sources[0], removed.targets[0]], ['n:n-a', 't:1']);
+  store.inspection.status = 'rejected';
+  assert.deepEqual(visible(canvas(store)), []);
+  assert.equal(store.view.perspective, 'knowledge');
+});
+
+test('show related tickets reveals the ticket and edge, then restores filters and folds', () => {
+  for (const filter of [{status: 'active'}, {search: 'n-doc'}, {group: 'B'},
+    {types: new Set(edgeTypes.filter(type => type !== 'relates'))}]) {
+    const store = new WorkbenchStore();
+    store.graph = fixture();
+    store.graph.notes.push({id: 'n-doc', title: 'n-doc', kind: 'note', in_graph: true});
+    store.graph.note_links.push({source_note_id: 'n-doc', relation: 'relates', target_type: 'ticket', target_id: 1});
+    store.select({type: 'note', id: 'n-doc'});
+    store.updateView({perspective: 'engineering', ...filter});
+    store.collapsed.add('g:A');
+    const before = structuredClone(store.view);
+    const original = canvas(store);
+    store.showRelatedTickets();
+    assert.deepEqual(visible(canvas(store)), ['n:n-doc', 't:1']);
+    assert.deepEqual(types(canvas(store)), ['relates']);
+    store.select({type: 'ticket', id: 1});
+    store.toggleLocal();
+    assert.equal(store.selectedKey, 't:1');
+    assert.deepEqual(store.view, before);
+    assert.deepEqual(store.collapsed, new Set(['g:A']));
+    assert.deepEqual(canvas(store), original);
+  }
+});
+
+test('history distinguishes a linked-ticket jump from the same pinned center with filters', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  const local = {type: 'note', id: 'n-a'};
+  const pinned = {perspective: 'engineering', engineeringScope: 'tickets', local};
+  store.updateView({...pinned, status: 'active'});
+  store.select(local);
+  store.showRelatedTickets();
+  const jump = {...pinned, engineeringScope: 'linked'};
+  assert.ok(visible(canvas(store)).includes('t:1'));
+  store.updateView(pinned, {related: false});
+  assert.equal(store.view.status, 'active');
+  store.updateView(jump, {related: true});
+  assert.ok(visible(canvas(store)).includes('t:1'));
+  store.toggleLocal();
+  assert.equal(store.localKey, 'n:n-a');
+  assert.equal(store.view.status, 'active');
+  assert.equal(store.view.engineeringScope, 'tickets');
+  store.toggleLocal();
+  assert.equal(store.localKey, null);
+});
+
 test('scope and local links reject invalid input and round trip without touching other parameters', () => {
   assert.equal(readScope('all', 'linked'), undefined);
   assert.equal(readScope('knowledge', 'linked'), 'all');

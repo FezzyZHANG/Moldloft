@@ -34,14 +34,24 @@ retains its original relation and never implies support.
 decisions, open questions and both endpoints of folded arguments.
 **全部关联** (`scope=linked`) includes all directly attached graph notes.
 **仅工单** (`scope=tickets`) hides notes for this perspective. The full
-graph's show-notes preference is independent. An omitted selection can open
-its related tickets from the selection banner.
+graph's show-notes preference is independent. If the selected graph note is
+outside the engineering range, choose **查看关联工单** to see its direct
+neighbors. The jump temporarily clears search, status, group and edge filters
+and expands folded tickets. **还原视角** restores those settings and the
+previous range, including any pinned center.
 
 Select a ticket or on-graph note and press **局部图谱**. The **中心** label
 stays with that item as the inspector visits neighbors. **还原视角** keeps the
 last selection and restores the previous camera when the layout still matches.
 If the layout changed or the page opened on a local link, it fits the current
 graph. A deleted or off-graph center ends local mode.
+
+While a pending proposal has a preview, the canvas shows the expanded full
+graph with all edge types, regardless of filters or a pinned center. This
+keeps changes such as a disconnected ticket deletion visible. **退出预览**
+returns to the previous selection and camera when the layout still matches.
+Reviewing a proposal inside a local graph leaves the earlier full-graph
+camera available for **还原视角**.
 
 Local graph URLs carry the selection in `item` and the center in `center`
 when they differ. Older `local=1` links use `item` as their center. The URL

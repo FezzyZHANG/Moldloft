@@ -61,7 +61,13 @@ function edgeGradient(id, sections, sourceTone, targetTone) {
   return gradient;
 }
 
+// Reviews can open over a linked-ticket jump, itself reachable from a pinned
+// neighborhood. Each layer keeps the camera of the one it temporarily covers.
+const cameraLevel = ({preview, related, focus}) => preview ? 3 : related ? 2 : focus ? 1 : 0;
+
 export class Canvas {
+  savedCameras = [];
+
   constructor(actions) {
     this.actions = actions;
     this.svg = byId('dag');
@@ -333,7 +339,7 @@ export class Canvas {
 
   reset() {
     this.suspend();
-    this.beforeLocal = null;
+    this.savedCameras.length = 0;
     this.layouts.clear();
     this.layout = null;
     this.positions.clear();
@@ -373,12 +379,15 @@ export class Canvas {
   update(request) {
     const {selected, perspective, projection} = request;
     request.key = geometryKey(projection);
-    if (request.focus && this.drawn && !this.drawn.focus && !this.beforeLocal) {
-      this.beforeLocal = {key: this.drawn.key, camera: {...this.camera}, size: this.size, manual: this.manualCamera};
+    if (this.drawn && cameraLevel(request) > cameraLevel(this.drawn)) {
+      this.savedCameras[cameraLevel(this.drawn)] ??= {
+        key: this.drawn.key, camera: {...this.camera}, size: this.size, manual: this.manualCamera,
+      };
     }
+    if (request.preview !== this.drawn?.preview) this.fitPending = true;
     if (request.focus !== this.drawn?.focus) this.revealKey = null;
     if (request.selectionOnly && !this.working && this.drawn?.key === request.key &&
-        this.drawn.focus === request.focus &&
+        this.drawn.focus === request.focus && cameraLevel(this.drawn) === cameraLevel(request) &&
         this.drawn.graph === request.graph && this.drawn.perspective === perspective &&
         this.drawn.connect === request.connect) {
       const old = this.cards.get(this.selected);
@@ -494,7 +503,27 @@ export class Canvas {
     return previous;
   }
 
-  paint(layout, {projection, selected, connect, focus: center, key}, changed, intermediate) {
+  restoreCamera(request) {
+    const level = cameraLevel(request);
+    const saved = this.savedCameras[level];
+    if (this.savedCameras.length > level) this.savedCameras.length = level;
+    if (!saved) return false;
+    if (saved.key !== request.key || !saved.size || !this.size) {
+      this.fit();
+      return true;
+    }
+    // ResizeObserver accounts for later changes to the viewport and floating controls.
+    this.camera = {...saved.camera};
+    this.camera.x += this.size.cx - saved.size.cx;
+    this.camera.y += this.size.cy - saved.size.cy;
+    this.manualCamera = saved.manual;
+    this.fitPending = false;
+    this.transform();
+    return true;
+  }
+
+  paint(layout, request, changed, intermediate) {
+    const {projection, selected, connect, focus: center, preview} = request;
     this.peek.hidden = true;
     const old = this.positions.get(selected);
     const geometryChanged = this.layout !== layout;
@@ -532,7 +561,7 @@ export class Canvas {
         containers.append(svg('rect', {x: bounds.x, y: bounds.y, width: node.width, height: node.height,
           class: 'compound-frame'}));
       }
-      const card = this.card(node, bounds, data, selected, connect, node.id === center);
+      const card = this.card(node, bounds, data, selected, connect, node.id === center, preview);
       this.cards.set(node.id, card);
       cards.append(card);
       node.children?.forEach(child => visit(child, bounds.x, bounds.y));
@@ -601,18 +630,10 @@ export class Canvas {
     this.layer.replaceChildren(containers, edges, cards);
     this.highlight(this.pinned());
     const next = this.positions.get(selected);
-    const restore = !intermediate && !center && this.beforeLocal;
-    if (restore) this.beforeLocal = null;
-    if (restore && restore.key === key && restore.size && this.size) {
-      // Restore the same world point even if a side pane was resized while exploring.
-      this.camera = {...restore.camera};
-      this.camera.x += this.size.cx - restore.size.cx;
-      this.camera.y += this.size.cy - restore.size.cy;
-      this.manualCamera = restore.manual;
-      this.fitPending = false;
-      this.transform();
-    } else if (restore || this.fitPending || changed || (!this.manualCamera && geometryChanged)) this.fit();
-    else if (old && next) this.pan((old.x - next.x) * this.camera.k, (old.y - next.y) * this.camera.k, false);
+    if (intermediate || !this.restoreCamera(request)) {
+      if (this.fitPending || changed || (!this.manualCamera && geometryChanged)) this.fit();
+      else if (old && next) this.pan((old.x - next.x) * this.camera.k, (old.y - next.y) * this.camera.k, false);
+    }
     if (!intermediate) this.revealSelected();
     if (focused) {
       const card = this.cards.get(focused);
@@ -621,7 +642,7 @@ export class Canvas {
     }
   }
 
-  card(node, {x, y, width, height}, data, selected, connect, center) {
+  card(node, {x, y, width, height}, data, selected, connect, center, proposalPreview) {
     const {ticket, note, hasChildren, collapsed, drift} = data;
     const item = ticket || note;
     const caption = item?.title ?? data.label;
@@ -640,7 +661,7 @@ export class Canvas {
       center ? 'local-center' : '', isNew ? 'preview-item' : '',
     ].filter(Boolean);
     const card = svg('g', {class: classes.join(' '), transform: `translate(${x} ${y})`,
-      'data-node': node.id, tabindex: 0, role: 'button'});
+      'data-node': node.id, ...(!item && proposalPreview ? {} : {tabindex: 0, role: 'button'})});
     if (node.id === selected) card.setAttribute('aria-current', 'true');
     const toggle = () => this.actions.collapse(node.id);
     const activate = () => item ? this.actions.pickNode(ticket ? 'ticket' : 'note', item.id) : toggle();
@@ -682,7 +703,8 @@ export class Canvas {
       ['missing', drift?.missing ? `锚点缺失 ${drift.missing}` : ''],
     ]);
     card.setAttribute('aria-label', [meta, ...hints, ...code, caption].join(' · '));
-    if (hasChildren) {
+    if (!item && proposalPreview) return card;
+    if (hasChildren && !proposalPreview) {
       const control = svg('g', {class: 'node-toggle', transform: `translate(${width - 29} 8)`,
         tabindex: 0, role: 'button', 'aria-label': collapsed ? '展开' : '折叠', 'aria-expanded': !collapsed});
       // The transparent hit circle grows with --touch-toggle-hit on touch screens (see app.css).
