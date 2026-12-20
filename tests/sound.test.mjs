@@ -35,6 +35,35 @@ test('shorter and softer cursor cues, distinct presses, finite samples and silen
   assert.equal(sounds.size, names.length);
 });
 
+test('hover follows semantic targets, never icons, held buttons, touch or moving graph layers', () => {
+  const heard = [];
+  const sound = Object.assign(Object.create(Sound.prototype), {
+    settings:{enabled:true}, context:{state:'running'}, play:(name, x) => heard.push([name, x]),
+  });
+  const target = (kind, moving = false) => ({
+    matches: query => query.split(', ').includes('.' + kind),
+    closest: () => moving,
+  });
+  const move = (node, extra) => sound.hover({
+    pointerType:'mouse', target:{closest:() => node}, clientX:144, ...extra,
+  });
+  const ticket = target('ticket'), note = target('note');
+  move(ticket);
+  move(note);
+  assert.deepEqual(heard, [['scan',144]]);
+  sound.nextHover = 0;
+  move(null);
+  move(ticket, {buttons:1});
+  move(note, {pointerType:'touch'});
+  move(target('note',true));
+  move(note);
+  sound.nextHover = 0;
+  move(note);
+  move(target('edge'));
+  move(target('button'));
+  assert.deepEqual(heard, [['scan',144], ['leaf',144], ['tick',144]]);
+});
+
 test('audio is gesture-gated, disposable on mute, and never needed for application actions', t => {
   const buttons = Object.fromEntries(['toggle','preview','volume','level'].map(id =>
     ['sound-' + id, {setAttribute() {}}]));

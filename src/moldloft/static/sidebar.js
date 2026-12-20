@@ -163,12 +163,10 @@ export class Sidebar {
   }
 
   itemButton(type, row, {table = false} = {}) {
-    const {selection} = this.store;
     const key = targetName(type, row.id);
-    const active = selection?.id === row.id && selection.type === type;
     if (table) {
       const node = button(row.title, () => this.actions.pickNode(type, row.id), {
-        className: 'item-button', 'aria-current': active ? 'true' : null, title: `${row.title} (${key})`,
+        className: 'item-button', title: `${row.title} (${key})`,
         'data-item': `${type}:${row.id}`,
       });
       node.prepend(element('span', {className: 'item-id', text: key, title:key}));
@@ -177,7 +175,7 @@ export class Sidebar {
     if (type === 'ticket') {
       const status = statusText.get(row.status) || row.status;
       const node = button(null, () => this.actions.pickNode(type, row.id), {
-        className: 'item-button ticket-item', 'aria-current': active ? 'true' : null,
+        className: 'item-button ticket-item',
         title: `${row.title} (${key} · ${status})`, 'data-item': `${type}:${row.id}`,
       });
       node.append(
@@ -189,7 +187,7 @@ export class Sidebar {
       return node;
     }
     const node = button(null, () => this.actions.pickNode(type, row.id), {
-      className: 'item-button note-item', 'aria-current': active ? 'true' : null,
+      className: 'item-button note-item',
       title: `${row.title} (${key})`, 'data-item': `${type}:${row.id}`,
     });
     node.append(
@@ -213,10 +211,36 @@ export class Sidebar {
   }
 
   renderItems(reason) {
-    const {graph, view, collapsed} = this.store;
+    const {graph, view, collapsed, selection} = this.store;
     if (!graph) return;
     this.renderProposals();
+    const entering = this.mode !== view.mode;
+    this.mode = view.mode;
     if (view.mode === 'overview') return;
+    // Following a reference can change filters or unfold ancestors. Otherwise
+    // keep the rows under the pointer and move only the two selection marks.
+    const key = JSON.stringify([graph.id, graph.revision, view, [...view.types], [...collapsed]]);
+    if (reason !== 'selection' || key !== this.indexKey) {
+      this.renderIndex(graph, view, collapsed);
+      this.indexKey = key;
+    }
+    const item = selection && CSS.escape(`${selection.type}:${selection.id}`);
+    const regions = view.mode === 'list' ? '.nav-scroll, #list-view' : '.nav-scroll';
+    for (const region of document.querySelectorAll(regions)) {
+      const current = region.querySelector('[aria-current="true"]');
+      const next = item && region.querySelector(`[data-item="${item}"]`);
+      if (current !== next) {
+        current?.removeAttribute('aria-current');
+        next?.setAttribute('aria-current', 'true');
+      }
+      // Background refreshes must not interrupt someone reading elsewhere.
+      if (entering || reason === 'open' || reason === 'selection') {
+        next?.scrollIntoView({block:entering || reason === 'open' ? 'center' : 'nearest'});
+      }
+    }
+  }
+
+  renderIndex(graph, view, collapsed) {
     const focus = document.activeElement;
     const focusRegion = focus?.closest('#navigator, #list-view');
     const focusKey = focus?.dataset.item;
@@ -291,13 +315,6 @@ export class Sidebar {
     if (focusKey && focusRegion && !focus.isConnected) {
       [...focusRegion.querySelectorAll('[data-item]')].find(node => node.dataset.item === focusKey)
         ?.focus({preventScroll: true});
-    }
-    // A jump from the graph or palette also locates the row in the index.
-    // Background refreshes must not interrupt someone reading elsewhere.
-    if (reason === 'open' || reason === 'selection') {
-      for (const region of document.querySelectorAll('.nav-scroll, #list-view:not([hidden])')) {
-        region.querySelector('[aria-current="true"]')?.scrollIntoView({block: reason === 'open' ? 'center' : 'nearest'});
-      }
     }
   }
 

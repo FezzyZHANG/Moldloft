@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readMode} from '../src/moldloft/static/shell.js';
-import {groupProgress} from '../src/moldloft/static/sidebar.js';
+import {groupProgress, Sidebar} from '../src/moldloft/static/sidebar.js';
 import {columns} from '../src/moldloft/static/atlas.js';
 import {Motion} from '../src/moldloft/static/motion.js';
 import {followPointer, graphPose} from '../src/moldloft/static/parallax.js';
@@ -35,6 +35,58 @@ test('group progress includes children and closed tickets, only done adds to the
   ]);
   assert.deepEqual(counts.get('Async'), {done:1, total:3});
   assert.deepEqual(counts.get(''), {done:0, total:1});
+});
+
+test('changing selection reuses index rows until revealing the target changes their contents', t => {
+  const original = globalThis.document;
+  globalThis.document = {querySelectorAll: () => []};
+  t.after(() => original ? globalThis.document = original : delete globalThis.document);
+  let draws = 0;
+  const store = {graph:{id:'g',revision:1}, view:{mode:'graph', types:new Set(['requires'])}, collapsed:new Set(['t:2'])};
+  const sidebar = Object.assign(Object.create(Sidebar.prototype), {
+    store, renderProposals() {}, renderIndex() { draws++; },
+  });
+  sidebar.renderItems('open');
+  sidebar.renderItems('selection');
+  assert.equal(draws, 1);
+  store.collapsed.clear();
+  sidebar.renderItems('selection');
+  store.view.search = 'query';
+  sidebar.renderItems('selection');
+  store.view.types.clear();
+  sidebar.renderItems('selection');
+  assert.equal(draws, 4);
+  sidebar.renderItems('snapshot');
+  assert.equal(draws, 5);
+});
+
+test('entering table mode marks and reveals both rows even without a new selection', t => {
+  const globals = {document:globalThis.document, CSS:globalThis.CSS};
+  t.after(() => {
+    for (const [name, value] of Object.entries(globals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  });
+  const rows = [0, 1].map(() => ({
+    setAttribute(name, value) { this[name] = value; },
+    scrollIntoView({block}) { this.block = block; },
+  }));
+  globalThis.CSS = {escape:key => key};
+  globalThis.document = {querySelectorAll: selectors => {
+    assert.equal(selectors, '.nav-scroll, #list-view');
+    return rows.map(row => ({querySelector: selector => selector === '[data-item="ticket:2"]' ? row : null}));
+  }};
+  const store = {graph:{id:'g',revision:1}, view:{mode:'list', types:new Set()}, collapsed:new Set(),
+    selection:{type:'ticket',id:2}};
+  const sidebar = Object.assign(Object.create(Sidebar.prototype), {
+    store, mode:'graph', renderProposals() {}, renderIndex() {},
+  });
+  sidebar.renderItems('view');
+  for (const row of rows) {
+    assert.equal(row['aria-current'], 'true');
+    assert.equal(row.block, 'center');
+  }
 });
 
 test('motion follows the system by default and a reversible local override takes precedence', t => {

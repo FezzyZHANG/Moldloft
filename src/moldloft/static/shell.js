@@ -105,6 +105,9 @@ export class Shell {
     this.root.classList.toggle('has-item',!!selection);
     byId('overview').hidden = mode !== 'overview';
     byId('graph-pane').hidden = mode === 'overview';
+    // Reveal the destination before the index locates its selected row.
+    byId('graph-stage').hidden = mode !== 'graph';
+    byId('list-view').hidden = mode !== 'list';
     byId('toggle-right').disabled = !selection;
     for (const name of modes) byId(name+'-mode').setAttribute('aria-pressed',mode === name);
 

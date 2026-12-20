@@ -46,7 +46,7 @@ test('resizing panes and wrapping controls preserve the world point at the visib
   });
   const canvas = Object.assign(Object.create(Canvas.prototype), {
     frame: Object.assign(new EventTarget(), {clientWidth: 830, clientHeight: 744}), tools: {},
-    svg: {setAttribute() {}}, size: viewport(1190, 744),
+    svg: {setAttribute() {}}, relief: {setAttribute() {}}, size: viewport(1190, 744),
     manualCamera: true, movement: {update() {}}, camera: {x: 35, y: 9, k: .85},
   });
   const center = () => [(canvas.size.cx - canvas.camera.x) / canvas.camera.k,
@@ -185,6 +185,8 @@ test('highlighting touches adjacent cards and routes only', () => {
   assert.equal(changes.length, 4);
   Canvas.prototype.highlight.call(graph, null);
   assert.equal(changes.filter(([, , value]) => !value).length, 4);
+  Canvas.prototype.highlight.call(graph, 'group-without-edges');
+  assert.deepEqual(changes.at(-1), ['layer', 'has-highlight', false]);
 });
 
 test('leaving a review restores the pinned camera without consuming the full graph camera', () => {

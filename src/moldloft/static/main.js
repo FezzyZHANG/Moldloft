@@ -8,7 +8,6 @@ import {Overview} from './overview.js';
 import {readMode, Shell} from './shell.js';
 import {Review} from './review.js';
 import {Sidebar} from './sidebar.js';
-import {Sound} from './sound.js';
 import {findItem, localCenter, readTarget, targetName, targetParam, WorkbenchStore} from './store.js';
 import {ThemeManager, THEMES} from './theme.js';
 import {button, byId, kindNames, options} from './ui.js';
@@ -24,10 +23,13 @@ const run = async action => {
 };
 
 const store = new WorkbenchStore(report);
-const sound = new Sound();
+// Optional feedback must never hold up navigation, drafts or approval.
+let sound;
+import('./sound.js').then(({Sound}) => { sound = new Sound(); })
+  .catch(() => { byId('sound-level').textContent = '不可用'; });
 const actions = {
   report, run,
-  cue: name => sound.play(name),
+  cue: name => sound?.play(name),
   guard: action => inspector.beforeAction(action),
   create: (...args) => sidebar.create(...args),
   mode: changeMode,
@@ -342,7 +344,6 @@ function renderCanvas(reason) {
     input.checked = view.types.has(input.value);
     input.disabled = !!preview;
   }
-  byId('graph-stage').hidden = !show;
   byId('layers-menu').hidden = !show;
   const clear = byId('clear-filters');
   clear.hidden = !view.search && (knowledge || !view.status && !view.group);
@@ -355,7 +356,6 @@ function renderCanvas(reason) {
   }
   byId('canvas-tools').hidden = !show;
   byId('canvas-frame').hidden = !show;
-  byId('list-view').hidden = show;
   const local = byId('local');
   local.disabled = !store.canToggleLocal;
   local.toggleAttribute('data-active', !!view.local);

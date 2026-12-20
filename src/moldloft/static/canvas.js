@@ -188,7 +188,9 @@ export class Canvas {
       this.size = viewport(w, h, inset('top'), inset('bottom'));
       if (previous?.w === w && previous.h === h && previous.top === this.size.top &&
           previous.bottom === this.size.bottom) return;
-      this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      const viewBox = `0 0 ${w} ${h}`;
+      this.svg.setAttribute('viewBox', viewBox);
+      this.relief.setAttribute('viewBox', viewBox);
       if (this.fitPending || !this.manualCamera) this.fit();
       // Keep the same world point centered when opening or resizing a pane.
       else if (previous) this.pan(this.size.cx - previous.cx, this.size.cy - previous.cy, false);
@@ -803,14 +805,29 @@ export class Canvas {
       this.peek.classList.toggle('above', this.camera.y + y * this.camera.k > this.size.cy);
       this.peek.hidden = false;
     };
+    let dwell;
     const leave = () => {
+      clearTimeout(dwell);
       this.peek.hidden = true;
       this.highlight(this.pinned());
     };
     // Touch fires enter/leave around every tap; only hovering pointers preview neighbors.
     const hovering = event => !this.movement.base && (this.inputMode === 'mouse' || event.pointerType !== 'touch');
-    card.addEventListener('pointerenter', event => { if (hovering(event)) preview(); });
-    card.addEventListener('pointerleave', event => { if (hovering(event)) leave(); });
+    card.addEventListener('pointerenter', event => {
+      if (!hovering(event) || event.buttons) return;
+      if (this.svg.dataset.detail !== 'map') return preview();
+      // A sweep crosses tiny map cards in one or two frames. Keep the immediate
+      // outline, but only dim other routes and open the caption if we linger.
+      clearTimeout(dwell);
+      dwell = setTimeout(() => {
+        if (!document.hidden && !this.movement.base && !this.motion && this.svg.dataset.detail === 'map' &&
+            this.cards.get(node.id) === card && card.matches(':hover')) preview();
+      }, 65);
+    });
+    card.addEventListener('pointerleave', event => {
+      if (hovering(event)) leave();
+      else clearTimeout(dwell);
+    });
     card.addEventListener('focus', () => { if (card.matches(':focus-visible')) preview(true); });
     card.addEventListener('blur', leave);
     return card;
@@ -844,7 +861,7 @@ export class Canvas {
     };
     mark(this.highlighted, false);
     mark(id, true);
-    this.edgeLayer?.classList.toggle('has-highlight', !!id);
+    this.edgeLayer?.classList.toggle('has-highlight', this.routes.has(id));
     this.highlighted = id;
   }
 }

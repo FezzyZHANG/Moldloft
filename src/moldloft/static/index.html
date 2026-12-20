@@ -63,12 +63,12 @@
             <span id="motion-status" role="status"></span>
             <button type="button" id="motion-reset" class="text-link" hidden>恢复跟随系统</button>
           </div>
-          <label>交互音效<input type="checkbox" id="sound-toggle" role="switch"></label>
+          <label>交互音效<input type="checkbox" id="sound-toggle" role="switch" disabled></label>
           <div class="sound-mix">
             <label for="sound-volume">音量</label>
-            <input id="sound-volume" type="range" min="-48" max="0" step="1" value="-12">
+            <input id="sound-volume" type="range" min="-48" max="0" step="1" value="-12" disabled>
             <output id="sound-level" for="sound-volume"></output>
-            <button type="button" id="sound-preview" class="text-link" aria-label="试听音效">
+            <button type="button" id="sound-preview" class="text-link" aria-label="试听音效" disabled>
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h3l5-5v14l-5-5H5zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg>试听
             </button>
           </div>

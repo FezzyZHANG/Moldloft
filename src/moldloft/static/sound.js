@@ -2,7 +2,7 @@ import {renderCue, sampleRate} from './cues.js';
 import {byId} from './ui.js';
 
 const key = 'moldloft.sound.v1';
-const targets = 'button, summary, [role="button"], input[type="checkbox"], select';
+const targets = 'button, summary, [role="button"], .edge, input[type="checkbox"], select';
 const quiet = '#sound-toggle, #sound-preview, #bookmark';
 
 export function readSound(value) {
@@ -43,6 +43,7 @@ export class Sound {
     this.preview = byId('sound-preview');
     this.slider.value = this.settings.db;
     this.toggle.checked = this.settings.enabled;
+    this.toggle.disabled = false;
     this.nextHover = this.nextSample = 0;
     this.sync();
     if (!window.AudioContext) return this.unavailable();
@@ -57,6 +58,7 @@ export class Sound {
       } else {
         for (const voice of this.playing) voice.stop();
         this.playing.clear();
+        this.hovered = null;
         this.context?.suspend().catch(() => {});
       }
     };
@@ -84,15 +86,21 @@ export class Sound {
       if (event.target.ownerSVGElement && ['Enter', ' '].includes(event.key)) this.activate(event);
     }, true);
     document.addEventListener('click', event => this.activate(event), true);
-    document.addEventListener('pointerover', event => {
-      if (!this.settings.enabled || this.context?.state !== 'running' || event.buttons || event.pointerType !== 'mouse' ||
-          performance.now() < this.nextHover) return;
-      const node = event.target.closest(targets);
-      if (!node || node === this.toggle || node.contains(event.relatedTarget) || node.matches(':disabled, [aria-disabled="true"]') ||
-          node.closest('.moving, .panning')) return;
-      this.nextHover = performance.now() + 88;
-      this.play(cue(node, true), event.clientX);
-    }, true);
+    // Replacing a row under a stationary pointer can fire pointerover.
+    // Only a mouse move onto a different control should make a sound.
+    document.addEventListener('pointermove', event => this.hover(event), true);
+    document.addEventListener('pointerleave', () => { this.hovered = null; });
+  }
+
+  hover(event) {
+    if (!this.settings.enabled || this.context?.state !== 'running' || event.pointerType !== 'mouse') return;
+    const node = event.target.closest(targets);
+    if (node === this.hovered) return;
+    this.hovered = node;
+    if (!node || event.buttons || performance.now() < this.nextHover || node === this.toggle ||
+        node.matches('.edge, :disabled, [aria-disabled="true"]') || node.closest('.moving, .panning')) return;
+    this.nextHover = performance.now() + 88;
+    this.play(cue(node, true), event.clientX);
   }
 
   activate(event) {
