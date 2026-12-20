@@ -817,6 +817,10 @@ body.resizing {
 
 #canvas-frame {
   position: relative;
+  overflow: clip;
+  contain: paint;
+  touch-action: none;
+  cursor: grab;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -826,8 +830,18 @@ body.resizing {
   background-size: 24px 24px;
 }
 
+#graph-surface {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  /* Prepare one movable surface before the first drag, never one layer per node. */
+  will-change: transform;
+}
+
 #dag {
   display: block;
+  /* The fixed frame clips the scene, including cards revealed by a pan. */
+  overflow: visible;
   width: 100%;
   height: 100%;
   cursor: grab;
@@ -837,7 +851,7 @@ body.resizing {
   -webkit-touch-callout: none;
 }
 
-#dag.panning {
+#canvas-frame.panning {
   cursor: grabbing;
 }
 
@@ -1162,7 +1176,7 @@ body.resizing {
   font: 11px var(--mono);
 }
 
-.edge.muted-edge {
+.has-highlight > .edge:not(.highlighted) {
   opacity: .23;
 }
 

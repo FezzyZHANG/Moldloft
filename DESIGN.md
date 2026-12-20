@@ -48,8 +48,17 @@ never writes these shortcuts back into the graph.
 Knowledge and engineering transitions pass through the full layout. The
 intermediate scene never changes the URL, selection or filters. Cards travel
 by stable item ID between fitted cameras, while route layers fade. The canvas
-caches up to three geometries and reads fresh item metadata on every paint.
-Reduced motion skips the intermediate scene and animations.
+caches up to eight layouts in memory and reads fresh item metadata on every
+paint. A direct transition lasts 200 ms. A knowledge/engineering switch
+uses two 150 ms legs, with the target layout requested alongside the full
+layout. Reduced motion skips the intermediate scene and animations.
+
+After the first paint, the canvas prepares other primary views during idle
+time. Browser storage under `moldloft.geometry.v1` holds at most eight
+numeric layouts, keyed by a digest of structural inputs. Filtered searches,
+local neighborhoods and previews skip persistent caching. Geometry contains
+no item IDs, titles, group names or text. Cache misses, unreadable entries
+and disabled storage fall back to the layout worker.
 
 ## Color and themes
 
@@ -151,6 +160,13 @@ Drag empty canvas to pan, scroll to zoom about the pointer, or double-click
 empty canvas to fit. Revealing a card below 0.55× zoom centers it at 0.85×.
 At higher zoom, reveal recenters only when the card center falls outside the
 viewport's 24 px inset.
+
+During a pan or pinch the camera accumulates all pointer deltas. One
+animation-frame callback transforms the shared surface relative to the last
+committed camera. The fixed frame handles input and clipping. Release or
+cancellation commits the final SVG transform, including any movement since
+the last frame. Hover updates use the incident edges of the old and new
+cards, indexed once per paint.
 
 ## Touch input
 

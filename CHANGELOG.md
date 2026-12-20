@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Panning and pinching now move a shared surface once per frame. The
+  workbench reuses graph geometry across visits, prepares other views
+  while idle and avoids redundant initial refreshes.
+
 - Knowledge ranges isolate arguments, decisions with sources and open
   questions. Engineering focuses on work by default, with all attached notes
   and tickets alone available on demand. The URL retains the range and

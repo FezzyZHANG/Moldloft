@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moldloft</title>
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="modulepreload" href="/static/canvas.js">
+  <link rel="modulepreload" href="/static/layout.js">
+  <link rel="modulepreload" href="/static/store.js">
+  <link rel="modulepreload" href="/static/inspector.js">
   <script defer src="/static/vendor/elk/elk-api.js"></script>
   <script type="module" src="/static/main.js"></script>
 </head>
@@ -103,9 +107,11 @@
       <div id="canvas-message" class="canvas-message" role="status" hidden></div>
       <div id="outside-view" class="canvas-message" role="status" hidden></div>
       <div id="canvas-frame">
-        <svg id="dag" tabindex="0" role="group" aria-label="交互式图谱，使用方向键平移">
-          <title>依赖图谱</title>
-        </svg>
+        <div id="graph-surface">
+          <svg id="dag" tabindex="0" role="group" aria-label="交互式图谱，使用方向键平移">
+            <title>依赖图谱</title>
+          </svg>
+        </div>
         <p id="canvas-empty" class="canvas-empty" role="status" hidden></p>
       </div>
       <div id="list-view" hidden></div>

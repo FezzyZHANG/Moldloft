@@ -55,6 +55,16 @@ const anchorStamp = anchor => JSON.stringify([
   anchor.content_hash, anchor.target_type, anchor.target_id,
 ]);
 
+// The first SSE event carries the current revision and the digest of all
+// pending IDs. Compare it with what was actually fetched, including changes
+// to the queue between opening the graph and subscribing.
+export async function pendingSignature(graph, proposals) {
+  if (graph.pending_proposals !== proposals.length || !globalThis.crypto?.subtle) return null;
+  const bytes = new TextEncoder().encode(proposals.map(p => p.id).sort().join(''));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+}
+
 export class WorkbenchStore {
   graphs = [];
   graph = null;
@@ -97,6 +107,7 @@ export class WorkbenchStore {
   async open(id, selection, beforeCommit) {
     const request = ++this.opening;
     const [graph, proposals] = await this.read(id);
+    const pendingSig = await pendingSignature(graph, proposals).catch(() => null);
     if (request !== this.opening || !await beforeCommit()) return false;
     if (request !== this.opening) return false;
     this.stopEvents();
@@ -111,7 +122,7 @@ export class WorkbenchStore {
     this.collapsed.clear();
     this.view.connect = null;
     this.view.group = '';
-    this.pendingSig = null;
+    this.pendingSig = pendingSig;
     this.connection = 'connecting';
     this.emit('open');
     this.startEvents(id);
@@ -124,11 +135,12 @@ export class WorkbenchStore {
     return [graph, pending.proposals];
   }
 
-  async refresh(id = this.graph?.id) {
+  async refresh(id = this.graph?.id, eventSignature = null) {
     if (!id || this.graph?.id !== id) return;
     const epoch = this.graphEpoch;
     const request = ++this.loading;
     const [graph, proposals] = await this.read(id);
+    const signature = await pendingSignature(graph, proposals).catch(() => null);
     if (epoch !== this.graphEpoch || request < this.appliedLoad || graph.revision < this.graph.revision) return;
     this.appliedLoad = request;
     const old = new Map(this.graph.anchors.map(anchor => [anchor.id, anchorStamp(anchor)]));
@@ -137,6 +149,7 @@ export class WorkbenchStore {
     this.graph = graph;
     this.mirror = graph.mirror || null;
     this.proposals = proposals;
+    this.pendingSig = signature ?? eventSignature;
     this.emit('snapshot');
   }
 
@@ -151,13 +164,13 @@ export class WorkbenchStore {
     const reload = () => this.refresh(id).catch(this.report);
     const source = new EventSource(`${graphPath(id)}/events`);
     this.events = source;
+    // A fresh revision event follows every open, including reconnects.
     source.onopen = () => {
       if (this.events !== source) return;
       clearInterval(this.poll);
       this.poll = null;
       this.connection = 'online';
       this.emit('connection');
-      reload();
     };
     source.addEventListener('revision', event => {
       if (this.events !== source) return;
@@ -167,8 +180,7 @@ export class WorkbenchStore {
         this.emit('mirror');
       }
       if (revision !== this.graph.revision || pending_sig !== this.pendingSig) {
-        this.pendingSig = pending_sig;
-        reload();
+        this.refresh(id, pending_sig).catch(this.report);
       }
     });
     source.onerror = () => {

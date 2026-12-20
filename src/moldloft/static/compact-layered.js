@@ -79,6 +79,11 @@ export async function computeLayout(projection, {engine, options = {}} = {}) {
       data.set(edge.id, metadata);
       return {...edge, labels: labels?.map(label => ({...label, layoutOptions: {'elk.edgeLabels.placement': 'CENTER'}}))};
     });
+    if (children.length === 1 && !edges.length && !children[0].children?.length) {
+      const [child] = children;
+      parts.push({children: [{...child, x: 8, y: 8}], edges, width: child.width + 16, height: child.height + 16});
+      continue;
+    }
     parts.push(await engine.layout({id: part.id, children, edges, layoutOptions}));
   }
   pack(parts, aspect, gap);

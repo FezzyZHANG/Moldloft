@@ -239,7 +239,7 @@ function renderStats(graph, view, layout) {
   byId('graph-stats').textContent = [...parts, 'r' + graph.revision].join(' · ');
 }
 
-function renderCanvas() {
+function renderCanvas(reason) {
   const {graph, view, selectedKey} = store;
   if (!graph) return;
   const inspection = store.inspection?.status === 'pending' ? store.inspection : null;
@@ -309,7 +309,9 @@ function renderCanvas() {
     showNotes: perspective === 'engineering' ? view.engineeringScope !== 'tickets' : view.showNotes});
   const layout = projection(view.perspective);
   renderStats(current, view, layout);
-  canvas.update(layout, selectedKey, view.connect, view.perspective, () => projection('all'));
+  const persist = !inspection && !view.local && !view.search && !view.status && !view.group && !store.collapsed.size;
+  canvas.update({graph: current, projection: layout, selected: selectedKey, connect: view.connect,
+    perspective: view.perspective, projectView: projection, persist, selectionOnly: reason === 'selection'});
 }
 
 store.subscribe(reason => {
@@ -323,7 +325,7 @@ store.subscribe(reason => {
     review.select(store.selection?.type === 'proposal' ? store.selection : null);
   }
   if (reason === 'snapshot') void review.refresh();
-  renderCanvas();
+  renderCanvas(reason);
 });
 
 byId('new-ticket').addEventListener('click', () => run(() => actions.create('ticket')));
@@ -410,11 +412,10 @@ document.addEventListener('pointerdown', event => {
 
 renderHeader();
 void run(async () => {
-  await applyInputMode();
   const {graph, item, perspective, scope, neighborhood} = readLocation();
   Object.assign(store.view, {perspective, ...neighborhood});
   if (scope) store.view[perspective + 'Scope'] = scope;
-  const graphs = await store.listGraphs();
+  const [graphs] = await Promise.all([store.listGraphs(), applyInputMode()]);
   const id = graphs.some(candidate => candidate.id === graph) ? graph : 'default';
   await openGraph(id, id === graph || !graph ? item : null, {replace: true});
 });
