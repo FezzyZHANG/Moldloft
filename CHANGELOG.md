@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **全景** opens a project overview with a group map, ongoing work, open
+  questions, accepted decisions and outcomes. Pin an item locally or
+  prepare a scoped handoff to review and copy. Existing deep links still
+  open the graph.
+- Graphs now adapt detail to zoom and label key items on large maps.
+  Narrow screens use drawers. Items open for reading with editing one
+  action away. The motion switch and OS reduced-motion setting disable
+  parallax and animated perspective changes.
+- The MCP proposal tool asks the agent for a short diff brief in the
+  existing summary and rationale. Anchor checks still include bounded
+  drift details.
+
 - **局部图谱** now pins the selected item while you inspect neighboring cards.
   **还原视角** returns to the previous camera and keeps the inspected item selected.
 

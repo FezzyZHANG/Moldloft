@@ -76,6 +76,20 @@ repository-relative paths. A trailing slash matches files under that directory.
 Other entries match the exact path and its descendants. Pinning, verification
 and suggestions respect the same rules.
 
+## Start with the project overview
+
+The root URL opens **全景**. Pick a group on the map to focus on its work
+and directly linked notes. Open an item to read it. **固定到全景** keeps
+one bookmark per graph in this browser. **整理交接** prepares a short,
+editable excerpt from the current scope. Copy it when you are ready.
+Nothing is sent automatically.
+
+**图谱** opens the dependency graph, and **表格** opens the item table.
+Existing graph and item links still open the workbench directly. Use the
+sliders menu for graph management, themes, **实时动效** and anchor checks.
+The inbox holds pending proposals. **新建** creates a ticket, note, claim
+or inference.
+
 ## Try the three views
 
 Run `moldloft demo --research` and open <http://127.0.0.1:8791>. The station
@@ -83,7 +97,7 @@ study uses synthetic results and a temporary database. It needs no checkout
 mapping. Stopping the demo discards edits. The original `moldloft demo`
 still demonstrates Git verification.
 
-1. Select **校正也能改善新站的预测**. Switch between **全量** (all),
+1. Open **图谱** and select **校正也能改善新站的预测**. Switch between **全量** (all),
    **知识** (knowledge) and **工程** (engineering). The graph and table share
    the same data. The inspector keeps your selection across views.
 2. **知识** shows the evidence, assumption and inference behind the claim.
@@ -110,8 +124,9 @@ the URL, so you can return to the same selection and depth.
 
 ## Plan and explore
 
-Create or switch graphs in the top bar. Select a ticket or note to open its
-inspector. Choose **局部图谱** to pin that item as the center. Select any
+Switch graphs in the top bar. Select a ticket or note to read it. Choose
+**编辑** for fields and relation management, or **局部图谱** to pin that
+item as the center. Select any
 neighbor to inspect it while keeping the same neighborhood. Change direction
 or depth to explore from the original center. **还原视角** returns to the
 previous view and keeps the last item selected. Filter by group and status, including active or ready work, to see

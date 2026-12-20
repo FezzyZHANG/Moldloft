@@ -234,11 +234,13 @@ when saving fails.
 | Modules under `static/` | Responsibility |
 | --- | --- |
 | `main.js`, `store.js` | Selection, URL navigation, API calls, graph snapshots and revision events |
+| `overview-model.js`, `overview.js`, `handoff.js` | Grouped reading, a browser-local bookmark and an editable excerpt of the current scope |
+| `atlas.js`, `motion.js`, `parallax.js` | Canvas group map, motion preference and optional pointer response |
 | `knowledge.js`, `view-transition.js` | Editing note links and animating projections through the full layout |
 | `sidebar.js`, `palette.js` | Graph navigation, lists, search and keyboard commands |
-| `panes.js`, `theme.js` | Pane sizes, visibility and theme preferences in browser local storage |
+| `shell.js`, `panes.js`, `theme.js` | Navigation and drawers, pane geometry and local theme preferences |
 | `layout.js`, `compact-layered.js`, `text-layout.js` | Graph projection, ELK layout and label wrapping |
-| `canvas.js` | SVG cards and edges, pan, zoom, selection and reveal |
+| `canvas.js`, `camera.js` | SVG cards and edges, zoom-dependent labels, pan, selection and reveal |
 | `inspector.js`, `input-review.js`, `draft.js` | Versioned field edits, per-source review, IME-aware saves and visible conflict handling |
 | `anchors.js`, `review.js` | Pin inspection, suggestions, verification, proposal preview and decisions |
 | `markdown.js`, `ui.js` | DOM-only rich Markdown rendering and shared DOM helpers |
