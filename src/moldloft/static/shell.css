@@ -32,7 +32,7 @@
 .brand { gap: 9px; font: 700 21px/1 Arial, sans-serif; letter-spacing: -.045em; }
 .brand svg { color: var(--attn); }
 #graph-select {
-  max-width: min(180px, 40%);
+  max-width: min(180px, 19vw);
   padding: 2px 4px 2px 14px;
   border: 0;
   border-left: 1px solid var(--rule);

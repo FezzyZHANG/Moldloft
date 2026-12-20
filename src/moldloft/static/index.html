@@ -138,6 +138,9 @@
             </button>
             <span id="reading-meta"></span>
             <span id="overview-revision" title="当前图谱修订号"></span>
+            <button type="button" id="prepare-handoff" aria-haspopup="dialog">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h5v17H5V4h5M9 2h6v5H9zM9 12h6M9 16h4"/></svg> 整理交接
+            </button>
           </div>
           <div id="reading-columns"></div>
         </section>
@@ -253,6 +256,20 @@
       <div id="review" hidden></div>
     </aside>
   </main>
+
+  <dialog id="handoff-dialog" aria-labelledby="handoff-title">
+    <form method="dialog">
+      <h2 id="handoff-title">交接摘录</h2>
+      <p class="muted">从当前范围每类选取最多两项。可删改、补充你的意图，再复制给助手。</p>
+      <textarea id="handoff-text" aria-label="可编辑的交接摘录" rows="13" spellcheck="false"></textarea>
+      <p class="muted">不会自动发送或写入图谱。关闭后清空。</p>
+      <p role="status" id="handoff-status"></p>
+      <div class="toolbar dialog-actions">
+        <button type="submit">关闭</button>
+        <button type="button" class="accent" id="copy-handoff">复制摘录</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="graph-dialog" aria-labelledby="graph-dialog-title">
     <form>

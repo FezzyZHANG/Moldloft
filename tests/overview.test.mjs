@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {groupsFor, overviewItems, readBookmark, setBookmark} from '../src/moldloft/static/overview-model.js';
+import {handoffText} from '../src/moldloft/static/handoff.js';
 
 const graph = {
   id: 'default',
@@ -55,6 +56,23 @@ test('a notebook can be explored by kind without any tickets', () => {
   assert.equal(scope.notes.length, 2);
   assert.equal(scope.questions.length, 1);
   assert.deepEqual(groupsFor({tickets: [], notes: []}), []);
+});
+
+test('handoff is scoped, deduplicates a bookmark and never includes note bodies or hidden decisions', () => {
+  const data = structuredClone(graph);
+  for (const row of [...data.tickets, ...data.notes]) {
+    row.title = 'Document ' + row.id;
+    row.body = 'Private content';
+  }
+  const subset = overviewItems(data,groupsFor(data).find(g => g.label === 'draft'));
+  const first = handoffText(data,'draft',subset,data.notes[0]);
+  assert.equal(first.split('Document n-principle').length,2);
+  assert.match(first,/接着看/);
+  assert.match(first,/已完成/);
+  assert.doesNotMatch(first,/Private content|n-alternative|n-why/);
+  const second = handoffText(data,'draft',subset,data.notes[2]);
+  assert.doesNotMatch(second,/接着看|n-why/);
+  assert.match(second,/已采纳的决策/);
 });
 
 test('bookmarks are scoped to a graph, save no content, ignore missing targets and surface storage failures', () => {

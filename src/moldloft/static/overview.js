@@ -1,4 +1,5 @@
 import {Atlas} from './atlas.js';
+import {bindHandoff, handoffText} from './handoff.js';
 import {groupsFor, overviewItems, readBookmark, setBookmark} from './overview-model.js';
 import {findItem, targetName, targetParam} from './store.js';
 import {byId, button, element, kindNames, stateNames} from './ui.js';
@@ -32,6 +33,8 @@ export class Overview {
       this.renderReading();
     };
     byId('explore').onclick = () => actions.explore(this.current);
+    bindHandoff(() => handoffText(store.graph, this.current?.label || '全部方向',
+      overviewItems(store.graph, this.current), findItem(store.graph, this.mark)));
     byId('bookmark').onclick = () => actions.run(() => {
       const {graph, selection} = store;
       const same = targetParam(this.mark) === targetParam(selection);
@@ -114,6 +117,7 @@ export class Overview {
     const empty = !this.groups.length;
     byId('overview-title').textContent = graph.name;
     byId('overview-title').title = graph.name;
+    byId('overview-title').classList.toggle('long', graph.name.length > 14);
     byId('overview-revision').textContent = 'R' + graph.revision;
     byId('atlas-name').textContent = tickets ? '工单分组' : '笔记类型';
     byId('atlas-status').hidden = !tickets;
