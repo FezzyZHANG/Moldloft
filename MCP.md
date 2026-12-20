@@ -242,7 +242,8 @@ anchors. They perform an `anchor_update` directly.
    updated item and of both notes in each review at submission. Such a batch can
    survive an unrelated graph revision if every captured version still matches
    and each reviewed source is still open. Deleting and recreating a note
-   invalidates the original edit. Every other batch requires its original graph
+   invalidates the original edit or assessment. Read the new item's version
+   before submitting again. Every other batch requires its original graph
    revision.
 5. **Read the decision.** Inspecting a stale proposal leaves it pending. An apply
    attempt with a revision, version or deleted-target conflict records `expired`

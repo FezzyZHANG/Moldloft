@@ -133,6 +133,12 @@ def _sync_relations(conn, table, keys, old, new):
     return before.keys() ^ after.keys()
 
 
+def _retire_notes(conn, rows):
+    """Keep the last used version of a reusable note ID, without keeping its text."""
+    conn.executemany("""INSERT INTO retired_notes(id, version) VALUES (?, ?)
+        ON CONFLICT(id) DO UPDATE SET version=max(version, excluded.version)""", rows)
+
+
 def _persist(conn, before, reduced):
     """Allocate real IDs, translate references once, then write only changed rows."""
     graph = reduced["preview"]
@@ -151,6 +157,8 @@ def _persist(conn, before, reduced):
                 values["parent_id"] = None  # A parent may be created later in this batch.
             else:
                 values["id"] = key
+                retired = conn.execute("SELECT version FROM retired_notes WHERE id=?", (key,)).fetchone()
+                values["version"] = row["version"] = retired["version"] + 1 if retired else 1
             new_id = _insert(conn, kind + "s", dict(values, graph_id=graph_id, created_at=now, updated_at=now))
             row["id"] = created[key] = new_id if kind == "ticket" else key
             fresh.add((kind, row["id"]))
@@ -189,7 +197,7 @@ def _persist(conn, before, reduced):
         original = old.get((kind, key), {})
         changed = {k: row[k] for k in fields if row[k] != original.get(k)}
         if (kind, key) in fresh:
-            version = 1
+            version = row["version"] if kind == "note" else 1
             if kind == "ticket" and row["parent_id"] is not None:
                 _update(conn, "tickets", key, {"parent_id": row["parent_id"]})
         elif changed.keys() == {"confirmed_basis"} and (kind, key) not in touched:
@@ -207,11 +215,11 @@ def _persist(conn, before, reduced):
         if (kind, key) in fresh or changed.keys() & {"title", summary, body}:
             sync_fts_item(conn, graph_id, kind, key, row["title"], row[summary], row[body])
     deleted = old.keys() - items.keys()
+    _retire_notes(conn, ((key, old[kind, key]["version"]) for kind, key in deleted if kind == "note"))
     for kind, key in deleted:
         conn.execute(f"DELETE FROM {kind}s WHERE id=?", (key,))
         delete_fts_item(conn, kind, key)
-    # Named notes can be recreated at version 1. Remember the loss of identity
-    # for pending field edits while keeping their submitted operations intact.
+    # Keep a precise expiration reason for pending proposals, even after export.
     deleted_notes = {f"note:{key}" for kind, key in deleted if kind == "note"}
     if deleted_notes:
         for row in _rows(conn, "SELECT id, operations_json FROM proposals WHERE graph_id=? AND status='pending'", graph_id):
@@ -340,6 +348,7 @@ class Store:
             raise DomainError("Cannot delete the default graph", 409)
         with self._write() as conn:
             _graph(conn, graph_id)
+            _retire_notes(conn, conn.execute("SELECT id, version FROM notes WHERE graph_id=?", (graph_id,)))
             conn.execute("DELETE FROM search_fts WHERE graph_id=?", (graph_id,))
             conn.execute("DELETE FROM graphs WHERE id=?", (graph_id,))
 

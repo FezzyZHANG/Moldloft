@@ -8,13 +8,20 @@ import sys
 
 from .errors import DomainError
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+# Local coordination metadata. Archives still contain only the portable workspace.
+_LOCAL_TABLES = (
+    "CREATE TABLE mirror_checkpoints (directory TEXT PRIMARY KEY, digest TEXT NOT NULL)",
+    "CREATE TABLE retired_notes (id TEXT PRIMARY KEY, version INTEGER NOT NULL)",
+)
 
 # Statements that bring a database from the keyed version to the next one.
 _UPGRADES = {
     1: ("ALTER TABLE notes ADD COLUMN confirmed_basis TEXT",
         "ALTER TABLE ticket_edges ADD COLUMN seen_text TEXT",
         "ALTER TABLE note_links ADD COLUMN seen_text TEXT"),
+    2: _LOCAL_TABLES,
 }
 
 _SCHEMA = """
@@ -66,7 +73,7 @@ CREATE INDEX tickets_graph ON tickets(graph_id);
 CREATE INDEX notes_graph ON notes(graph_id);
 CREATE INDEX anchors_target ON anchors(graph_id, target_type, target_id);
 CREATE INDEX proposals_status ON proposals(graph_id, status);
-"""
+""" + ";\n".join(_LOCAL_TABLES) + ";\n"
 
 
 def utc_now() -> str:

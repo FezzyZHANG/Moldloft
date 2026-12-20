@@ -221,7 +221,7 @@ class ProposalTests(StoreCase):
         key = self.submit([dict(op="note_update", note_id="n-again", fields=dict(body="old draft"))])["id"]
         self.store.mutate([dict(op="note_delete", note_id="n-again")])
         self.note("n-again")
-        self.assertEqual(self.store.get_item("n-again")["item"]["version"], 1)
+        self.assertEqual(self.store.get_item("n-again")["item"]["version"], 2)
         self.assertFalse(self.store.list_proposals()[0]["applicable"])
         with self.assertRaisesRegex(DomainError, "deleted"):
             self.store.apply_proposal(key)

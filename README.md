@@ -279,11 +279,11 @@ from the live database. Import validates
 the archive and restores it in one transaction. On an occupied workspace,
 `import DIR --replace` replaces the entire target's graph data.
 
-This release writes database schema 2 and archive format 2. It upgrades a schema
-1 database the first time it opens one and still imports format 1 archives.
-New manifests include `min_writer_version: 2` to prevent an old mirror writer
-from replacing a newer archive. Stop all writers sharing the directory before
-upgrading. Copy the database first if you need a way back. Direct evidence
+**Before upgrading**, stop all processes sharing the database or mirror and
+back up the database. First open upgrades schema 1 or 2 to schema 3 in place.
+Older builds cannot open the upgraded database. Upgrade all writers together.
+The archive format remains 2 and format 1 archives still import. Manifests
+include `min_writer_version: 2` to keep version 1 writers out. Direct evidence
 without a saved review record appears as pending after migration.
 
 ## Connect an MCP client

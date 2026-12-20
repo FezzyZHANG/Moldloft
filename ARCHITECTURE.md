@@ -8,8 +8,8 @@ are in the [user guide](README.md).
 
 ## Persistence and identity
 
-`db.py` owns schema version **2** (`PRAGMA user_version`). Opening a version 1
-database upgrades it in place and prints an `info:` line. Earlier releases refuse
+`db.py` owns schema version **3** (`PRAGMA user_version`). Opening a version 1
+or 2 database upgrades it in place and prints an upgrade notice. Earlier releases refuse
 the upgraded file. A new workspace starts
 with a graph named Default whose ID is `default`. Connections enable foreign keys,
 and initialization enables WAL. Each graph snapshot reads from one transaction.
@@ -23,7 +23,15 @@ and initialization enables WAL. Each graph snapshot reads from one transaction.
 | `note_links` | Source note, relation and typed ticket or note target |
 | `anchors` | Target, authored Git coordinates and evidence captured at pin time |
 | `proposals` | Submitted batch, base revision, review decision and application result |
+| `retired_notes` | Last version of each deleted note ID, including graph deletions |
+| `mirror_checkpoints` | Last trusted snapshot digest per local mirror directory |
 | `search_fts` | FTS5 index of ticket and note text with graph, type and item ID |
+
+Recreating a note ID starts above its last deleted version. A stale review or
+draft cannot match a replacement that happens to carry the same ID. Only the
+ID and counter survive deletion. Both local coordination tables stay out of
+portable archives. Import creates a fresh local history, so close existing
+clients before replacing a workspace.
 
 `store.py` persists item changes and updates the search index in the same
 `BEGIN IMMEDIATE` transaction. FTS columns `title`, `summary` and `body` index

@@ -37,9 +37,11 @@
   sources leave it valid. Recording an assessment does not raise the note's version.
 - Format 2 manifests reject older mirror writers. An atomic final rename
   keeps the previous manifest readable until the new one is published.
-- **Schema 2 and archive format 2.** Opening a version 1 database upgrades it in
-  place. Earlier releases refuse the upgraded database and new archives. Version
-  1 archives still import. Copy the database first if you may need to go back.
+- **Schema 3 and archive format 2.** Stop writers and back up the database before
+  opening a schema 1 or 2 workspace. It upgrades in place. Earlier releases
+  refuse the upgraded database. Format 1 and 2 archives still import.
+- Reusing a deleted note ID advances its version, protecting reviews and drafts
+  left open on the deleted note.
 - **Three perspectives.** Switch between the full graph, knowledge and
   engineering. The canvas carries the selection through the full layout.
   Try the synthetic station study with `moldloft demo --research`.

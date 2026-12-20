@@ -32,27 +32,48 @@ class DatabaseTests(StoreCase):
         self.assertEqual(init_db(path), path)
         self.assertRegex(utc_now(), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         with closing(connect(path)) as conn:
-            for pragma, expected in (("journal_mode", "wal"), ("foreign_keys", 1), ("busy_timeout", 5000), ("user_version", 2)):
+            for pragma, expected in (("journal_mode", "wal"), ("foreign_keys", 1), ("busy_timeout", 5000), ("user_version", 3)):
                 self.assertEqual(conn.execute(f"PRAGMA {pragma}").fetchone()[0], expected)
             with self.assertRaises(ValueError), write_tx(conn):
                 conn.execute("UPDATE graphs SET name='Transient'")
                 raise ValueError()
             self.assertEqual(conn.execute("SELECT name FROM graphs").fetchone()["name"], "Default")
-            conn.execute("PRAGMA user_version=3")
-        with self.assertRaisesRegex(DomainError, "version 3"):
+            conn.execute("PRAGMA user_version=4")
+        with self.assertRaisesRegex(DomainError, "version 4"):
             init_db(path)
+
+    def test_v2_upgrade_keeps_notes_proposals_and_versions(self):
+        key = self.note("n-current", kind="claim", state="supported")
+        proposal = self.store.submit_proposal(
+            [dict(op="note_update", note_id=key, fields={"summary": "Reviewed"})],
+            base_revision=self.store.revision(), summary="Update", rationale="Checked")
+        before = self.store.snapshot()
+        with closing(connect(self.store.db_path)) as conn, write_tx(conn):
+            conn.execute("DROP TABLE mirror_checkpoints")
+            conn.execute("DROP TABLE retired_notes")
+            conn.execute("PRAGMA user_version=2")
+        with patch("sys.stderr") as stderr:
+            upgraded = Store(self.store.db_path)
+            self.assertIn("schema version 2 to 3", "".join(c.args[0] for c in stderr.write.call_args_list))
+        self.assertEqual(upgraded.snapshot(), before)
+        self.assertTrue(upgraded.inspect_proposal(proposal["id"])["applicable"])
+        with closing(connect(upgraded.db_path)) as conn:
+            for table in ("mirror_checkpoints", "retired_notes"):
+                self.assertEqual(conn.execute(f"SELECT * FROM {table}").fetchall(), [])
 
     def test_version_one_database_is_upgraded_in_place(self):
         path = self.store.db_path
         self.note("n-old", kind="assumption", state="adopted", links=[link("ticket", self.ticket("Use"))])
         with closing(connect(path)) as conn, write_tx(conn):
+            conn.execute("DROP TABLE mirror_checkpoints")
+            conn.execute("DROP TABLE retired_notes")
             conn.execute("ALTER TABLE notes DROP COLUMN confirmed_basis")
             for table in ("ticket_edges", "note_links"):
                 conn.execute(f"ALTER TABLE {table} DROP COLUMN seen_text")
             conn.execute("PRAGMA user_version=1")
         with patch("sys.stderr") as stderr:
             before = Store(path).snapshot()
-            self.assertIn("schema version 1 to 2", "".join(c.args[0] for c in stderr.write.call_args_list))
+            self.assertIn("schema version 1 to 3", "".join(c.args[0] for c in stderr.write.call_args_list))
         self.assertEqual(before["tickets"][0]["review_notes"], [])
         self.assertFalse(before["notes"][0]["adoption_stale"])
         with patch("sys.stderr") as stderr:

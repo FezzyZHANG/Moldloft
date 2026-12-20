@@ -645,6 +645,9 @@ def import_workspace(db_path: Path | str, in_dir: Path | str, *, replace: bool =
             if occupied and not replace:
                 raise DomainError("Target database is not empty; pass replace=True to overwrite", 409)
             conn.execute("PRAGMA defer_foreign_keys=ON")
+            # Local checkpoints and retired IDs belong to the replaced workspace.
+            conn.execute("DELETE FROM mirror_checkpoints")
+            conn.execute("DELETE FROM retired_notes")
             conn.execute("DELETE FROM graphs")
             conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('tickets','anchors')")
             for table in ("graphs", "tickets", "notes", "ticket_edges", "note_links", "anchors", "proposals"):

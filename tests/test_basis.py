@@ -235,6 +235,54 @@ class BasisTests(StoreCase):
             self.store.mutate([assess], versions=seen)
         self.assertEqual(error.exception.status, 409)
 
+    def test_recreated_sources_cannot_receive_an_old_review_even_after_restart(self):
+        self.result()
+        for op, relation, pending in (("challenge_ack", "challenges", "open_challenges"),
+                                      ("basis_accept", "supports", "pending_supports")):
+            with self.subTest(op=op):
+                key = "n-" + relation
+                fields = dict(kind="evidence", links=[link(relation, "n-c")])
+                self.note(key, **fields)
+                self.change(key, body="Original")
+                decision = dict(op=op, note_id="n-c", source_note_id=key)
+                old = {f"note:{k}": self.item(k)["version"] for k in ("n-c", key)}
+                self.store.mutate([dict(op="note_delete", note_id=key)])
+                self.store = Store(self.store.db_path)
+                result = self.store.mutate([dict(op="note_create", id=key,
+                                                 fields=dict(fields, title=key, body="Replacement"))])
+                version = self.item(key)["version"]
+                self.assertGreater(version, old[f"note:{key}"])
+                self.assertEqual(result["versions"][f"note:{key}"], version)
+                with self.assertRaisesRegex(DomainError, "Version conflict") as caught:
+                    self.store.mutate([decision], versions=old)
+                self.assertEqual(caught.exception.status, 409)
+                self.assertEqual(self.item()[pending], [key])
+                self.store.mutate([decision], versions={**old, f"note:{key}": version})
+                self.assertEqual(self.item()[pending], [])
+
+    def test_recreated_target_rejects_old_drafts_and_reviews(self):
+        self.result()
+        self.note("n-x", kind="evidence", links=[link("challenges", "n-c")])
+        old = self.item()["version"]
+        self.store.mutate([dict(op="note_delete", note_id="n-c")])
+        self.note("n-c", kind="claim", state="supported")
+        self.change("n-x", links=[link("challenges", "n-c")])
+        with self.assertRaisesRegex(DomainError, "Version conflict"):
+            self.store.patch_note("n-c", dict(body="Previous draft"), version=old)
+        with self.assertRaisesRegex(DomainError, "Version conflict for note:n-c"):
+            self.store.mutate([dict(op="challenge_ack", note_id="n-c", source_note_id="n-x")],
+                              versions={"note:n-c": old, "note:n-x": self.item("n-x")["version"]})
+        self.assertEqual(self.item()["open_challenges"], ["n-x"])
+        self.assertFalse(self.item()["body"])
+
+    def test_graph_deletion_retires_all_its_global_note_ids(self):
+        self.store.create_graph("Temporary", "tmp")
+        operations = [dict(op="note_create", id=k, fields=dict(title=k)) for k in ("n-one", "n-two")]
+        self.store.mutate(operations, graph_id="tmp")
+        self.store.delete_graph("tmp")
+        self.store.mutate(operations)
+        self.assertEqual([self.item(k)["version"] for k in ("n-one", "n-two")], [2, 2])
+
     def test_new_premises_need_an_inference_and_old_ones_remain_reviewable(self):
         use = self.result()
         self.note("n-p", kind="assumption", state="adopted")
