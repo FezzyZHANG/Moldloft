@@ -87,3 +87,7 @@ export const stateNames = {proposed: '待审', supported: '有支持', contested
   open: '未解', resolved: '已解', recorded: '已记录', active: '使用中', archived: '已归档'};
 export const relationLabels = {requires: '依赖', assumes: '前提', supports: '支持', challenges: '反证',
   tested_by: '验证工单', relates: '关联', via: '展开论证', via_challenges: '展开反驳论证'};
+export const fieldLabels = {title: '标题', description: '说明', tech_notes: '技术笔记', status: '状态',
+  priority: '优先级', group_name: '分组', parent_id: '父工单', summary: '摘要', body: '正文',
+  kind: '类型', state: '状态', in_graph: '显示在图谱上', links: '链接', symbol: '符号', claim: '主张',
+  confirmed_basis: '确认时的依据与反证', seen_text: '下游对上游改写的核对（agent）'};

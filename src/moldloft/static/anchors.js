@@ -101,17 +101,15 @@ export class AnchorPanel {
     const verify = () => actions.run(() => store.verifyTarget(target));
     const open = new Set([...section.querySelectorAll('details[open]')].map(node => node.dataset.anchor));
     const matching = store.graph.anchors.filter(a => a.target_type === target.type && a.target_id === target.id);
+    section.hidden = !matching.length && !store.graph.repos.length;
+    if (section.hidden) return section.replaceChildren();
     const title = element('div', {className: 'section-heading'},
-      element('h3', {text: 'Ground Truth 锚点'}),
+      element('h3', {text: '代码锚点'}),
       button('校验', verify, {disabled: matching.length ? null : ''}),
       button('添加锚点', task(() => this.add(target)), {disabled: store.graph.repos.length ? null : ''}));
     const rows = matching.map(anchor => {
       const result = store.drift.get(anchor.id);
       const location = anchor.path ? `${anchor.path}:${anchor.start_line}–${anchor.end_line}` : anchor.ref;
-      const details = element('details', {'data-anchor': anchor.id, open: open.has(String(anchor.id)) ? '' : null},
-        element('summary', {text: result?.diff ? '固定摘录 / 统一差异' : '固定摘录'}),
-        element('pre', {text: anchor.excerpt || '无摘录'}));
-      if (result?.diff) details.append(diffBlock(result.diff));
       const reanchor = task(async () => {
         await api(`/api/anchors/${anchor.id}/reanchor`, 'POST',
           result?.status === 'moved' && result.suggested_pin ? result.suggested_pin : {});
@@ -123,28 +121,30 @@ export class AnchorPanel {
         await store.mutate([{op: 'anchor_remove', anchor_id: anchor.id}]);
         await store.refresh();
       });
-      return element('article', {className: 'anchor-card'},
-        element('div', {className: 'anchor-caption'}, element('strong', {text: anchor.repo}),
-          element('span', {className: `badge ${result?.status || ''}`, text: result?.status || '未校验'})),
+      const details = element('details', {'data-anchor': anchor.id, open: open.has(String(anchor.id)) ? '' : null},
+        element('summary', {text: result?.diff ? '固定摘录、差异与操作' : '固定详情与操作'}),
         element('code', {text: `${anchor.kind} · ${anchor.ref}`}),
         ...(anchor.ref !== anchor.pinned_sha ? [element('code', {
           text: `固定提交 ${anchor.pinned_sha.slice(0, 12)}`, title: anchor.pinned_sha,
         })] : []),
-        ...(anchor.path ? [element('code', {text: location})] : []),
         ...(anchor.symbol ? [element('code', {text: anchor.symbol})] : []),
-        ...(anchor.claim ? [element('p', {text: anchor.claim})] : []),
-        ...(result ? [element('p', {className: 'muted', text: [result.message,
-          result.current_range?.join('–'), result.working_dirty && result.status !== 'dirty' ? '工作区有改动' : '']
-          .filter(Boolean).join(' · ')})] : []),
-        details,
+        ...(anchor.excerpt ? [element('pre', {text: anchor.excerpt})] : []),
+        ...(result?.diff ? [diffBlock(result.diff)] : []),
         element('div', {className: 'toolbar'},
           button(anchor.kind === 'branch' ? '重新固定分支' : '重新锚定到 HEAD', reanchor,
             {disabled: result?.status === 'missing' ? '' : null}),
           button('移除', remove, {className: 'danger'})));
+      return element('article', {className: 'anchor-card'},
+        element('div', {className: 'anchor-caption'}, element('strong', {text: anchor.repo}),
+          element('span', {className: `badge ${result?.status || ''}`, text: result?.status || '未校验'})),
+        element('code', {text: location}),
+        ...(anchor.claim ? [element('p', {text: anchor.claim})] : []),
+        ...(result ? [element('p', {className: 'muted', text: [result.message,
+          result.current_range?.join('–'), result.working_dirty && result.status !== 'dirty' ? '工作区有改动' : '']
+          .filter(Boolean).join(' · ')})] : []), details);
     });
     section.replaceChildren(title, ...rows);
-    if (!rows.length) section.append(element('p', {className: 'empty',
-      text: store.graph.repos.length ? '暂无代码锚点' : '暂无代码锚点 · 当前未配置 Git 仓库'}));
+    if (!rows.length) section.append(element('p', {className: 'empty', text: '暂无代码锚点'}));
     if (store.graph.repos.length) {
       const item = findItem(store.graph, target);
       if (this.suggestedFor !== item) {
