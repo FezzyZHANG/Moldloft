@@ -28,6 +28,46 @@ export function detailAt(k, previous) {
   return 'text';
 }
 
+// Labels live in screen pixels on the same surface as the SVG. Try nearby
+// empty space first. Never cover a card, another label or a floating tool.
+export function mapLabels(positions, keys, camera, {w, h, top, bottom}) {
+  const width = Math.min(252, Math.max(156, w * .22), w - 24);
+  const height = 68;
+  if (width < 140 || h - top - bottom < height) return [];
+  const boxes = new Map();
+  for (const [key, p] of positions) {
+    const x = camera.x + p.x * camera.k, y = camera.y + p.y * camera.k;
+    boxes.set(key, {x, y, width: p.width * camera.k, height: p.height * camera.k});
+  }
+  const occupied = [...boxes.values()];
+  function place(key, box) {
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    if (cx < 0 || cx > w || cy < 0 || cy > h) return;
+    for (const gap of [20, 60, 100, 140, 180]) {
+      for (const [left, y0] of [
+        [cx - width / 2, box.y - height - gap], [cx - width / 2, box.y + box.height + gap],
+        [box.x + box.width + gap, cy - height / 2], [box.x - width - gap, cy - height / 2],
+      ]) {
+        const x = Math.max(12, Math.min(w - width - 12, left));
+        const y = Math.max(top, Math.min(h - bottom - height, y0));
+        if (occupied.some(b => x < b.x + b.width + 6 && x + width + 6 > b.x &&
+            y < b.y + b.height + 6 && y + height + 6 > b.y)) continue;
+        return {key, x, y, width, height, cx, cy};
+      }
+    }
+  }
+  const labels = [];
+  for (const key of keys) {
+    if (!boxes.has(key)) continue;
+    const label = place(key, boxes.get(key));
+    if (!label) continue;
+    labels.push(label);
+    occupied.push(label);
+    if (labels.length === 3) break;
+  }
+  return labels;
+}
+
 export function cameraDelta(from, to) {
   const scale = to.k / from.k;
   return {x: to.x - scale * from.x, y: to.y - scale * from.y, scale};

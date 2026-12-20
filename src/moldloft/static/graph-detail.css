@@ -1,10 +1,14 @@
 /* Switch detail only at the end of a gesture. Keep the geometry, tab order,
    hit regions and badge colors intact at every scale. */
-.node-index {
+.node-index, .node-summary {
   display: none;
   fill: var(--ink);
   font-family: var(--mono);
   font-weight: 600;
+}
+
+.graph-node.note .node-index, .node-summary {
+  font-family: system-ui, sans-serif;
 }
 
 #dag:is([data-detail="map"], [data-detail="index"]) {
@@ -29,15 +33,68 @@
 #dag[data-detail="index"] .node-index,
 #dag[data-detail="map"] .local-center .node-index { display: block; }
 
+#dag.with-summary .node-index {
+  transform: translate(8px, -3px) scale(.6);
+  fill: var(--ink2);
+}
+
+#dag.with-summary .node-summary { display: block; }
+
 #dag[data-detail="map"] {
   & .node-accent { transform: scaleX(5); }
-  & .node-surface { stroke-width: 5; }
-  & .compound-frame { stroke-dasharray: none; stroke-width: 5; }
-  & .edge-main { stroke-width: 4; }
-  & .edge.relates .edge-main { stroke-width: 3; }
-  & .edge.supports .edge-main { stroke-width: 7; }
-  & .edge.highlighted .edge-main { stroke-width: 7; }
-  & .edge.supports.highlighted .edge-main { stroke-width: 9; }
+  & :is(.node-surface, .compound-frame, .edge-main, .edge-core) {
+    vector-effect: non-scaling-stroke;
+    stroke-width: 1px;
+  }
+  & .compound-frame { stroke-dasharray: 4 3; }
+  & .edge.assumes .edge-main { stroke-dasharray: 5 3; }
+  & .edge.relates .edge-main { stroke-width: .8px; stroke-dasharray: 1 4; }
+  & .edge.tested_by .edge-main { stroke-dasharray: 6 3 2 3; }
+  & .edge.challenges .edge-main { stroke-dasharray: 5 2 1 2 1 2; }
+  & .edge:is(.via, .via_challenges, .pending-support, .removed) .edge-main { stroke-dasharray: 3 3; }
+  & .edge.highlighted .edge-main { stroke-width: 1.75px; }
+  & .edge.supports:not(.pending-support) .edge-main { stroke-width: 2.4px; }
+  & .edge.supports .edge-core { stroke-width: .8px; }
+}
+
+.graph-landmarks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.graph-landmarks line { stroke: var(--attn); }
+.graph-landmarks circle { fill: var(--attn); stroke: var(--canvas-bg); }
+
+.graph-landmark {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 10px;
+  text-align: left;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--attn);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.graph-landmark span {
+  color: var(--attn);
+  font: 600 11px/16px var(--mono);
+}
+
+.graph-landmark strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font: 600 13px/17px system-ui, sans-serif;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 /* A stationary reading line stays on the opposite side of the hovered card. */

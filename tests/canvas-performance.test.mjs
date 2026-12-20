@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash, webcrypto} from 'node:crypto';
 import test from 'node:test';
-import {cameraDelta, CameraMotion, detailAt, fitCamera, viewport} from '../src/moldloft/static/camera.js';
+import {cameraDelta, CameraMotion, detailAt, fitCamera, mapLabels, viewport} from '../src/moldloft/static/camera.js';
 import {Canvas} from '../src/moldloft/static/canvas.js';
 import {cachedLayout, geometryKey, packGeometry, unpackGeometry} from '../src/moldloft/static/layout-cache.js';
 import {pendingSignature, WorkbenchStore} from '../src/moldloft/static/store.js';
@@ -83,12 +83,39 @@ test('detail changes once near each threshold and leaves tiny nodes readable on 
   assert.equal(canvas.camera.y + canvas.camera.k * 60, size.cy);
 });
 
+test('map labels use projected coordinates, respect priority and leave cards and tools clear', () => {
+  const size = viewport(640, 540, 20, 80);
+  const box = (x, y) => ({x, y, width: 200, height: 80});
+  const positions = new Map([
+    ['first', box(100, 2200)], ['second', box(3200, 2400)], ['selected', box(5750, 700)],
+    ['center', box(3000, 2100)], ['other', box(2900, 1100)], ['offscreen', box(-2000, 1000)],
+  ]);
+  const keys = ['offscreen', 'missing', 'selected', 'center', 'first', 'second'];
+  const labels = mapLabels(positions, keys, {x: 30, y: -10, k: .1}, size);
+  assert.deepEqual(labels.map(row => row.key), ['selected', 'center', 'first']);
+  assert.equal(labels[0].cx, 615);
+  assert.equal(labels[0].cy, 64);
+  const occupied = [...positions.values()].map(p =>
+    ({x: 30 + p.x * .1, y: -10 + p.y * .1, width: 20, height: 8}));
+  for (const label of labels) {
+    const {x, y, width, height} = label;
+    assert.ok(x >= 0 && x + width <= size.w);
+    assert.ok(y >= size.top && y + height <= size.h - size.bottom);
+    for (const b of occupied) {
+      assert.ok(x >= b.x + b.width || x + width <= b.x || y >= b.y + b.height || y + height <= b.y);
+    }
+    occupied.push(label);
+  }
+  const crowded = new Map([['target', box(0, 180)]]);
+  assert.deepEqual(mapLabels(crowded, ['target'], {x: 0, y: 0, k: .2}, viewport(200, 140)), []);
+});
+
 test('disabling transitions during layout skips the pending intermediate scene', async t => {
   globals(t, {document: {hidden: false}});
   const calls = [];
   const canvas = Object.assign(Object.create(Canvas.prototype), {
     perspective: 'knowledge', size: viewport(640, 540), motionEnabled: true,
-    layer: {animate() {}}, movement: {}, svg: {setAttribute() {}, dataset: {}},
+    layer: {animate() {}}, movement: {}, svg: {setAttribute() {}, dataset: {}}, landmarks: {replaceChildren() {}},
     request: {perspective: 'engineering', projectView: view => view, projection: 'engineering'},
     layoutFor: view => Promise.resolve({view, children: []}),
     paint: layout => calls.push(layout.view), message() {},

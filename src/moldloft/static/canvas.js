@@ -1,9 +1,9 @@
 import {computeLayout} from './compact-layered.js';
-import {CameraMotion, detailAt, fitCamera, viewport} from './camera.js';
+import {CameraMotion, detailAt, fitCamera, mapLabels, viewport} from './camera.js';
 import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
-import {byId, kindNames, relationLabels, stateNames, statuses} from './ui.js';
-import {viaLabels} from './layout.js';
+import {button, byId, element, kindNames, relationLabels, stateNames, statuses} from './ui.js';
+import {ticketKey, viaLabels} from './layout.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
 
@@ -111,6 +111,8 @@ export class Canvas {
     this.context = document.createElement('canvas').getContext('2d');
     this.camera = {x: 0, y: 0, k: 1};
     this.movement = new CameraMotion(byId('graph-surface'), () => this.transform());
+    this.landmarks = element('div', {className: 'graph-landmarks'});
+    this.movement.surface.prepend(this.landmarks);
     this.positions = new Map();
     this.cards = new Map();
     this.routes = new Map();
@@ -153,7 +155,7 @@ export class Canvas {
   sample(event) {
     const rect = this.pointerOrigin ??= this.frame.getBoundingClientRect();
     return {id: event.pointerId, x: event.clientX - rect.left, y: event.clientY - rect.top, t: event.timeStamp,
-      onItem: event.type === 'pointerdown' && !!event.target.closest?.('[data-node], .edge')};
+      onItem: event.type === 'pointerdown' && !!event.target.closest?.('[data-node], .edge, .graph-landmark')};
   }
 
   beginPan() {
@@ -229,13 +231,14 @@ export class Canvas {
         return;
       }
       if (event.button !== 0 || event.target.closest('[data-node], .edge')) return;
+      const label = event.target.closest('.graph-landmark');
       this.frame.focus({preventScroll: true});
-      this.frame.setPointerCapture(event.pointerId);
-      this.drag = {id: event.pointerId, x: event.clientX, y: event.clientY};
-      this.beginPan();
+      (label || this.frame).setPointerCapture(event.pointerId);
+      this.drag = {id: event.pointerId, x: event.clientX, y: event.clientY, label};
+      if (!label) this.beginPan();
     });
     this.frame.addEventListener('dblclick', event => {
-      if (!event.target.closest('[data-node], .edge')) this.fit();
+      if (!event.target.closest('[data-node], .edge, .graph-landmark')) this.fit();
     });
     this.frame.addEventListener('pointermove', event => {
       if (this.touchGesture(event)) {
@@ -245,12 +248,18 @@ export class Canvas {
         return;
       }
       if (this.drag?.id !== event.pointerId) return;
+      // Keep a press on a label clickable until the pointer actually drags.
+      if (this.drag.label && !this.movement.base) {
+        if (Math.hypot(event.clientX - this.drag.x, event.clientY - this.drag.y) <= 4) return;
+        this.suppressClick = true;
+        this.beginPan();
+      }
       this.pan(event.clientX - this.drag.x, event.clientY - this.drag.y);
       Object.assign(this.drag, {x: event.clientX, y: event.clientY});
     });
     const release = event => {
       // A captured finger may have moved from a card to the frame.
-      if (event.type === 'lostpointercapture' && event.target !== this.frame) return;
+      if (event.type === 'lostpointercapture' && event.target !== this.frame && event.target !== this.drag?.label) return;
       if (this.touchGesture(event)) {
         if (!this.gestures.active) return;
         if (event.type === 'pointerup') {
@@ -260,6 +269,10 @@ export class Canvas {
         } else this.gestures.cancel({id: event.pointerId});
       } else {
         if (this.drag?.id !== event.pointerId) return;
+        if (this.drag.label && !this.movement.base) {
+          this.drag = null;
+          return;
+        }
         if (event.type === 'pointerup' && (this.drag.x !== event.clientX || this.drag.y !== event.clientY)) {
           this.pan(event.clientX - this.drag.x, event.clientY - this.drag.y);
         }
@@ -292,9 +305,40 @@ export class Canvas {
     const {x, y, k} = this.camera;
     const detail = detailAt(k, this.svg.dataset.detail);
     if (detail !== this.svg.dataset.detail) this.svg.dataset.detail = detail;
+    this.svg.classList.toggle('with-summary', detail === 'index' &&
+      k >= (this.svg.classList.contains('with-summary') ? .42 : .44));
     if (detail !== 'text') this.svg.style.setProperty('--landmark-size', Math.min(70, Math.round(11 / k)) + 'px');
     this.peek.hidden = true;
     this.layer.setAttribute('transform', `translate(${x} ${y}) scale(${k})`);
+    this.renderLandmarks();
+  }
+
+  renderLandmarks() {
+    this.landmarks.replaceChildren();
+    if (this.working || !this.size || this.svg.dataset.detail !== 'map' ||
+        !this.drawn || this.drawn.connect) return;
+    const {focus, graph} = this.drawn;
+    const keys = new Set([this.selected, focus].filter(Boolean));
+    for (const row of graph.tickets) {
+      if (row.status === 'in_progress' && !row._proposal) keys.add(ticketKey(row.id));
+    }
+    if (!keys.size) return;
+    const lines = svg('svg', {'aria-hidden': 'true', width: '100%', height: '100%'});
+    for (const {key, x, y, width, height, cx, cy} of mapLabels(this.positions, keys, this.camera, this.size)) {
+      const item = this.positions.get(key).item;
+      const ticket = typeof item.id === 'number';
+      const role = key === focus ? '中心' : key === this.selected ? '选中' : '进行中';
+      const label = button(null, () => this.actions.pickNode(ticket ? 'ticket' : 'note', item.id), {
+        className: 'graph-landmark', title: item.title,
+      });
+      label.style.cssText = `left:${x}px; top:${y}px; width:${width}px; height:${height}px`;
+      label.append(element('span', {text: `${role}　${ticket ? '#' + item.id : kindNames[item.kind]}`}),
+        element('strong', {text: item.title}));
+      lines.append(svg('line', {x1: cx, y1: cy, x2: x + width / 2, y2: y + height / 2}),
+        svg('circle', {cx, cy, r: 3}));
+      this.landmarks.append(label);
+    }
+    this.landmarks.prepend(lines);
   }
 
   pan(x, y, manual = true) {
@@ -332,6 +376,7 @@ export class Canvas {
     this.endWheel();
     this.movement.finish();
     this.motion?.finish();
+    this.landmarks.replaceChildren();
     this.drawn = null;
     this.request = null;
     this.perspective = null;
@@ -398,6 +443,7 @@ export class Canvas {
       current?.classList.add('selected');
       current?.setAttribute('aria-current', 'true');
       this.highlight(this.pinned());
+      this.renderLandmarks();
       return;
     }
     // A background snapshot can refresh the destination without cutting the
@@ -490,6 +536,7 @@ export class Canvas {
     }
     this.svg.setAttribute('aria-busy', 'false');
     this.working = false;
+    this.renderLandmarks();
   }
 
   previousScene() {
@@ -553,7 +600,7 @@ export class Canvas {
       const data = metadata.get(node.id);
       // Reveal the card face, even when its layout box contains a large subtree.
       const item = data.ticket || data.note;
-      const bounds = {x: x + node.x, y: y + node.y,
+      const bounds = {x: x + node.x, y: y + node.y, item,
         width: data.face?.width ?? (item ? Math.min(244, node.width) : node.width),
         height: data.face?.height ?? (item ? 114 : data.collapsed ? 60 : 42)};
       this.positions.set(node.id, bounds);
@@ -676,13 +723,16 @@ export class Canvas {
     }
     this.context.font = '600 14px system-ui, sans-serif';
     const maxLines = data.face?.lines || (item ? 2 : 1);
-    const lines = wrapText(caption, width - (hasChildren ? 60 : 29),
-      text => this.context.measureText(text).width, maxLines);
+    const measure = text => this.context.measureText(text).width;
+    const lines = wrapText(caption, width - (hasChildren ? 60 : 29), measure, maxLines);
     // Only a handful of group names remain on a fitted map. Their larger
     // type must still fit between the left inset and the collapse control.
     if (!item) {
-      const measured = Math.max(1, this.context.measureText(lines[0]).width);
+      const measured = Math.max(1, measure(lines[0]));
       card.style.setProperty('--label-limit', Math.floor(14 * (width - 60) / measured) + 'px');
+    } else {
+      const [short] = wrapText(caption, (width - 36) * 14 / 22, measure, 1);
+      card.append(svg('text', {class: 'node-summary', x: 21, y: 54, 'font-size': 22, 'aria-hidden': 'true'}, short));
     }
     lines.forEach((line, i) => card.append(svg('text', {
       class: 'node-title', x: item ? 14 : 12, y: (item ? 41 : 25) + 17 * i,
