@@ -193,7 +193,7 @@ export class Canvas {
         return;
       }
       if (event.button !== 0 || event.target.closest('[data-node], .edge')) return;
-      this.svg.focus({preventScroll: true});
+      this.frame.focus({preventScroll: true});
       this.frame.setPointerCapture(event.pointerId);
       this.drag = {id: event.pointerId, x: event.clientX, y: event.clientY};
       this.beginPan();
@@ -232,7 +232,7 @@ export class Canvas {
       if (!this.drag && !this.gestures.active) this.endPan();
     };
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) this.frame.addEventListener(type, release);
-    this.svg.addEventListener('keydown', event => {
+    this.frame.addEventListener('keydown', event => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === '+' || event.key === '=') { event.preventDefault(); this.zoom(1.2); return; }
       if (event.key === '-') { event.preventDefault(); this.zoom(1 / 1.2); return; }

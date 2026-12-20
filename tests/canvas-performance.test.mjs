@@ -23,6 +23,22 @@ test('pan and pinch compose from the committed camera and land at the same scree
   }
 });
 
+test('the first background drag focuses the fixed viewport and keeps arrow navigation there', t => {
+  globals(t, {ResizeObserver: class { observe() {} }});
+  const calls = [];
+  const frame = Object.assign(new EventTarget(), {
+    closest: () => null, setPointerCapture() {}, focus: () => calls.push('frame'),
+  });
+  const svg = Object.assign(new EventTarget(), {focus: () => calls.push('svg')});
+  const canvas = Object.assign(Object.create(Canvas.prototype), {
+    frame, svg, gestures: {active: false}, beginPan() {}, pan: (x, y) => calls.push([x, y]),
+  });
+  canvas.bind();
+  frame.dispatchEvent(Object.assign(new Event('pointerdown'), {pointerType: 'mouse', button: 0, pointerId: 1}));
+  frame.dispatchEvent(Object.assign(new Event('keydown'), {key: 'ArrowRight'}));
+  assert.deepEqual(calls, ['frame', [-32, 0]]);
+});
+
 test('a burst of motion updates schedules one frame, with no vector commits until release', t => {
   const frames = new Map();
   let index = 0, commits = 0;

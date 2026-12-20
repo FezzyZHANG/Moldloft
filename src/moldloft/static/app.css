@@ -830,6 +830,11 @@ body.resizing {
   background-size: 24px 24px;
 }
 
+/* Keep the keyboard focus ring on the fixed viewport, inside its clipping edge. */
+#canvas-frame:focus-visible {
+  outline-offset: -2px;
+}
+
 #graph-surface {
   position: absolute;
   inset: 0;

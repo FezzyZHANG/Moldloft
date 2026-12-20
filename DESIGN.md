@@ -163,7 +163,8 @@ viewport's 24 px inset.
 
 During a pan or pinch the camera accumulates all pointer deltas. One
 animation-frame callback transforms the shared surface relative to the last
-committed camera. The fixed frame handles input and clipping. Release or
+committed camera. The fixed frame handles input, clipping and keyboard
+focus so its outline stays put during the first drag after a reload. Release or
 cancellation commits the final SVG transform, including any movement since
 the last frame. Hover updates use the incident edges of the old and new
 cards, indexed once per paint.

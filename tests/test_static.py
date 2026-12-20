@@ -14,6 +14,8 @@ class StaticTests(StoreCase):
             self.assertEqual(index.status_code, 200)
             self.assertIn("text/html", index.headers["content-type"])
             self.assertIn('id="dag"', index.text)
+            self.assertRegex(index.text, r'<div id="canvas-frame"[^>]*tabindex="0"')
+            self.assertNotRegex(index.text, r'<svg id="dag"[^>]*tabindex=')
             pending = re.findall(r'(?:src|href)="(/static/[^"]+)"', index.text)
             pending.extend(f"/static/vendor/elk/{name}" for name in ("README.md", "LICENSE.md"))
             seen = set()
