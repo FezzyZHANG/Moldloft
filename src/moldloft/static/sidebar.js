@@ -95,12 +95,6 @@ export class Sidebar {
     this.status.addEventListener('change', () => store.updateView({status: this.status.value}));
     this.group.addEventListener('change', () => store.updateView({group: this.group.value}));
     this.search.addEventListener('input', () => store.updateView({search: this.search.value}));
-    byId('graph-mode').addEventListener('click', () => store.updateView({mode: 'graph'}));
-    byId('list-mode').addEventListener('click', () => store.updateView({mode: 'list'}));
-    byId('pending-button').addEventListener('click', () => {
-      byId('pending-section').focus({preventScroll: true});
-      byId('pending-section').scrollIntoView({block: 'nearest'});
-    });
     byId('clear-proposals').addEventListener('click', () => run(() => actions.guard(async () => {
       if (!confirm('清除当前图谱中已应用、已拒绝和已过期的提案？')) return;
       const {graph, inspection} = store;
@@ -199,8 +193,6 @@ export class Sidebar {
     this.status.closest('.nav-filters').hidden = knowledge;
     byId('ticket-section').hidden = knowledge;
     byId('reference-list').closest('section').hidden = view.perspective === 'engineering';
-    byId('graph-mode').setAttribute('aria-pressed', view.mode === 'graph');
-    byId('list-mode').setAttribute('aria-pressed', view.mode === 'list');
 
     const {matching, included: shown, notes} = filterItems(graph, view);
     const groups = new Map();

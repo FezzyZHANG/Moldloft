@@ -49,6 +49,8 @@ export class Overview {
     const row = findItem(graph, this.mark);
     const saved = byId('resume');
     saved.hidden = !row;
+    const previous = saved.querySelector('button');
+    if (row && previous?.dataset.key === targetParam(this.mark) && previous.title === row.title) return;
     saved.replaceChildren();
     if (row) saved.append(span('eyebrow', '接着看  /  ' + labelOf(row)), this.item(row, 'resume-title'));
   }

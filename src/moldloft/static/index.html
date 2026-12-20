@@ -4,7 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moldloft</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23edfd44' d='M0 4h6l7 24H7zM9 4h6l7 24h-6zM18 4h14l-7 24z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/shell.css">
+  <link rel="stylesheet" href="/static/overview.css">
   <link rel="stylesheet" href="/static/inspector.css">
   <link rel="stylesheet" href="/static/graph-detail.css">
   <link rel="modulepreload" href="/static/canvas.js">
@@ -16,39 +19,135 @@
 </head>
 <body>
   <header class="masthead">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Moldloft</div>
-    <div class="toolbar graph-switcher" aria-label="切换和管理图谱">
+    <div class="identity">
+      <div class="brand">
+        <svg width="30" height="24" viewBox="0 0 32 26" fill="currentColor" aria-hidden="true">
+          <path d="M0 1h6l7 24H7zM9 1h6l7 24h-6zM18 1h14l-7 24z"/>
+        </svg><span>Moldloft</span>
+      </div>
       <select id="graph-select" aria-label="图谱"></select>
-      <button type="button" id="new-graph" aria-label="新建图谱" title="新建图谱">+</button>
-      <button type="button" id="rename-graph">重命名</button>
-      <button type="button" id="delete-graph">删除图谱</button>
     </div>
-    <div class="toolbar mast-actions">
-      <button type="button" id="verify-graph">校验 Ground Truth <span id="drift-count" class="badge drifted" hidden></span></button>
-      <button type="button" id="pending-button">待审提案 <span id="pending-count">0</span></button>
-      <button type="button" id="open-palette">命令面板 <kbd>Ctrl+K</kbd></button>
-      <button type="button" id="new-ticket" class="accent">新建工单</button>
-      <button type="button" id="new-note">新建笔记</button>
+    <nav class="modes" aria-label="工作区视图">
+      <button type="button" id="overview-mode" aria-pressed="true">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg> 全景
+      </button>
+      <button type="button" id="graph-mode" aria-pressed="false">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 2h6v6H9z M2 16h6v6H2z M16 16h6v6h-6z M12 8v4M5 16v-4h14v4"/></svg> 图谱
+      </button>
+      <button type="button" id="list-mode" aria-pressed="false">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M3 9h18 M3 14h18 M9 9v11"/></svg> 表格
+      </button>
+    </nav>
+    <div class="mast-actions">
+      <button type="button" id="open-palette" title="搜索与命令面板 (Ctrl+K)" aria-label="搜索与命令面板">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 0-14 0a7 7 0 1 0 14 0M15 15l6 6"/></svg> <span>搜索</span><kbd>Ctrl K</kbd>
+      </button>
+      <details class="menu" id="pending-menu">
+        <summary id="pending-button" title="待审提案" aria-label="待审提案">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 13l3-9h12l3 9v7H3z M3 13h5l1.5 3h5l1.5-3h5"/></svg><span id="pending-count" hidden>0</span>
+        </summary>
+        <section id="pending-section" class="menu-panel">
+          <h2>待审提案</h2><div id="proposal-list"></div>
+          <button type="button" id="clear-proposals" class="text-link" disabled>清除已处理提案</button>
+        </section>
+      </details>
+      <details class="menu" id="settings-menu">
+        <summary aria-label="工作台设置" title="工作台设置">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M7 4h4v4H7zM14 10h4v4h-4zM7 16h4v4H7z"/></svg>
+        </summary>
+        <div class="menu-panel">
+          <h2>外观</h2>
+          <label>主题<select id="theme-select" aria-label="界面主题"></select></label>
+          <label>实时动效<input type="checkbox" id="motion-toggle" role="switch"></label>
+          <p class="muted" id="motion-hint" hidden>已跟随系统减少动态效果</p>
+          <h2>当前图谱</h2>
+          <button type="button" id="verify-graph">校验代码锚点 <span id="drift-count" class="badge drifted" hidden></span></button>
+          <button type="button" id="new-graph">新建图谱</button>
+          <button type="button" id="rename-graph">重命名图谱</button>
+          <button type="button" id="delete-graph" class="danger">删除图谱</button>
+          <span id="connection" class="connection" role="status" data-state="offline">未连接</span>
+        </div>
+      </details>
+      <details class="menu" id="create-menu">
+        <summary class="accent" aria-label="新建">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg> 新建
+        </summary>
+        <div class="menu-panel">
+          <button type="button" id="new-ticket">新建工单<small>Ticket</small></button>
+          <button type="button" id="new-note">新建笔记<small>Note</small></button>
+          <button type="button" id="new-claim">新建命题<small>Claim</small></button>
+          <button type="button" id="new-inference">新建论证<small>Inference</small></button>
+        </div>
+      </details>
     </div>
-    <select id="theme-select" aria-label="界面主题" title="切换界面主题"></select>
-    <button type="button" id="mirror-status" class="mirror-status" hidden></button>
-    <span id="connection" class="connection" role="status" data-state="offline">未连接</span>
   </header>
+  <button type="button" id="mirror-status" class="mirror-status" hidden></button>
   <div class="notice" id="notice" hidden>
     <span id="notice-text" role="alert"></span>
-    <button type="button" id="dismiss-notice" aria-label="关闭提示">×</button>
+    <button type="button" id="dismiss-notice" aria-label="关闭提示">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14 M5 19L19 5"/></svg>
+    </button>
   </div>
 
-  <main class="workspace">
-    <aside id="navigator" aria-label="导航">
-      <div class="nav-controls">
-        <div class="nav-search">
-          <input id="search" type="search" placeholder="搜索工单和笔记" aria-label="搜索工单和笔记">
-          <div class="segmented" aria-label="工作区视图">
-            <button type="button" id="graph-mode" aria-pressed="true">图谱</button>
-            <button type="button" id="list-mode" aria-pressed="false">表格</button>
+  <main class="workspace" data-mode="overview">
+    <section id="overview" aria-labelledby="overview-title">
+      <div class="overview-inner">
+        <div class="panorama">
+          <div class="project-context">
+            <div class="eyebrow"><i></i>项目全景<span class="index-label">PROJECT OVERVIEW</span></div>
+            <h1 id="overview-title"></h1>
+            <div id="overview-counts"></div>
+            <div id="resume" hidden></div>
+            <button type="button" id="explore" hidden><span>进入图谱</span>
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16M13 5l7 7-7 7"/></svg>
+            </button>
           </div>
+          <section id="atlas-panel" hidden aria-label="分组索引">
+            <div class="atlas-tools">
+              <h2 id="atlas-name">工单分组</h2>
+              <span class="atlas-key" id="unit-key"></span>
+              <span id="atlas-status" class="atlas-key">
+                <span>进行中</span><span>完成</span><span>待办</span><span>关闭</span>
+              </span>
+              <div id="atlas-pages" hidden>
+                <button id="atlas-prev" aria-label="上一页">
+                  <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16M13 5l7 7-7 7"/></svg>
+                </button>
+                <span id="atlas-page"></span>
+                <button id="atlas-next" aria-label="下一页">
+                  <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16M13 5l7 7-7 7"/></svg>
+                </button>
+              </div>
+            </div>
+            <div id="atlas">
+              <canvas aria-hidden="true"></canvas>
+              <div class="atlas-grid"></div>
+            </div>
+          </section>
+          <section id="overview-empty" hidden>
+            <h2>从一个问题开始</h2>
+            <p>记下你想弄清的事，或把下一步工作写成工单。</p>
+            <div class="toolbar"><button id="empty-note" class="accent"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg> 新建笔记</button><button id="empty-ticket">新建工单</button></div>
+          </section>
         </div>
+        <section id="reading" hidden aria-label="项目内容">
+          <div class="reading-bar">
+            <strong id="reading-title"></strong>
+            <button type="button" id="overview-all" hidden>
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14 M5 19L19 5"/></svg> 清除分组
+            </button>
+            <span id="reading-meta"></span>
+            <span id="overview-revision" title="当前图谱修订号"></span>
+          </div>
+          <div id="reading-columns"></div>
+        </section>
+      </div>
+    </section>
+    <div id="shade" hidden></div>
+    <aside id="navigator" aria-label="导航">
+      <div class="pane-bar"><h2>索引</h2><button id="close-index" aria-label="收起索引"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14 M5 19L19 5"/></svg></button></div>
+      <div class="nav-controls">
+        <label class="nav-search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 0-14 0a7 7 0 1 0 14 0M15 15l6 6"/></svg><input id="search" type="search" placeholder="筛选标题、内容或 ID" aria-label="筛选工单和笔记"></label>
         <div class="nav-filters">
           <select id="status-filter" aria-label="按工单状态筛选"></select>
           <select id="group-filter" aria-label="按工单分组筛选"></select>
@@ -58,11 +157,6 @@
         <section id="ticket-section"><h2>工单</h2><div id="ticket-tree"></div></section>
         <section><h2>图谱笔记</h2><div id="note-list"></div></section>
         <section><h2>概览 / 参考</h2><div id="reference-list"></div></section>
-        <section id="pending-section" tabindex="-1">
-          <h2>待审提案</h2>
-          <div id="proposal-list"></div>
-          <button type="button" id="clear-proposals" class="text-link" disabled>清除已处理提案</button>
-        </section>
       </div>
     </aside>
     <div class="splitter" id="split-left" role="separator" aria-orientation="vertical" tabindex="0"
@@ -70,51 +164,70 @@
 
     <section id="graph-pane" aria-label="依赖图谱">
       <div class="perspective-bar toolbar">
+        <button id="toggle-left" title="显示 / 隐藏索引 (Alt+[)" aria-label="切换索引" aria-pressed="true">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M9 4v16"/></svg>
+        </button>
         <div class="segmented perspectives" role="group" aria-label="图谱视图">
           <button type="button" data-view="all" aria-pressed="true" title="全量视图 · 工单、笔记与全部关系">全量</button>
           <button type="button" data-view="knowledge" aria-pressed="false" title="知识视图 · 命题、论证与其他图谱笔记">知识</button>
           <button type="button" data-view="engineering" aria-pressed="false" title="工程视图 · 工单、依赖与执行相关的笔记">工程</button>
         </div>
         <select id="view-scope" aria-label="视图范围" hidden></select>
-        <div class="toolbar research-actions">
-          <button type="button" id="new-claim" title="新建命题 · Claim" aria-label="新建命题 Claim">＋ 命题</button>
-          <button type="button" id="new-inference" title="新建论证 · Inference" aria-label="新建论证 Inference">＋ 论证</button>
-        </div>
-      </div>
-      <div id="canvas-tools" class="canvas-tools">
-        <div class="toolbar">
-          <button type="button" id="toggle-left" aria-pressed="true" title="显示 / 隐藏左侧栏 (Alt+[)">左栏</button>
-          <button type="button" id="fit">适应画布</button>
-          <button type="button" id="zoom-out" aria-label="缩小">−</button>
-          <button type="button" id="zoom-in" aria-label="放大">+</button>
-          <button type="button" id="local" disabled title="先选择工单或图谱笔记">局部图谱</button>
-          <select id="direction" aria-label="局部图谱方向" disabled>
-            <option value="both">双向</option><option value="upstream">上游</option><option value="downstream">下游</option>
-          </select>
-          <select id="depth" aria-label="局部图谱深度" disabled>
-            <option value="1">1 层</option><option value="2">2 层</option><option value="3">3 层</option>
-          </select>
-          <label class="toggle"><input type="checkbox" id="show-notes" checked>显示笔记</label>
-          <button type="button" id="toggle-right" aria-pressed="true" title="显示 / 隐藏检查器 (Alt+])">右栏</button>
-        </div>
-        <div class="toolbar legend" aria-label="边类型">
-          <label><input type="checkbox" value="requires" checked><i class="requires"></i>依赖</label>
-          <label><input type="checkbox" value="assumes" checked><i class="assumes"></i>前提</label>
-          <label><input type="checkbox" value="supports" checked><i class="supports"></i>支持</label>
-          <label><input type="checkbox" value="challenges" checked><i class="challenges"></i>反证</label>
-          <label><input type="checkbox" value="tested_by" checked><i class="tested_by"></i>验证</label>
-          <label><input type="checkbox" value="relates" checked><i class="relates"></i>关联</label>
-        </div>
+        <button type="button" id="clear-filters" hidden>清除筛选 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14 M5 19L19 5"/></svg></button>
+        <details class="menu" id="layers-menu">
+          <summary title="显示关系与图层" aria-label="图层">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3L2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg> <span>图层</span>
+          </summary>
+          <div class="menu-panel">
+            <label class="toggle"><input type="checkbox" id="show-notes" checked>显示笔记</label>
+            <h2>关系</h2>
+            <div class="toolbar legend" aria-label="边类型">
+              <label><input type="checkbox" value="requires" checked><i class="requires"></i>依赖</label>
+              <label><input type="checkbox" value="assumes" checked><i class="assumes"></i>前提</label>
+              <label><input type="checkbox" value="supports" checked><i class="supports"></i>支持</label>
+              <label><input type="checkbox" value="challenges" checked><i class="challenges"></i>反证</label>
+              <label><input type="checkbox" value="tested_by" checked><i class="tested_by"></i>验证</label>
+              <label><input type="checkbox" value="relates" checked><i class="relates"></i>关联</label>
+            </div>
+          </div>
+        </details>
+        <button id="toggle-right" title="显示 / 隐藏详情 (Alt+])" aria-label="切换详情" aria-pressed="true">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M15 4v16"/></svg>
+        </button>
       </div>
       <div id="canvas-message" class="canvas-message" role="status" hidden></div>
       <div id="outside-view" class="canvas-message" role="status" hidden></div>
-      <div id="canvas-frame" tabindex="0" role="group" aria-label="交互式图谱，使用方向键平移">
-        <div id="graph-surface">
-          <svg id="dag">
-            <title>依赖图谱</title>
-          </svg>
+      <div id="graph-stage">
+        <div id="canvas-frame" tabindex="0" role="group" aria-label="交互式图谱，使用方向键平移">
+          <div id="graph-surface">
+            <svg id="dag">
+              <title>依赖图谱</title>
+            </svg>
+          </div>
+          <p id="canvas-empty" class="canvas-empty" role="status" hidden></p>
         </div>
-        <p id="canvas-empty" class="canvas-empty" role="status" hidden></p>
+        <div id="canvas-tools" class="canvas-tools">
+          <div class="zoom-tools">
+            <button id="fit" title="适应画布 (0)" aria-label="适应画布">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6 M8 8h8v8H8z"/></svg>
+            </button>
+            <button id="zoom-out" aria-label="缩小">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16"/></svg>
+            </button>
+            <button id="zoom-in" aria-label="放大">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
+            </button>
+          </div>
+          <div class="local-tools">
+            <button type="button" id="local" disabled title="先选择工单或图谱笔记">局部图谱</button>
+            <select id="direction" aria-label="局部图谱方向" disabled>
+              <option value="both">双向</option><option value="upstream">上游</option><option value="downstream">下游</option>
+            </select>
+            <select id="depth" aria-label="局部图谱深度" disabled>
+              <option value="1">1 层</option><option value="2">2 层</option><option value="3">3 层</option>
+            </select>
+          </div>
+        </div>
       </div>
       <div id="list-view" hidden></div>
       <footer id="graph-stats" class="graph-stats" role="status"></footer>
@@ -123,6 +236,17 @@
       aria-label="拖拽调整右侧检查器宽度（双击重置）" aria-valuemin="260" aria-valuemax="680" aria-valuenow="360" title="拖拽调整右侧检查器宽度（双击重置）"></div>
 
     <aside id="rightbar" aria-label="检查器">
+      <div class="pane-bar">
+        <button type="button" id="bookmark" hidden aria-pressed="false">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span>固定到全景</span>
+        </button>
+        <button type="button" id="open-context" hidden title="进入局部图谱">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-14 0a7 7 0 1 1 14 0M12 2v5M12 17v5M2 12h5M17 12h5"/></svg> 局部图谱
+        </button>
+        <button type="button" id="close-detail" aria-label="关闭详情" title="关闭详情">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14 M5 19L19 5"/></svg>
+        </button>
+      </div>
       <div id="inspector"></div>
       <div id="review" hidden></div>
     </aside>
