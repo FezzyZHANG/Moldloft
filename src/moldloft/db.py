@@ -109,7 +109,8 @@ def init_db(db_path: Path) -> Path:
             for step in range(version or SCHEMA_VERSION, SCHEMA_VERSION):
                 for statement in _UPGRADES[step]:
                     conn.execute(statement)
-            conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            if version != SCHEMA_VERSION:
+                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     if 0 < version < SCHEMA_VERSION:
         print(f"info: upgraded {db_path} from schema version {version} to {SCHEMA_VERSION}; "
               "earlier Moldloft releases can no longer open it", file=sys.stderr)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Opening a database already at the current schema no longer rewrites its
+  version on every CLI query.
 - **Research notes.** Claims and inferences share the note editor, anchors,
   search, proposals and archives. An inference can support or challenge a
   claim. Tickets using a claim as a premise receive review hints separately

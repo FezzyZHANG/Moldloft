@@ -20,6 +20,13 @@ def link(kind, key, relation="assumes"):
 
 
 class DatabaseTests(StoreCase):
+    def test_reopening_current_database_does_not_write_a_new_version(self):
+        path = self.store.db_path
+        with closing(connect(path)) as observer:
+            before = observer.execute("PRAGMA data_version").fetchone()[0]
+            Store(path).graph_summaries()
+            self.assertEqual(observer.execute("PRAGMA data_version").fetchone()[0], before)
+
     def test_initialization_and_transactions(self):
         path = self.store.db_path
         self.assertEqual(init_db(path), path)
