@@ -43,6 +43,24 @@ test('the reader keeps Markdown in place across unrelated snapshots and links to
   inspector.draft.base = {...item, version: 4, title: 'New title'};
   inspector.renderReading();
   assert.equal(inspector.readHeader.children[0].textContent, 'New title');
+  assert.equal(inspector.readHeader.dataset.series, 'TICKET   /   V4');
+});
+
+test('long summaries follow the navigation strip and stay distinct from the note body', t => {
+  withDocument(t);
+  const item = {title:'Choice', kind:'question', state:'open', body:'Follow up', summary:'Context', version:2};
+  const inspector = Object.assign(Object.create(Inspector.prototype), {
+    target:{type:'note', id:'n-choice'}, draft:{base:item}, identity:new Node(), actions:{},
+    readHeader:new Node(), readBody:new Node(),
+  });
+  inspector.renderReading();
+  assert.equal(inspector.readHeader.dataset.series, 'QUESTION   /   V2');
+  assert.equal(inspector.readHeader.children.length, 2);
+  assert.equal(inspector.readBody.children[0].textContent, 'Context');
+  assert.equal(inspector.readBody.children.length, 2);
+  inspector.draft.base = {...item, version:3, summary:item.body};
+  inspector.renderReading();
+  assert.equal(inspector.readBody.children.length, 1);
 });
 
 test('switching back to reading waits for composition and keeps a failed editor open until retry', async () => {

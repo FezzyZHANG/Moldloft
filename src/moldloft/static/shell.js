@@ -88,6 +88,9 @@ export class Shell {
     if (previous === side) return;
     if (side) {
       byId(side === 'left' ? 'search' : 'close-detail').focus({preventScroll:true});
+      if (side === 'left') {
+        byId('navigator').querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'});
+      }
     } else if (previous) {
       this.returnTo?.focus({preventScroll:true});
       this.returnTo = null;

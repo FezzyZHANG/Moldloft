@@ -7,6 +7,19 @@ const empty = text => element('p', {className: 'empty', text});
 const statusText = new Map(statuses);
 const priorityText = new Map(priorities);
 
+// Group achievement refers to all work in that group, independent of
+// search, folded branches and surrounding context brought in by a match.
+export function groupProgress(tickets) {
+  const progress = new Map();
+  for (const {group_name, status} of tickets) {
+    if (!progress.has(group_name)) progress.set(group_name, {done:0, total:0});
+    const count = progress.get(group_name);
+    count.total++;
+    if (status === 'done') count.done++;
+  }
+  return progress;
+}
+
 export class Sidebar {
   constructor(store, actions) {
     this.store = store;
@@ -15,12 +28,20 @@ export class Sidebar {
     this.status = byId('status-filter');
     this.group = byId('group-filter');
     this.search = byId('search');
+    this.jumps = document.querySelectorAll('.nav-jumps button');
     this.bind();
   }
 
   bind() {
     const {store, actions} = this;
     const run = actions.run;
+    for (const jump of this.jumps) {
+      jump.onclick = () => {
+        const heading = byId(jump.getAttribute('aria-controls')).querySelector('h2');
+        heading.focus({preventScroll: true});
+        heading.scrollIntoView({block:'start'});
+      };
+    }
     const graphDialog = byId('graph-dialog');
     const graphControls = bindForm(graphDialog, async form => {
       const name = form.elements.namedItem('name').value.trim();
@@ -205,9 +226,10 @@ export class Sidebar {
     const knowledge = view.perspective === 'knowledge';
     this.status.closest('.nav-filters').hidden = knowledge;
     byId('ticket-section').hidden = knowledge;
-    byId('reference-list').closest('section').hidden = view.perspective === 'engineering';
+    byId('reference-section').hidden = view.perspective === 'engineering';
 
     const {matching, included: shown, notes} = filterItems(graph, view);
+    const progress = groupProgress(graph.tickets);
     const groups = new Map();
     const children = new Map();
     for (const row of graph.tickets) {
@@ -217,13 +239,22 @@ export class Sidebar {
       if (!index.has(key)) index.set(key, []);
       index.get(key).push(row);
     }
-    const toggle = (key, label, group = false) => {
+    const toggle = (key, label, group) => {
       const sign = collapsed.has(key) ? '+' : '−';
       const control = button(group ? null : sign, () => this.actions.collapse(key), {
         className: group ? 'tree-group-name' : 'tree-toggle', 'aria-expanded': !collapsed.has(key),
         'aria-label': label, 'data-item': `toggle:${key}`,
       });
-      if (group) control.append(element('span', {className:'tree-toggle', text:sign}), label);
+      if (group) {
+        const {done, total} = group;
+        const hint = `全组完成 ${done} / ${total}`;
+        control.title = label + ' · ' + hint;
+        control.setAttribute('aria-label', control.title);
+        const meter = element('span', {className:'group-progress', text:`${done}/${total}`});
+        meter.style.setProperty('--done', 100 * done / total + '%');
+        control.append(element('span', {className:'tree-toggle', text:sign}),
+          element('span', {text:label}), meter);
+      }
       return control;
     };
     const tree = rows => element('ul', {className: 'ticket-branches'}, ...rows.map(row => {
@@ -240,13 +271,21 @@ export class Sidebar {
         const key = groupKey(name);
         const title = name || '未分组';
         return element('div', {className: 'tree-group'},
-          toggle(key, title, true),
+          toggle(key, title, progress.get(name)),
           ...(!collapsed.has(key) ? [tree(rows)] : []));
       }) : [empty('没有符合条件的工单')]));
-    for (const [id, active] of [['note-list', true], ['reference-list', false]]) {
+    const counts = {'ticket-section': matching.length};
+    for (const [name, active] of [['note', true], ['reference', false]]) {
       const rows = notes.filter(row => row.in_graph === active);
+      counts[name + '-section'] = rows.length;
+      const id = name + '-list';
       byId(id).replaceChildren(...(rows.length ? rows.map(row => this.itemButton('note', row)) :
         [empty('没有符合条件的笔记')]));
+    }
+    for (const jump of this.jumps) {
+      const id = jump.getAttribute('aria-controls');
+      jump.hidden = byId(id).hidden;
+      jump.querySelector('b').textContent = counts[id];
     }
     if (view.mode === 'list') this.renderTable(matching, notes);
     if (focusKey && focusRegion && !focus.isConnected) {
@@ -257,7 +296,7 @@ export class Sidebar {
     // Background refreshes must not interrupt someone reading elsewhere.
     if (reason === 'open' || reason === 'selection') {
       for (const region of document.querySelectorAll('.nav-scroll, #list-view:not([hidden])')) {
-        region.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'});
+        region.querySelector('[aria-current="true"]')?.scrollIntoView({block: reason === 'open' ? 'center' : 'nearest'});
       }
     }
   }

@@ -112,7 +112,9 @@ export class Inspector {
     }
     if (target && this.draft && ['open', 'selection', 'snapshot', 'drift'].includes(reason)) {
       this.anchors.render(target);
-      this.anchorJump.hidden = !graph.anchors.some(a => a.target_type === target.type && a.target_id === target.id);
+      const count = graph.anchors.filter(a => a.target_type === target.type && a.target_id === target.id).length;
+      this.anchorJump.hidden = !count;
+      this.anchorJump.textContent = '代码锚点 · ' + count;
     }
   }
 
@@ -180,7 +182,7 @@ export class Inspector {
     const id = targetName(target.type, target.id);
     const title = element('div', {className: 'inspector-heading'},
       this.identity, element('code', {text: id, title: id}), this.saveStatus, this.edit);
-    this.readHeader = element('header', {className: 'item-heading'});
+    this.readHeader = element('header', {className: 'item-heading', 'data-type':target.type});
     this.readBody = element('article', {className: 'item-reading'});
     this.readVersion = null;
     this.fields = element('div', {className: 'editor-fields', hidden: ''});
@@ -189,9 +191,8 @@ export class Inspector {
     this.relations = element('section', {className: 'inspector-section', tabindex: -1});
     this.reviewPanels = new Map();
     this.reviewInputs = element('section', {className: 'input-reviews', 'aria-label': '待核对材料'});
-    this.relationJump = button('', () => this.jump(this.relations), {className: 'text-link'});
     this.anchorJump = button('代码锚点', () => this.jump(this.anchorSection), {className: 'text-link'});
-    this.jumps = element('div', {className: 'item-jumps'}, this.relationJump, this.anchorJump);
+    this.jumps = element('nav', {className: 'item-jumps', 'aria-label':'跳至关联内容'});
     this.root.append(title, this.conflict, this.readHeader, this.jumps, this.reviewInputs, this.readBody,
       this.fields, this.quick, this.relations, this.anchorSection);
     this.draft.load(current);
@@ -259,6 +260,7 @@ export class Inspector {
     this.readVersion = item.version;
     this.parentTitle = parent?.title;
     if (!ticket) this.identity.textContent = kindNames[item.kind];
+    this.readHeader.dataset.series = (ticket ? 'Ticket' : item.kind).toUpperCase() + '   /   V' + item.version;
     const reference = ref => this.actions.reference(ref);
     const meta = ticket ?
       [statusNames.get(item.status), priorityNames.get(item.priority) + '优先级', item.group_name] :
@@ -267,11 +269,11 @@ export class Inspector {
       element('div', {className: 'item-context'}, ...meta.filter(Boolean).map(text => element('span', {text}))));
     if (parent) this.readHeader.append(button(`父工单 #${parent.id} · ${parent.title}`,
       () => reference(`#${parent.id}`), {className: 'text-link'}));
-    if (!ticket && item.summary && item.summary !== item.body) {
-      this.readHeader.append(element('p', {className: 'reader-summary', text: item.summary}));
-    }
     const key = ticket ? 'description' : 'body';
     this.readBody.replaceChildren();
+    if (!ticket && item.summary && item.summary !== item.body) {
+      this.readBody.append(element('p', {className: 'reader-summary', text: item.summary}));
+    }
     if (item[key]) this.readBody.append(markdown(item[key], reference));
     if (ticket && item.tech_notes) {
       const tech = element('details', {className: 'tech-reading', open: item.description ? null : ''},
@@ -556,7 +558,7 @@ export class Inspector {
       const item = findItem(graph, {type, id});
       const ref = targetName(type, id);
       const link = button(item?.title || ref, () => this.actions.reference(ref),
-        {className: 'text-link related-item', title: ref});
+        {className: 'text-link related-item', title: ref, 'data-item': `${type}:${id}`});
       if (item) link.append(element('code', {text: ref}));
       return link;
     };
@@ -616,20 +618,19 @@ export class Inspector {
         }
         return row(label, targetButton('note', id));
       });
-    if (!editing) {
-      const count = subtasks.length + rows.length + backlinks.length;
-      this.relationJump.hidden = !count && !reviews.length;
-      this.relationJump.textContent = [count && `关联 · ${count}`, reviews.length && `依据待复核 · ${reviews.length}`]
-        .filter(Boolean).join('　');
-    }
     relations.replaceChildren();
-    if (reviews.length) relations.append(element('ul', {className: 'relations review-hints'}, ...reviews));
-    function group(label, entries) {
-      if (entries.length) relations.append(element('h3', {text: label}), element('ul', {className: 'relations'}, ...entries));
-    }
-    group('包含', subtasks);
+    const jumps = [];
+    const group = (label, entries, shortcut = label) => {
+      if (!entries.length) return;
+      const heading = element('h3', {text:label, tabindex:-1});
+      relations.append(heading, element('ul', {className:entries === reviews ? 'relations review-hints' : 'relations'}, ...entries));
+      if (!editing) jumps.push(button(`${shortcut} · ${entries.length}`, () => this.jump(heading), {className:'text-link'}));
+    };
+    group('依据待复核', reviews);
+    group('包含', subtasks, '子工单');
     group(target.type === 'ticket' ? '依赖' : inference ? '论证指向' : '链接', rows);
-    group(inference ? '论证依据与反向链接' : '反向链接', backlinks);
+    group(inference ? '论证依据与反向链接' : '反向链接', backlinks, '反向链接');
+    if (!editing) this.jumps.replaceChildren(...jumps, this.anchorJump);
     if (editing && inference) relations.append(this.inferenceInput());
     relations.hidden = !relations.childElementCount;
   }

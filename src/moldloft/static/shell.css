@@ -115,7 +115,32 @@
   text-align: left;
 }
 .menu-panel > button small { color: var(--ink2); font-family: var(--mono); }
-#motion-toggle, #sound-toggle { cursor:pointer; width:17px; height:17px; }
+#settings-menu label:has([role=switch]) { cursor:pointer; min-height:var(--hit-control); }
+#motion-toggle, #sound-toggle {
+  appearance:none;
+  position:relative;
+  cursor:pointer;
+  width:36px;
+  height:18px;
+  border:1px solid var(--muted);
+  background:var(--ground);
+}
+#settings-menu [role=switch]::after {
+  content:"";
+  position:absolute;
+  inset:2px auto 2px 3px;
+  width:11px;
+  background:var(--ink2);
+}
+#settings-menu [role=switch]:checked {
+  background:var(--attn);
+  border-color:var(--attn);
+}
+#settings-menu [role=switch]:checked::after { left:20px; background:var(--accent-ink); }
+@media (forced-colors:active) {
+  #motion-toggle, #sound-toggle { appearance:auto; }
+  #settings-menu [role=switch]::after { content:none; }
+}
 #motion-hint { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 8px 6px; }
 #motion-reset { font-size:inherit; }
 #settings-menu .menu-panel { width:min(300px, 94vw); }
@@ -165,7 +190,7 @@
   min-height:0;
   background:var(--panel);
 }
-#navigator { grid-column:1; border-right:1px solid var(--rule); }
+#navigator { grid-column:1; border-right:1px solid var(--rule); container-type:inline-size; }
 #split-left { grid-column:2; }
 #graph-pane { grid-column:3; }
 #split-right { grid-column:4; }
@@ -190,10 +215,28 @@
   border-bottom: 1px solid var(--rule);
   gap: 4px;
   flex-wrap:wrap;
+  background:
+    linear-gradient(116deg,var(--panel) 20%,transparent 72%),
+    radial-gradient(var(--rule) .85px, transparent 1px) 0 0/5px 5px,
+    var(--panel);
 }
-.pane-bar h2 { margin-left: 6px; font-size: 14px; }
+.pane-bar h2 {
+  display:flex;
+  gap:9px;
+  align-items:center;
+  margin-left:4px;
+  font:750 18px/1.25 var(--sans);
+  letter-spacing:.05em;
+}
+.pane-bar h2 svg { width:25px; height:24px; color:var(--attn); }
+.pane-bar h2 small { color:var(--ink2); font:600 11px var(--mono); letter-spacing:.14em; }
 .pane-bar button { font-size: 12px; padding: 7px; }
 .pane-bar button:last-child { margin-left:auto; }
+#rightbar .pane-bar button:not(:last-child) { background:var(--panel2); gap:6px; }
+#rightbar .pane-bar button:not(:last-child):hover:not(:disabled) { color:var(--attn); }
+@container (max-width:200px) {
+  .pane-bar h2 small { display:none; }
+}
 #bookmark[aria-pressed=true] { color: var(--attn); }
 #bookmark[aria-pressed=true] .icon { fill: currentColor; }
 .perspective-bar {

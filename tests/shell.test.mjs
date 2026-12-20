@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readMode} from '../src/moldloft/static/shell.js';
+import {groupProgress} from '../src/moldloft/static/sidebar.js';
 import {columns} from '../src/moldloft/static/atlas.js';
 import {Motion} from '../src/moldloft/static/motion.js';
 import {followPointer, graphPose} from '../src/moldloft/static/parallax.js';
@@ -23,6 +24,17 @@ test('atlas distinguishes closed work, does not reclassify notes and bounds dens
   const dense = columns(Array.from({length: 2049}, (_, i) => rows[i % rows.length]));
   assert.ok(dense.cells.length <= 36);
   assert.ok(dense.cells.length * dense.step >= 2049);
+});
+
+test('group progress includes children and closed tickets, only done adds to the numerator', () => {
+  const counts = groupProgress([
+    {id:1, group_name:'Async', status:'closed'},
+    {id:2, group_name:'Async', status:'done', parent_id:1},
+    {id:3, group_name:'Async', status:'in_progress'},
+    {id:4, group_name:'', status:'open'},
+  ]);
+  assert.deepEqual(counts.get('Async'), {done:1, total:3});
+  assert.deepEqual(counts.get(''), {done:0, total:1});
 });
 
 test('motion follows the system by default and a reversible local override takes precedence', t => {
