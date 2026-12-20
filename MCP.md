@@ -157,6 +157,8 @@ claim, a challenge and a general association do not pass hints along.
 For a single assessment, propose a `basis_accept` or `challenge_ack` operation.
 For example, `{"op":"challenge_ack","note_id":"n-transfer","source_note_id":"n-audit"}`
 leaves the same audit on other targets untouched. Both notes must be on the graph.
+Such a proposal expires only if its target or source changes, or if someone
+reviews that source first. Other edits to the graph do not affect it.
 Only human approval applies the proposal. A `note_update` that sets the same
 confirmed state again (`adopted`, `supported` or `accepted`) without changing
 the title or body confirms the entire current basis and all active challenges.
@@ -233,13 +235,15 @@ anchors. They perform an `anchor_update` directly.
 3. **Review the preview.** The reviewer can amend `title`, `description`,
    `tech_notes`, `group_name`, `summary`, `body`, `symbol` or `claim` when the
    submitted operation includes the field. Rejection requires a nonblank reason.
-4. **Recheck on apply.** For a batch consisting entirely of `ticket_update`
-   and/or `note_update` operations that omit `parent_id`, `group_name` and
-   `links`, and that neither confirm a note nor mark it contested, the server captures each target's
-   `version` at submission. Such a batch can survive an unrelated graph revision
-   if every target still has its captured version. Deleting and recreating a
-   target note invalidates the original edit. Every other batch requires its
-   original graph revision.
+4. **Recheck on apply.** Some batches consist entirely of `basis_accept`,
+   `challenge_ack`, `ticket_update` and `note_update` operations, where the
+   updates omit `parent_id`, `group_name` and `links` and neither confirm a note
+   nor mark it contested. For these the server captures the `version` of each
+   updated item and of both notes in each review at submission. Such a batch can
+   survive an unrelated graph revision if every captured version still matches
+   and each reviewed source is still open. Deleting and recreating a note
+   invalidates the original edit. Every other batch requires its original graph
+   revision.
 5. **Read the decision.** Inspecting a stale proposal leaves it pending. An apply
    attempt with a revision, version or deleted-target conflict records `expired`
    and returns a conflict. Apply also validates the amended batch and resolves
@@ -251,5 +255,7 @@ anchors. They perform an `anchor_update` directly.
 
 For direct workbench item PATCH requests, `version` is a required top-level
 item precondition. Editing a ticket's `parent_id` or `group_name` also requires
-its graph's `revision`. MCP proposal clients supply only `base_revision` as a
+its graph's `revision`. A direct `mutate` request with `basis_accept` or
+`challenge_ack` takes either the graph `revision` or a `versions` map covering
+both notes, such as `{"note:n-transfer": 3, "note:n-audit": 1}`. MCP proposal clients supply only `base_revision` as a
 precondition. A `version` key inside an operation or its `fields` fails validation.

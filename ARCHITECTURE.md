@@ -64,11 +64,17 @@ records and derives review cues without reading the clock.
 
 An incoming link can change without increasing the target's version.
 Note PATCH requests that confirm or mark a dispute therefore require both
-`version` and the reviewed graph `revision`. Review operations also require
-the graph revision in a batch. The store checks it inside the write transaction
+`version` and the reviewed graph `revision`, and so does `upstream_ack` in a
+batch. The store checks it inside the write transaction
 and returns 409 on a conflict. A pending proposal is checked for these operations
 even if an older release saved a per-item version map. Reading a note takes no
 long-lived write lock.
+
+`basis_accept` and `challenge_ack` read one source against one target, so the
+versions of those two notes are enough and unrelated edits do not interfere.
+A change to `confirmed_basis` alone leaves the note's `version` and `updated_at`
+as they were. Reviews of other sources and open text drafts therefore stay valid.
+A second review of the same source conflicts.
 
 **Support.** Use `relates` for an association. New premises of a claim must
 pass through an inference. An older direct `assumes` link can remain in place.

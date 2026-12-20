@@ -85,11 +85,11 @@ def review_input(row, current, action, source, reviewed_at):
     if action == "basis_accept":
         key = "supports:" + source
         if key not in _unadmitted(row, seen, current) or not current[key].startswith("recorded:"):
-            raise DomainError("Expected pending direct evidence")
+            raise DomainError("Expected pending direct evidence", 409)
     else:
         key = "challenges:" + source
         if key not in dict(_challenges(row, current)) or current[key] == seen.get(key):
-            raise DomainError("Expected an unreviewed challenge")
+            raise DomainError("Expected an unreviewed challenge", 409)
         seen["weighed_at:" + source] = reviewed_at
     seen[key] = current[key]
     row["confirmed_basis"] = _encode(seen)

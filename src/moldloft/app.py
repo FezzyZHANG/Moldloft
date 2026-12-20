@@ -65,6 +65,7 @@ class NotePatch(Revision):
 
 class Mutation(Revision):
     operations: list[dict]
+    versions: dict[str, int] | None = None
 
 
 class Reanchor(Payload):

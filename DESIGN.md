@@ -96,7 +96,8 @@ evidence (**待纳入依据**). A notice
 (`--danger`) marks blocked work and drifted or missing pins. The status line under
 the canvas counts individual open challenges and pending supports. The
 inspector lets readers expand each source and act on it individually.
-Refreshing the graph to a new revision closes the old review panels.
+An open review panel stays open through unrelated edits and closes when its
+target or source changes.
 
 ## Edges and navigation
 

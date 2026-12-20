@@ -223,6 +223,19 @@ class ApiTests(StoreCase):
         self.api("PATCH", path, dict(version=version + 1, revision=self.store.revision(), fields=dict(state="supported")))
         self.assertEqual(self.store.get_item("n-c")["item"]["open_challenges"], [])
 
+    def test_a_direct_source_review_compares_only_its_two_notes(self):
+        tid = self.ticket("Use")
+        self.note("n-c", kind="claim", state="supported")
+        self.note("n-x", kind="evidence", links=[dict(relation="challenges", target_type="note", target_id="n-c")])
+        versions = {f"note:{n['id']}": n["version"] for n in self.api("GET", self.graph)["notes"]}
+        body = dict(operations=[dict(op="challenge_ack", note_id="n-c", source_note_id="n-x")])
+        self.api("PATCH", f"{self.graph}/tickets/{tid}", dict(version=1, fields=dict(description="Progress")))
+        self.api("POST", self.graph + "/mutate", body, 409)
+        self.api("POST", self.graph + "/mutate", dict(body, versions=dict(versions, **{"note:n-x": 9})), 409)
+        result = self.api("POST", self.graph + "/mutate", dict(body, versions=versions))
+        self.assertEqual(result["versions"], {"note:n-c": versions["note:n-c"]})
+        self.assertEqual(self.store.get_item("n-c")["item"]["open_challenges"], [])
+
     def test_proposed_source_reviews_record_the_time_only_on_approval(self):
         self.note("n-c", kind="claim", state="supported")
         for key, relation in (("n-e", "supports"), ("n-x", "challenges")):

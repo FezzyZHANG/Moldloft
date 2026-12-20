@@ -169,7 +169,7 @@ class BasisTests(StoreCase):
         self.assertEqual(preview["changes"], self.store.inspect_proposal(proposal["id"])["changes"])
         self.assertEqual(self.store.snapshot(), before)
         self.change("n-e", body="Correction")
-        with self.assertRaisesRegex(DomainError, "original graph revision"):
+        with self.assertRaisesRegex(DomainError, "Version conflict for note:n-e"):
             self.store.apply_proposal(proposal["id"])
         self.assertEqual(self.item()["open_challenges"], ["n-x"])
         self.assertEqual(self.item()["pending_supports"], ["n-e"])
@@ -178,6 +178,62 @@ class BasisTests(StoreCase):
         for op in (admit, assess):
             with self.assertRaises(DomainError):
                 self.store.mutate([op], revision=self.store.revision())
+
+    def test_single_reviews_expire_only_with_their_own_notes(self):
+        use = self.result()
+        for source in ("n-x", "n-y", "n-z"):
+            self.note(source, kind="evidence", links=[link("challenges", "n-c")])
+        self.note("n-e", kind="evidence", links=[link("supports", "n-c")])
+        version, stamp = (self.item()[k] for k in ("version", "updated_at"))
+
+        def submit(*operations):
+            return self.store.submit_proposal(list(operations), base_revision=self.store.revision(),
+                                              summary="Assess", rationale="Read")["id"]
+        assess = lambda source: dict(op="challenge_ack", note_id="n-c", source_note_id=source)
+        admit = dict(op="basis_accept", note_id="n-c", source_note_id="n-e")
+        first, second, again, third, late, confirm = [submit(op) for op in (
+            assess("n-x"), assess("n-y"), assess("n-y"), assess("n-z"), admit,
+            dict(op="note_update", note_id="n-c", fields=dict(state="supported")))]
+        self.store.patch_ticket(use, dict(description="Progress"), version=1)
+        self.note("n-other", kind="evidence", links=[link("challenges", "n-c")])
+        self.store.apply_proposal(first)
+        self.store.apply_proposal(second)
+        self.assertEqual((self.item()["version"], self.item()["updated_at"]), (version, stamp))
+        self.assertEqual(self.item()["open_challenges"], ["n-other", "n-z"])
+        # Someone already weighed this source, and a full confirmation still needs the whole graph.
+        applicable = {p["id"]: p["applicable"] for p in self.store.list_proposals(status="pending")}
+        self.assertEqual(applicable, {again: False, third: True, late: True, confirm: False})
+        for key, reason in ((again, "unreviewed challenge"), (confirm, "original graph revision")):
+            with self.assertRaisesRegex(DomainError, reason):
+                self.store.apply_proposal(key)
+            self.assertEqual(self.store.get_proposal(key)["status"], "expired")
+        self.change("n-z", body="Revised")
+        with self.assertRaisesRegex(DomainError, "note:n-z"):
+            self.store.apply_proposal(third)
+        self.change("n-c", state="contested")
+        with self.assertRaisesRegex(DomainError, "note:n-c"):
+            self.store.apply_proposal(late)
+
+    def test_direct_reviews_need_the_versions_of_both_notes(self):
+        use = self.result()
+        self.note("n-x", kind="evidence", links=[link("challenges", "n-c")])
+        assess = dict(op="challenge_ack", note_id="n-c", source_note_id="n-x")
+        seen = {f"note:{key}": self.item(key)["version"] for key in ("n-c", "n-x")}
+        self.store.patch_ticket(use, dict(description="Progress"), version=1)
+        stale = dict(seen, **{"note:n-x": seen["note:n-x"] + 1})
+        for versions in ({"note:n-c": seen["note:n-c"]}, {"note:n-x": seen["note:n-x"]}, stale):
+            with self.assertRaises(DomainError) as error:
+                self.store.mutate([assess], versions=versions)
+            self.assertEqual(error.exception.status, 409)
+        confirm = dict(op="note_update", note_id="n-c", fields=dict(state="supported"))
+        for operations in ([confirm], [assess, dict(op="upstream_ack", target_type="note", target_id="n-c")]):
+            with self.assertRaisesRegex(DomainError, "requires the graph revision"):
+                self.store.mutate(operations, versions=seen)
+        self.store.mutate([assess], versions=seen)
+        self.assertEqual(self.item()["open_challenges"], [])
+        with self.assertRaises(DomainError) as error:
+            self.store.mutate([assess], versions=seen)
+        self.assertEqual(error.exception.status, 409)
 
     def test_new_premises_need_an_inference_and_old_ones_remain_reviewable(self):
         use = self.result()

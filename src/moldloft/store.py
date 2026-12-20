@@ -192,6 +192,11 @@ def _persist(conn, before, reduced):
             version = 1
             if kind == "ticket" and row["parent_id"] is not None:
                 _update(conn, "tickets", key, {"parent_id": row["parent_id"]})
+        elif changed.keys() == {"confirmed_basis"} and (kind, key) not in touched:
+            # A review record leaves the note's content as it was. Keeping the version
+            # lets drafts and reviews of its other sources stand.
+            version = original["version"]
+            _update(conn, "notes", key, changed)
         elif changed or (kind, key) in touched:
             version = original["version"] + 1
             _update(conn, kind + "s", key, dict(changed, version=version, updated_at=now))
@@ -467,9 +472,13 @@ class Store:
             if versions is not None:
                 _check_versions(before, versions)
             reduced = self._preview(conn, before, operations, applying=True)
-            if revision is None and _reviews_inputs(before, reduced["operations"]):
-                raise DomainError("Reviewing inputs requires the graph revision you inspected", 409,
-                                  current=before["revision"])
+            if revision is None:
+                if _reviews_inputs(before, reduced["operations"]):
+                    raise DomainError("Reviewing inputs requires the graph revision you inspected", 409,
+                                      current=before["revision"])
+                if _reviewed_notes(reduced["operations"]) - {_target(key) for key in versions or ()}:
+                    raise DomainError("Reviewing one source requires the versions of both notes you inspected, "
+                                      "or the graph revision", 409, current=before["revision"])
             return _persist(conn, before, reduced)
 
     def patch_ticket(self, ticket_id, fields, *, version, revision=None, graph_id="default"):
@@ -744,11 +753,17 @@ def _pending(record):
         raise DomainError(f"Proposal already {record['status']}", 409)
 
 
+def _reviewed_notes(operations):
+    """A single-source review depends only on its target and its source."""
+    return {("note", op[key]) for op in operations if op["op"] in ("basis_accept", "challenge_ack")
+            for key in ("note_id", "source_note_id")}
+
+
 def _reviews_inputs(graph, operations):
-    """A target's own version does not cover its incoming evidence."""
+    """Find operations that vouch for everything leading to a target, which its own version does not cover."""
     kinds = {row["id"]: row["kind"] for row in graph["notes"]}
     for op in operations:
-        if op["op"] in ("upstream_ack", "basis_accept", "challenge_ack"):
+        if op["op"] == "upstream_ack":
             return True
         if op["op"] != "note_update":
             continue
@@ -764,8 +779,12 @@ def _reviews_inputs(graph, operations):
 def _proposal_versions(graph, operations):
     if _reviews_inputs(graph, operations):
         return None
-    items, versions = _item_index(graph), {}
+    items = _item_index(graph)
+    versions = {f"{kind}:{key}": items[kind, key]["version"]
+                for kind, key in sorted(_reviewed_notes(operations)) if (kind, key) in items}
     for op in operations:
+        if op["op"] in ("basis_accept", "challenge_ack"):
+            continue
         if op["op"] not in ("ticket_update", "note_update") or {"parent_id", "group_name", "links"} & op["fields"].keys():
             return None
         kind = op["op"].split("_")[0]
@@ -787,6 +806,8 @@ def _conflict(record, graph):
         return "Structural or confirming proposal requires its original graph revision"
     try:
         _check_versions(graph, record["base_versions"])
+        if _reviewed_notes(record["operations"]):
+            reduce_graph(graph, record["operations"])  # Someone may have reviewed the source already.
     except DomainError as exc:
         return exc.message
     return None

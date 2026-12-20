@@ -23,8 +23,10 @@
   direct premise, argument or blocker was rewritten. It reaches the next item only
   when this one is revised in turn. The new `upstream_ack` operation records that
   an item has been checked. The workbench does not show these hints.
-- Confirmations and individual assessments require the reviewed graph
-  revision. This includes old pending proposals and ordinary note PATCH requests.
+- Confirmations require the reviewed graph revision. This includes old pending
+  proposals and ordinary note PATCH requests. An individual assessment checks
+  only its target and source, so unrelated edits and assessments of other
+  sources leave it valid. Recording an assessment does not raise the note's version.
 - Format 2 manifests reject older mirror writers. An atomic final rename
   keeps the previous manifest readable until the new one is published.
 - **Schema 2 and archive format 2.** Opening a version 1 database upgrades it in

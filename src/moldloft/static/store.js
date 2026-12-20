@@ -196,8 +196,10 @@ export class WorkbenchStore {
     return api(`${graphPath(graph)}/search?${params}`);
   }
 
-  mutate(operations, graph = this.graph) {
-    return api(`${graphPath(graph.id)}/mutate`, 'POST', {operations, revision: graph.revision});
+  // Item versions narrow the check to the named notes. Otherwise any change to the graph conflicts.
+  mutate(operations, graph = this.graph, versions) {
+    return api(`${graphPath(graph.id)}/mutate`, 'POST', versions ? {operations, versions} :
+      {operations, revision: graph.revision});
   }
 
   async syncMirror(force = false) {

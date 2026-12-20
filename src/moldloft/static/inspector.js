@@ -143,6 +143,7 @@ export class Inspector {
     const graphId = this.store.graph.id;
     this.controls = new Map();
     this.stateRevision = null;
+    this.ownSaves = new Map();
     this.draft = new ItemDraft(async (base, fields) => {
       const path = `${graphPath(graphId)}/${target.type}s/${encodeURIComponent(target.id)}`;
       const payload = {version: base.version, fields};
@@ -153,9 +154,10 @@ export class Inspector {
       }
       try {
         const result = await api(path, 'PATCH', payload);
+        const version = result.versions[`${target.type}:${target.id}`] ?? base.version;
+        if (version > base.version) this.ownSaves.set(base.version, version);
         await this.store.refresh(graphId).catch(this.actions.report);
-        return {...base, ...fields, revision: result.revision,
-          version: result.versions[`${target.type}:${target.id}`] ?? base.version};
+        return {...base, ...fields, revision: result.revision, version};
       } catch (error) {
         if (error.status === 409 || error.status === 404) {
           setTimeout(() => this.store.refresh(graphId).catch(this.actions.report), 0);
@@ -198,7 +200,7 @@ export class Inspector {
     }
     this.quick = element('div', {className: 'toolbar inspector-actions'});
     this.relations = element('section', {className: 'inspector-section'});
-    this.reviewRevision = null;
+    this.reviewPanels = new Map();
     this.reviewInputs = element('section', {className: 'input-reviews', 'aria-label': '待核对材料'});
     this.root.append(title, this.conflict, this.reviewInputs, fields, this.quick, this.relations, this.anchorSection);
     this.draft.load(current);
@@ -352,17 +354,23 @@ export class Inspector {
     return () => this.actions.run(() => this.actions.guard(action));
   }
 
-  reviewAction(row, operation) {
-    // Capture the revision now. Saving another draft or polling the server
-    // between reading and clicking must never advance a review's base.
+  reviewAction(row, operation, source) {
+    // Capture the base now. Saving another draft or polling the server
+    // between reading and clicking must never advance it.
     const graph = {id: row.graph_id, revision: row.revision};
+    const {ownSaves} = this;
     return this.runAfterSave(async () => {
+      // Reviewing one source depends on two notes. Text saved from this inspector is known to the reader.
+      let {version} = row;
+      while (ownSaves.has(version)) version = ownSaves.get(version);
+      const versions = source && {[`note:${row.id}`]: version, [`note:${source.id}`]: source.version};
       try {
-        await this.store.mutate([operation], graph);
+        await this.store.mutate([operation], graph, versions);
       } catch (error) {
         if (error.status !== 409) throw error;
         await this.store.refresh(graph.id);
-        throw new Error('图谱已更新，本次确认没有生效。请核对最新材料后再确认。');
+        throw new Error(source ? '目标或来源笔记已更新，本次评估没有生效。请核对最新材料后再确认。' :
+          '图谱已更新，本次确认没有生效。请核对最新材料后再确认。');
       }
       await this.store.refresh(graph.id);
     });
@@ -514,11 +522,12 @@ export class Inspector {
     const current = this.current();
     const reviews = (current?.review_notes || []).map(note =>
       row('依据待复核', targetButton('note', note)));
-    if (this.reviewRevision !== current?.revision) {
-      this.reviewRevision = current?.revision;
-      const prompts = current && target.type === 'note' ?
-        inputReviews(graph, current, ref => this.actions.reference(ref), (item, op) => this.reviewAction(item, op)) : [];
-      this.reviewInputs.replaceChildren(...prompts);
+    this.reviewPanels = current && target.type === 'note' ? inputReviews(graph, current,
+      ref => this.actions.reference(ref), (...args) => this.reviewAction(...args), this.reviewPanels) : new Map();
+    const panels = [...this.reviewPanels.values()];
+    const {children} = this.reviewInputs;
+    if (panels.length !== children.length || panels.some((panel, i) => panel !== children[i])) {
+      this.reviewInputs.replaceChildren(...panels);
     }
     const inference = this.draft.values.kind === 'inference';
     const backlinks = graph.note_links.filter(link => link.target_type === target.type && link.target_id === target.id)
