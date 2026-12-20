@@ -143,7 +143,7 @@ html[data-motion=on] .item-heading { animation:reveal-title 170ms ease-out; }
   border-width:0 2px 2px 0;
   transform:translateY(-1px) rotate(45deg);
 }
-.item-jumps .text-link:hover { color:var(--ink); border-color:var(--flag); }
+:where(html:not(.touch-active)) .item-jumps .text-link:hover { color:var(--ink); border-color:var(--flag); }
 .item-jumps:not(:has(button:not([hidden]))), .item-reading:empty { display: none; }
 .item-reading, .input-reviews:not(:empty) { margin-top: 18px; }
 .reader-summary, .proposal-rationale {

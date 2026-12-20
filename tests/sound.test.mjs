@@ -109,6 +109,12 @@ test('audio is gesture-gated, disposable on mute, and never needed for applicati
   sound.play('complete');
   assert.equal(starts, 11);
   doc.hidden = false;
+  sound.nextSample = Infinity;
+  sound.slider.valueAsNumber = -6;
+  sound.slider.oninput();
+  sound.slider.onchange();
+  assert.equal(sound.settings.db, -6);
+  assert.equal(starts, 11, 'committing a slider step must not double the preview');
   sound.context.createBuffer = () => { throw Error('output unavailable'); };
   sound.play('complete');
   assert.ok(sound.toggle.disabled);

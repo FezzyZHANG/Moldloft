@@ -233,7 +233,7 @@
 .pane-bar button { font-size: 12px; padding: 7px; }
 .pane-bar button:last-child { margin-left:auto; }
 #rightbar .pane-bar button:not(:last-child) { background:var(--panel2); gap:6px; }
-#rightbar .pane-bar button:not(:last-child):hover:not(:disabled) { color:var(--attn); }
+:where(html:not(.touch-active)) #rightbar .pane-bar button:not(:last-child):hover:not(:disabled) { color:var(--attn); }
 @container (max-width:200px) {
   .pane-bar h2 small { display:none; }
 }

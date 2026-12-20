@@ -70,7 +70,9 @@ export class Sound {
         this.nextSample = performance.now() + 105;
       }
     };
-    this.slider.onchange = () => { this.persist(); this.play('press'); };
+    // A held arrow key emits change for every step. Only the rate-limited
+    // input handler above auditions volume changes.
+    this.slider.onchange = () => this.persist();
     this.preview.onclick = event => { event.stopPropagation(); this.play('complete'); };
 
     document.addEventListener('pointerdown', event => {
@@ -97,7 +99,7 @@ export class Sound {
     const node = event.target.closest(targets);
     if (node === this.hovered) return;
     this.hovered = node;
-    if (!node || event.buttons || performance.now() < this.nextHover || node === this.toggle ||
+    if (!node || event.buttons || performance.now() < this.nextHover || node === this.toggle || node === this.preview ||
         node.matches('.edge, :disabled, [aria-disabled="true"]') || node.closest('.moving, .panning')) return;
     this.nextHover = performance.now() + 88;
     this.play(cue(node, true), event.clientX);
