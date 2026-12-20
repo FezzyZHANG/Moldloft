@@ -1,5 +1,8 @@
 # Workbench design
 
+This file describes the current UI. For the proposed redesign and the interactive
+motion study, see [UI 设计指北](docs/UI-GUIDE.md).
+
 The canvas shows ticket dependencies and note links. Card accents identify
 the item, line patterns identify the relationship, and the inspector holds the
 editable text. For the graph rules, see [Architecture](ARCHITECTURE.md#graph-reduction).

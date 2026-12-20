@@ -372,6 +372,7 @@ git diff --check
 
 - [Architecture](ARCHITECTURE.md) — schema, graph rules, Git verification and module boundaries
 - [Workbench design](DESIGN.md) — themes, canvas geometry, keyboard controls and saving
+- [UI 设计指北](docs/UI-GUIDE.md) — redesign principles, real-time rendering and an offline motion study
 - [MCP reference](MCP.md) — transports, tools, proposal payloads and review rules
 - [Changelog](CHANGELOG.md) — changes in `0.3.0a1`
 - [Development contract](AGENTS.md) — repository rules and verification commands
