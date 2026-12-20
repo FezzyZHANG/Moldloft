@@ -111,8 +111,10 @@ the URL, so you can return to the same selection and depth.
 ## Plan and explore
 
 Create or switch graphs in the top bar. Select a ticket or note to open its
-inspector. The local graph view follows upstream or downstream links from the
-selection. Filter by group and status, including active or ready work, to see
+inspector. Choose **局部图谱** to pin that item as the center. Select any
+neighbor to inspect it while keeping the same neighborhood. Change direction
+or depth to explore from the original center. **还原视角** returns to the
+previous view and keeps the last item selected. Filter by group and status, including active or ready work, to see
 matching tickets and their linked canvas notes.
 
 - An edge `A → B` means B depends on A. An `open` ticket is ready when every

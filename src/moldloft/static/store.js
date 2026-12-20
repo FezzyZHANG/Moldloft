@@ -50,6 +50,13 @@ export function findItem(graph, target) {
   return graph?.[`${target.type}s`].find(row => row.id === target.id) || null;
 }
 
+export function localCenter(graph, target) {
+  if (target?.type !== 'ticket' && target?.type !== 'note') return null;
+  const item = findItem(graph, target);
+  if (!item || (target.type === 'note' && !item.in_graph)) return null;
+  return {type: target.type, id: target.id};
+}
+
 const anchorStamp = anchor => JSON.stringify([
   anchor.repo, anchor.kind, anchor.ref, anchor.pinned_sha, anchor.path, anchor.start_line, anchor.end_line,
   anchor.content_hash, anchor.target_type, anchor.target_id,
@@ -75,7 +82,7 @@ export class WorkbenchStore {
   connection = 'offline';
   mirror = null;
   collapsed = new Set();
-  view = {mode: 'graph', perspective: 'all', search: '', status: '', group: '', local: false, direction: 'both', depth: 1,
+  view = {mode: 'graph', perspective: 'all', search: '', status: '', group: '', local: null, direction: 'both', depth: 1,
     showNotes: true, types: new Set(edgeTypes), connect: null,
     knowledgeScope: 'all', engineeringScope: 'work'};
   listeners = new Set();
@@ -104,7 +111,7 @@ export class WorkbenchStore {
     return this.graphs;
   }
 
-  async open(id, selection, beforeCommit) {
+  async open(id, selection, beforeCommit, center = null) {
     const request = ++this.opening;
     const [graph, proposals] = await this.read(id);
     const pendingSig = await pendingSignature(graph, proposals).catch(() => null);
@@ -121,6 +128,7 @@ export class WorkbenchStore {
     this.verificationOrder.clear();
     this.collapsed.clear();
     this.view.connect = null;
+    this.view.local = localCenter(graph, center);
     this.view.group = '';
     this.pendingSig = pendingSig;
     this.connection = 'connecting';
@@ -197,8 +205,14 @@ export class WorkbenchStore {
     this.emit('selection');
   }
 
+  toggleLocal() {
+    if (!this.canToggleLocal) return;
+    this.updateView({mode: 'graph', local: this.view.local ? null : this.selection});
+  }
+
   updateView(fields) {
     Object.assign(this.view, fields);
+    if ('local' in fields) this.view.local = localCenter(this.graph, fields.local);
     this.emit('view');
   }
 
@@ -248,5 +262,14 @@ export class WorkbenchStore {
   get selectedKey() {
     const target = this.selection;
     return target && target.type !== 'proposal' ? itemKey(target.type, target.id) : null;
+  }
+
+  get localKey() {
+    const center = this.view.local;
+    return center ? itemKey(center.type, center.id) : null;
+  }
+
+  get canToggleLocal() {
+    return !!(this.view.local || localCenter(this.graph, this.selection));
   }
 }

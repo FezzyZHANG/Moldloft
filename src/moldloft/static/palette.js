@@ -50,7 +50,8 @@ export class Palette {
       ['verify', '校验 Ground Truth', 'Verify Ground Truth', actions.verify],
       ['fit', '适应画布', 'Fit Canvas', actions.fit],
       ['list', '切换图谱 / 表格', 'Toggle List View', () => store.updateView({mode: store.view.mode === 'list' ? 'graph' : 'list'})],
-      ['local', '切换局部图谱', 'Toggle Local Graph', () => store.updateView({mode: 'graph', local: !store.view.local})],
+      ...(store.canToggleLocal ? [['local', store.view.local ? '还原视角' : '局部图谱',
+        'Local Graph / Restore View', actions.toggleLocal]] : []),
     ] : [];
     for (const graph of store.graphs) {
       if (graph.id !== store.graph?.id) rows.push([

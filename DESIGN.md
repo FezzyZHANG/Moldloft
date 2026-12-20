@@ -11,8 +11,9 @@ and its table. A URL without a `view` parameter starts at **全量**. The browse
 keeps the graph ID and item ID when switching, even if the destination omits the
 item. In that case the inspector remains open and the canvas offers a return
 link. Explicitly following a link to an item outside the current perspective
-opens a perspective that contains it. A hidden selection in local mode still
-provides the starting point for finding its visible neighbors.
+opens a perspective that contains it. In a local graph, inspection stays
+independent of the pinned center, even when that center is hidden in a
+different perspective.
 
 | View | URL | Visible items |
 | --- | --- | --- |
@@ -33,8 +34,15 @@ decisions, open questions and both endpoints of folded arguments.
 graph's show-notes preference is independent. An omitted selection can open
 its related tickets from the selection banner.
 
-Local graph URLs carry `item`, `local=1`, and optionally `depth=2` or
-`depth=3` and `direction=upstream` or `direction=downstream`. Canvas counts
+Select a ticket or on-graph note and press **局部图谱**. The **中心** label
+stays with that item as the inspector visits neighbors. **还原视角** keeps the
+last selection and restores the previous camera when the layout still matches.
+If the layout changed or the page opened on a local link, it fits the current
+graph. A deleted or off-graph center ends local mode.
+
+Local graph URLs carry the selection in `item` and the center in `center`
+when they differ. Older `local=1` links use `item` as their center. The URL
+can include `depth=2` or `depth=3` and `direction=upstream` or `direction=downstream`. Canvas counts
 reflect the visible cards and edges after filtering and collapsing.
 
 Reference notes stay off the canvas. In the engineering view, two directly

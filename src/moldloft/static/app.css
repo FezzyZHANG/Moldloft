@@ -815,6 +815,12 @@ body.resizing {
   font-size: 12px;
 }
 
+#local[data-active] {
+  border-color: var(--attn);
+  color: var(--attn);
+  background: color-mix(in srgb, var(--attn) 9%, var(--panel));
+}
+
 #canvas-frame {
   position: relative;
   overflow: clip;

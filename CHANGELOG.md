@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **局部图谱** now pins the selected item while you inspect neighboring cards.
+  **还原视角** returns to the previous camera and keeps the inspected item selected.
+
 - Panning and pinching now move a shared surface once per frame. The
   workbench reuses graph geometry across visits, prepares other views
   while idle and avoids redundant initial refreshes.

@@ -4,6 +4,7 @@ import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs} from 
 import {edgeTypes, filterItems, previewOverlay, project, readNeighborhood, readScope,
   writeNeighborhood} from '../src/moldloft/static/layout.js';
 import {noteStates} from '../src/moldloft/static/ui.js';
+import {WorkbenchStore} from '../src/moldloft/static/store.js';
 import {animateView, startPose, viewPath} from '../src/moldloft/static/view-transition.js';
 
 function fixture() {
@@ -214,6 +215,53 @@ test('knowledge lenses use real inputs or one-hop references without inferring s
   assert.deepEqual(visible(show('open')), ['n:n-d', 'n:n-extra', 'n:n-result']);
   assert.equal(visible(show('all')).length, 6);
   assert.deepEqual(graph, saved);
+});
+
+test('local graph pins a ticket while the inspector visits its neighbors', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  store.select({type: 'ticket', id: 1});
+  store.toggleLocal();
+  const local = () => project(store.graph, store.collapsed, {...store.view, focus: store.localKey});
+  const initial = local();
+  assert.deepEqual(visible(initial), ['n:n-a', 't:1', 't:2']);
+  store.select({type: 'ticket', id: 2});
+  assert.equal(store.selectedKey, 't:2');
+  assert.equal(store.localKey, 't:1');
+  assert.deepEqual(local(), initial);
+  store.updateView({direction: 'downstream'});
+  assert.deepEqual(visible(local()), ['n:n-a', 't:1', 't:2']);
+  store.updateView({depth: 2});
+  assert.ok(visible(local()).includes('n:n-step'));
+  assert.equal(store.localKey, 't:1');
+  store.toggleLocal();
+  assert.equal(store.localKey, null);
+  assert.equal(store.selectedKey, 't:2');
+  assert.equal(visible(local()).length, 6);
+  store.toggleLocal();
+  assert.equal(store.localKey, 't:2');
+});
+
+test('local notes survive selection changes, while non-canvas items cannot start a neighborhood', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  for (const target of [null, {type: 'proposal', id: 'p'}, {type: 'note', id: 'n-ref'}, {type: 'ticket', id: 9}]) {
+    store.select(target);
+    assert.equal(store.canToggleLocal, false);
+    store.toggleLocal();
+    assert.equal(store.localKey, null);
+  }
+  store.select({type: 'note', id: 'n-step'});
+  store.toggleLocal();
+  store.select({type: 'note', id: 'n-result'});
+  store.updateView({perspective: 'engineering'});
+  assert.equal(store.localKey, 'n:n-step');
+  assert.deepEqual(visible(project(store.graph, store.collapsed, {...store.view, focus: store.localKey})),
+    ['n:n-a', 'n:n-result']);
+  store.select(null);
+  assert.equal(store.canToggleLocal, true);
+  store.toggleLocal();
+  assert.equal(store.canToggleLocal, false);
 });
 
 test('scope and local links reject invalid input and round trip without touching other parameters', () => {
