@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A running workbench now follows CLI exports to the same mirror. A later
+  save no longer reports a false divergence. Independent archives that reach
+  the same revision during a write or retry keep their contents.
 - Opening a database already at the current schema no longer rewrites its
   version on every CLI query.
 - **Research notes.** Claims and inferences share the note editor, anchors,

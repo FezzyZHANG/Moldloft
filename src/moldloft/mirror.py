@@ -1,6 +1,7 @@
 """One-way, SQLite-authoritative automatic archive mirror."""
 
 from pathlib import Path
+import sqlite3
 import sys
 from threading import Event, Lock, Thread
 
@@ -9,6 +10,7 @@ from .markdown_io import (
     MirrorDivergenceError,
     check_mirror_divergence,
     export_workspace,
+    matching_mirror_revisions,
     protect_mirror,
     read_archive_revisions,
 )
@@ -38,7 +40,36 @@ class MirrorManager:
     def _live_revisions(self) -> dict[str, int]:
         return {g["id"]: g["revision"] for g in self.store.list_graphs()}
 
+    def _diverged(self, exc):
+        self._state = "diverged"
+        self._revisions = dict(exc.details.get("archive_revisions") or {})
+        if self._last_revisions is None:
+            self._last_revisions = exc.details.get("live_revisions")
+        self._error = exc.message
+
+    def observe_publication(self) -> None:
+        """Follow another process using the same database and mirror, without publishing."""
+        with self._state_lock:
+            previous = self._last_revisions
+            state = self._state
+            if state not in ("idle", "synced", "syncing"):
+                return
+        try:
+            revisions = matching_mirror_revisions(self.store, self.directory, previous)
+        except MirrorDivergenceError as exc:
+            with self._state_lock:
+                if self._last_revisions is previous and self._state == state and state != "syncing":
+                    self._diverged(exc)
+            return
+        except (DomainError, OSError, sqlite3.Error, UnicodeError):
+            # An unavailable mirror must not prevent a SQLite commit. Sync reports errors.
+            return
+        with self._state_lock:
+            if revisions is not None and self._last_revisions is previous and self._state == state:
+                self._revisions = self._last_revisions = revisions
+
     def status(self) -> dict:
+        self.observe_publication()
         with self._state_lock:
             return dict(
                 enabled=True,
@@ -64,9 +95,7 @@ class MirrorManager:
                 self.sync(force=False)
         except MirrorDivergenceError as exc:
             with self._state_lock:
-                self._state = "diverged"
-                self._revisions = dict(exc.details.get("archive_revisions") or {})
-                self._error = exc.message
+                self._diverged(exc)
         except (OSError, DomainError) as exc:
             with self._state_lock:
                 self._state = "error"
@@ -107,7 +136,7 @@ class MirrorManager:
         self._wake.set()
         self.store.notify_listeners()
 
-    def sync(self, *, force: bool = False) -> dict:
+    def sync(self, *, force: bool = False, replay: bool = False) -> dict:
         """Synchronize the archive directory with live SQLite; never rolls back SQLite."""
         with self._sync_lock:
             with self._state_lock:
@@ -120,6 +149,7 @@ class MirrorManager:
                     self.directory,
                     check_divergence=not force,
                     expected_revisions=expected,
+                    replay=replay,
                 )
                 revisions = read_archive_revisions(self.directory) or self._live_revisions()
                 with self._state_lock:
@@ -129,9 +159,7 @@ class MirrorManager:
                     self._error = ""
             except MirrorDivergenceError as exc:
                 with self._state_lock:
-                    self._state = "diverged"
-                    self._revisions = dict(exc.details.get("archive_revisions") or {})
-                    self._error = exc.message
+                    self._diverged(exc)
             except (OSError, DomainError) as exc:
                 with self._state_lock:
                     self._state = "error"

@@ -386,6 +386,18 @@ class ApplyCommandTests(CliCase):
         self.assertEqual(self.store.revision(), 1)
         self.assertEqual(read_archive_revisions(mirror), {"default": 99})
 
+    def test_first_cli_write_does_not_mask_an_archive_one_revision_ahead(self):
+        folder = self.root / "archive"
+        self.invoke("--db", self.root / "other.db", "--mirror", folder, "new", "Independent")
+        before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        receipt = self.apply(OPS, 0, "caught-up", "--mirror", folder, code=3)
+        self.assertEqual(receipt["mirror"]["state"], "diverged")
+        self.assertEqual(receipt["revision"], 1)
+        again = self.apply(OPS, 0, "caught-up", "--mirror", folder, code=3)
+        self.assertTrue(again["replayed"])
+        self.assertEqual(again["mirror"]["state"], "diverged")
+        self.assertEqual({p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}, before)
+
     def test_export_and_restore_keep_the_record_and_deduplication(self):
         first = self.apply(OPS, 0, "archived")
         folder, db = self.root / "exported", self.root / "restored.db"

@@ -267,6 +267,10 @@ class Store:
 
     @contextmanager
     def _write(self):
+        if self.mirror is not None:
+            # A CLI export can advance the shared baseline between workbench edits.
+            # Check it before changing the revision, outside the SQLite writer lock.
+            self.mirror.observe_publication()
         committed = False
         with closing(connect(self.db_path)) as conn:
             try:

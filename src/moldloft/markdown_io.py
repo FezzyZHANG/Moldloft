@@ -320,9 +320,8 @@ def check_mirror_divergence(
     return archive_revisions
 
 
-def _publish(root, folders, files):
-    """Replace only changed archive-owned files, restoring previous bytes if publishing fails."""
-    root.mkdir(parents=True, exist_ok=True)
+def _archive_changes(root, files):
+    """Plan publication without creating, changing or deleting anything."""
     manifest = root / "manifest.yaml"
     previous = []
     if _safe(root, manifest).exists():
@@ -334,24 +333,30 @@ def _publish(root, folders, files):
             directory = _safe(root, folder / table)
             stale.update(p for p in directory.glob("*.md") if pattern.fullmatch(p.stem))
         stale.update(folder / name for name in ("edges.yaml", "anchors.yaml", "proposals.yaml"))
-    for folder in folders:
-        for table in ("tickets", "notes"):
-            _safe(root, folder / table).mkdir(parents=True, exist_ok=True)
     to_remove = sorted(stale - files.keys())
     encoded = {}
-    to_write = []
     for path, content in files.items():
         _safe(root, path)
         raw = content.encode("utf-8")
         if path.is_file() and path.read_bytes() == raw:
             continue
         encoded[path] = raw
-        to_write.append(path)
-    if to_remove or to_write:
+    return previous, to_remove, encoded
+
+
+def _publish(root, folders, files):
+    """Replace only changed archive-owned files, restoring previous bytes if publishing fails."""
+    root.mkdir(parents=True, exist_ok=True)
+    manifest = root / "manifest.yaml"
+    previous, to_remove, encoded = _archive_changes(root, files)
+    for folder in folders:
+        for table in ("tickets", "notes"):
+            _safe(root, folder / table).mkdir(parents=True, exist_ok=True)
+    if to_remove or encoded:
         with tempfile.TemporaryDirectory(dir=root) as temp, ExitStack() as rollback:
             # Publish the manifest last in one rename. Moving it aside for a
             # backup would let concurrent readers mistake a live mirror for an empty one.
-            for index, path in enumerate([*to_remove, *to_write]):
+            for index, path in enumerate([*to_remove, *encoded]):
                 if path == manifest:
                     continue
                 _safe(root, path)
@@ -374,7 +379,65 @@ def _publish(root, folders, files):
         for directory in (folder / "tickets", folder / "notes", folder):
             if directory.is_dir() and not any(directory.iterdir()):
                 directory.rmdir()
-    return len(to_write), len(to_remove)
+    return len(encoded), len(to_remove)
+
+
+def _workspace_files(conn, root, graphs):
+    files = {}
+    sequences = dict(conn.execute("SELECT name, seq FROM sqlite_sequence ORDER BY name"))
+    folders = _graph_dirs(root, graphs)
+    for key, folder in folders.items():
+        snap = _snapshot(conn, key)
+        links = defaultdict(list)
+        for link in snap["note_links"]:
+            links[link["source_note_id"]].append(link)
+        for ticket in snap["tickets"]:
+            files[folder / "tickets" / f"{ticket['id']:04d}.md"] = _ticket_document(ticket, _DATES)
+        for note in snap["notes"]:
+            files[folder / "notes" / (note["id"] + ".md")] = _note_document(
+                note, links[note["id"]], (*_DATES, *NOTE_AUDIT))
+        files[folder / "edges.yaml"] = _yaml([[e[k] for k in (*EDGE_KEY, "seen_text") if k in e]
+                                              for e in snap["edges"]])
+        files[folder / "anchors.yaml"] = _yaml(snap["anchors"])
+        files[folder / "proposals.yaml"] = _yaml(_rows(
+            conn, "SELECT rowid, * FROM proposals WHERE graph_id=? ORDER BY id", key))
+    # v1 mirror writers check the set of keys but ignore format_version.
+    # This field makes them fail before replacing or pruning any files.
+    files[root / "manifest.yaml"] = _yaml(dict(format_version=FORMAT_VERSION,
+                                               min_writer_version=FORMAT_VERSION,
+                                               graphs=graphs, sequences=sequences))
+    return folders, files
+
+
+def _check_same_snapshot(root, files, live):
+    # Equal revision counters cannot distinguish independent histories on two branches.
+    _, removed, changed = _archive_changes(root, files)
+    if removed or changed:
+        raise MirrorDivergenceError(
+            "Archive mirror changed externally and differs from the database at the same revision.",
+            archive_revisions=live, live_revisions=live,
+        )
+
+
+def matching_mirror_revisions(store, root, previous):
+    """Check the initial CLI baseline or recognize another writer's completed export."""
+    with closing(connect(store.db_path)) as conn:
+        conn.execute("BEGIN")
+        graphs = _rows(conn, "SELECT * FROM graphs ORDER BY id")
+        live = {g["id"]: g["revision"] for g in graphs}
+        if previous is None:
+            # An archive one revision ahead can look current just after our first commit.
+            return check_mirror_divergence(root, live)
+        if live == previous or read_archive_revisions(root) != live:
+            return None
+        _, files = _workspace_files(conn, root, graphs)
+    try:
+        _check_same_snapshot(root, files, live)
+    except MirrorDivergenceError:
+        if read_archive_revisions(root) != live:
+            return None  # A later snapshot was published while we were comparing.
+        raise
+    return live
 
 
 def export_workspace(
@@ -384,40 +447,27 @@ def export_workspace(
     graph_id: str | None = None,
     check_divergence: bool = False,
     expected_revisions: dict[str, int] | None = None,
+    replay: bool = False,
 ) -> dict:
     root = Path(out_dir).resolve()
-    files = {}
     with closing(connect(store.db_path)) as conn:
         conn.execute("BEGIN")
         graphs = _rows(conn, "SELECT * FROM graphs WHERE ? IS NULL OR id=? ORDER BY id", graph_id, graph_id)
         if not graphs and graph_id is not None:
             raise DomainError("Graph not found", 404)
-        live_revisions = {g["id"]: g["revision"] for g in graphs}
-        if check_divergence:
-            check_mirror_divergence(root, live_revisions, expected_revisions=expected_revisions)
-        sequences = dict(conn.execute("SELECT name, seq FROM sqlite_sequence ORDER BY name"))
-        folders = _graph_dirs(root, graphs)
-        for key, folder in folders.items():
-            snap = _snapshot(conn, key)
-            links = defaultdict(list)
-            for link in snap["note_links"]:
-                links[link["source_note_id"]].append(link)
-            for ticket in snap["tickets"]:
-                files[folder / "tickets" / f"{ticket['id']:04d}.md"] = _ticket_document(ticket, _DATES)
-            for note in snap["notes"]:
-                files[folder / "notes" / (note["id"] + ".md")] = _note_document(
-                    note, links[note["id"]], (*_DATES, *NOTE_AUDIT))
-            files[folder / "edges.yaml"] = _yaml([[e[k] for k in (*EDGE_KEY, "seen_text") if k in e]
-                                                  for e in snap["edges"]])
-            files[folder / "anchors.yaml"] = _yaml(snap["anchors"])
-            files[folder / "proposals.yaml"] = _yaml(_rows(
-                conn, "SELECT rowid, * FROM proposals WHERE graph_id=? ORDER BY id", key))
-    # v1 mirror writers check the set of keys but ignore format_version.
-    # This field makes them fail before replacing or pruning any files.
-    files[root / "manifest.yaml"] = _yaml(dict(format_version=FORMAT_VERSION,
-                                               min_writer_version=FORMAT_VERSION,
-                                               graphs=graphs, sequences=sequences))
-    _publish(root, folders.values(), files)
+        folders, files = _workspace_files(conn, root, graphs)
+    # Rendering large histories takes time. Check the manifest just before publication.
+    live_revisions = {g["id"]: g["revision"] for g in graphs}
+    archive = None
+    if check_divergence:
+        archive = check_mirror_divergence(root, live_revisions, expected_revisions=expected_revisions)
+    # A replay made no local edit. An apparently current archive might still be
+    # the independent snapshot that blocked the original publication.
+    externally_changed = expected_revisions is not None and archive != expected_revisions
+    if archive == live_revisions and (externally_changed or replay):
+        _check_same_snapshot(root, files, live_revisions)
+    else:
+        _publish(root, folders.values(), files)
     return dict(graphs=len(graphs), directory=str(root))
 
 
