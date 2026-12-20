@@ -500,7 +500,7 @@ export class Inspector {
       const {graph} = store;
       const query = isTicket ? `?revision=${graph.revision}` : '';
       await api(`${graphPath(graph.id)}/${type}s/${id}${query}`, 'DELETE');
-      store.select(null);
+      await this.actions.select(null, {replace: true});
       await store.refresh();
     }), {className: 'danger'}));
     this.quick.replaceChildren(...actions);

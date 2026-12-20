@@ -103,11 +103,6 @@ export class Canvas {
       }
     }
     this.svg.append(defs, this.edgeDefs, this.layer);
-    try {
-      this.engine = new window.ELK({workerUrl: '/static/vendor/elk/elk-worker.min.js'});
-    } catch (error) {
-      this.message(error.message);
-    }
     this.context = document.createElement('canvas').getContext('2d');
     this.camera = {x: 0, y: 0, k: 1};
     this.movement = new CameraMotion(byId('graph-surface'), () => this.transform());
@@ -461,7 +456,12 @@ export class Canvas {
       return cached;
     }
     if (!this.layout) this.message('正在布局…');
-    const compute = () => computeLayout(projection, {engine: this.engine});
+    const compute = () => {
+      // Opening the panorama, reading a table or restoring cached geometry
+      // should not require a running layout worker.
+      this.engine ??= new window.ELK({workerUrl: '/static/vendor/elk/elk-worker.min.js'});
+      return computeLayout(projection, {engine: this.engine});
+    };
     const task = persist ? cachedLayout(projection, key, compute) : compute();
     // The user can select a view while idle work is still preparing it.
     if (this.layouts.size >= 8) this.layouts.delete(this.layouts.keys().next().value);

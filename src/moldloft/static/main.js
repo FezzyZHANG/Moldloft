@@ -38,6 +38,7 @@ const actions = {
   })),
   perspective: view => changeMode('graph', {perspective: view}),
   openGraph, select, pickNode, toggleLocal,
+  leaveReview: () => select(findItem(store.graph, store.reviewOrigin) ? store.reviewOrigin : store.view.local),
   reference: value => run(() => select(readTarget(value), {reveal: true})),
   collapse: key => {
     if (store.collapsed.has(key)) store.collapsed.delete(key);
@@ -47,6 +48,7 @@ const actions = {
   connect: id => {
     if (store.view.perspective === 'knowledge') switchPerspective('engineering');
     store.updateView({mode: 'graph', connect: {id, key: ticketKey(id)}});
+    shell.drawer('');
     writeLocation();
   },
   verify: () => store.verifyGraph(),
@@ -69,8 +71,8 @@ let navigation = 0;
 
 function changeMode(mode, options = {}, fit = false) {
   return run(() => actions.guard(() => {
-    if (fit) canvas.fitPending = true;
-    store.updateView({mode, connect: null});
+    if (mode !== store.view.mode || store.view.connect) store.updateView({mode, connect: null});
+    else if (mode === 'overview' && !shell.root.dataset.drawer) overview.root.scrollTop = 0;
     if (options.perspective) switchPerspective(options.perspective);
     if (fit) canvas.fit();
     writeLocation();
@@ -141,7 +143,7 @@ async function openGraph(id, target, {replace = false, center = null} = {}) {
   await actions.guard(async () => {
     if (request !== navigation) return;
     if (!await store.open(id, target, () => actions.guard(() => request === navigation), center)) return;
-    if (store.selectedKey && !store.view.local) canvas.reveal(store.selectedKey);
+    if (store.view.mode === 'graph' && store.selectedKey && !store.view.local) canvas.reveal(store.selectedKey);
     writeLocation(replace);
   });
 }
@@ -295,14 +297,14 @@ function renderMessage(message, view, inspection) {
       button('取消连接', () => store.updateView({connect: null})));
     return;
   }
-  const origin = findItem(store.graph, store.reviewOrigin) ? store.reviewOrigin : store.view.local;
   message.replaceChildren(inspection.preview ? '提案预览 · 全量图谱，暂时忽略筛选与折叠 · 新增 / 修改 / 删除' :
-    '此提案没有可显示的图谱预览', button('退出预览', () => run(() => select(origin))));
+    '此提案没有可显示的图谱预览', button('退出预览', () => run(actions.leaveReview)));
 }
 
 function renderCanvas(reason) {
   if (!store.graph) return;
-  byId('open-context').hidden = !localCenter(store.graph, store.selection);
+  byId('open-context').hidden = !localCenter(store.graph, store.selection) ||
+    (store.view.mode === 'graph' && store.localKey === store.selectedKey);
   if (store.view.mode === 'overview') {
     if (['open','view','snapshot'].includes(reason)) overview.render();
     motion.show(!!overview.groups?.length && !shell.root.dataset.drawer);
@@ -409,7 +411,7 @@ store.subscribe(reason => {
   if (reason === 'graphs' || reason === 'connection' || reason === 'mirror') return;
   shell.sync(reason);
   if (store.graph && ['open','snapshot','selection'].includes(reason)) overview.syncBookmark();
-  if (reason !== 'drift' && reason !== 'inspection') sidebar.renderItems();
+  if (reason !== 'drift' && reason !== 'inspection') sidebar.renderItems(reason);
   inspector.render(reason);
   if (reason === 'open' || reason === 'selection') {
     review.select(store.selection?.type === 'proposal' ? store.selection : null);

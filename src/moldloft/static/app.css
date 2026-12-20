@@ -7,14 +7,13 @@
   --rule2: #C8C3B2;
   --ink: #181E1C;
   --ink2: #4A5450;
-  --muted: #7A7D77;
-  --danger: #B83524;
-  --attn: #B87A0A;
-  --attn-soft: #96722E;
-  --attn-glow: rgba(184, 122, 10, .24);
+  --muted: #51564e;
+  --danger: #972c1c;
+  --attn: #754900;
+  --attn-soft: #765119;
   --info: #1D5A8A;
   --info-soft: #4D7B9F;
-  --struct: #1F6E50;
+  --struct: #175f46;
   --accent-ink: #FFFDF7;
   --canvas-bg: #D8D4C7;
   --node-bg: #F9F7F1;
@@ -22,12 +21,6 @@
   --group-bg: color-mix(in srgb, #CFCBB9 72%, transparent);
   --group-border: #8C8574;
   --edge-requires: #3A4643;
-  --dim: var(--muted);
-  --brass: var(--attn);
-  --brass2: var(--attn-soft);
-  --verd: var(--info);
-  --ok: var(--struct);
-  --rust: var(--danger);
   --mono: "Cascadia Mono", Consolas, monospace;
   --serif: "Source Han Serif SC", "Songti SC", SimSun, Georgia, serif;
   --sans: "Inter", "Source Han Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
@@ -44,11 +37,10 @@
     --rule2: #1F2E30;
     --ink: #E6EAE2;
     --ink2: #9FB0AB;
-    --muted: #71817C;
+    --muted: #90a39c;
     --danger: #DC6A50;
     --attn: #E0AE46;
     --attn-soft: #B5924C;
-    --attn-glow: rgba(224, 174, 70, .28);
     --info: #7CC2F5;
     --info-soft: #4E86B0;
     --struct: #46C48A;
@@ -75,7 +67,6 @@
   --danger: #ff827d;
   --attn: #edfd44;
   --attn-soft: #ccd967;
-  --attn-glow: rgba(240, 225, 0, .35);
   --info: #8ecce8;
   --info-soft: #689bb1;
   --struct: #7bc8ac;
@@ -98,11 +89,10 @@
   --rule2: #3A3932;
   --ink: #F8F8F2;
   --ink2: #B8B7A9;
-  --muted: #75715E;
-  --danger: #F92672;
+  --muted: #a59f88;
+  --danger: #ff6598;
   --attn: #E6DB74;
   --attn-soft: #B5AC5C;
-  --attn-glow: rgba(230, 219, 116, .32);
   --info: #66D9EF;
   --info-soft: #489EB0;
   --struct: #A6E22E;
@@ -134,6 +124,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font: 14px/1.5 var(--sans);
+  font-variant-numeric: tabular-nums;
 }
 
 button,
@@ -172,9 +163,9 @@ input:disabled {
 }
 
 button.accent {
-  border-color: var(--brass);
-  background: color-mix(in srgb, var(--brass) 16%, var(--panel));
-  color: var(--brass);
+  border-color: var(--attn);
+  background: color-mix(in srgb, var(--attn) 16%, var(--panel));
+  color: var(--attn);
   font-weight: 650;
 }
 
@@ -182,7 +173,6 @@ button.accent {
 [data-theme="monokai"] button.accent {
   background: var(--attn);
   color: var(--accent-ink);
-  box-shadow: none;
 }
 
 [data-theme="endfield"]:where(:not(.touch-active)) button.accent:hover:not(:disabled),
@@ -191,7 +181,7 @@ button.accent {
 }
 
 .danger {
-  color: var(--rust);
+  color: var(--danger);
 }
 
 input:not([type="checkbox"]),
@@ -202,7 +192,7 @@ textarea {
 
 input[type="checkbox"] {
   margin: 0;
-  accent-color: var(--brass);
+  accent-color: var(--attn);
 }
 
 textarea {
@@ -212,7 +202,7 @@ textarea {
 }
 
 :focus-visible {
-  outline: 2px solid var(--brass2);
+  outline: 2px solid var(--attn-soft);
   outline-offset: 2px;
 }
 
@@ -295,22 +285,22 @@ pre {
 }
 
 .mirror-status[data-state="synced"]::before {
-  background: var(--ok);
+  background: var(--struct);
 }
 
 .mirror-status[data-state="syncing"]::before {
-  background: var(--brass);
+  background: var(--attn);
 }
 
 .mirror-status[data-state="error"],
 .mirror-status[data-state="diverged"] {
-  color: var(--rust);
-  border-color: var(--rust);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .mirror-status[data-state="error"]::before,
 .mirror-status[data-state="diverged"]::before {
-  background: var(--rust);
+  background: var(--danger);
 }
 
 .connection {
@@ -324,16 +314,16 @@ pre {
 .connection::before {
   width: 7px;
   height: 7px;
-  background: var(--rust);
+  background: var(--danger);
   content: "";
 }
 
 .connection[data-state="online"]::before {
-  background: var(--verd);
+  background: var(--info);
 }
 
 .connection[data-state="connecting"]::before {
-  background: var(--brass);
+  background: var(--attn);
 }
 
 .notice {
@@ -342,9 +332,9 @@ pre {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 16px;
-  border-bottom: 1px solid var(--rust);
+  border-bottom: 1px solid var(--danger);
   background: var(--panel);
-  color: var(--rust);
+  color: var(--danger);
   overflow-wrap: anywhere;
 }
 
@@ -365,7 +355,7 @@ pre {
 :where(html:not(.touch-active)) .splitter:hover,
 .splitter.dragging,
 .splitter:focus-visible {
-  background: var(--brass);
+  background: var(--attn);
 }
 
 body.resizing {
@@ -410,7 +400,7 @@ body.resizing {
 
 .segmented [aria-pressed="true"] {
   background: var(--panel2);
-  color: var(--brass);
+  color: var(--attn);
 }
 
 .nav-scroll,
@@ -491,8 +481,8 @@ body.resizing {
 }
 
 .item-button[aria-current="true"] {
-  border-color: var(--brass);
-  background: color-mix(in srgb, var(--brass) 11%, var(--panel));
+  border-color: var(--attn);
+  background: color-mix(in srgb, var(--attn) 11%, var(--panel));
 }
 
 .ticket-item {
@@ -531,22 +521,22 @@ body.resizing {
 }
 
 .item-status.status-open {
-  border-color: color-mix(in srgb, var(--verd) 55%, var(--rule));
-  color: var(--verd);
+  border-color: color-mix(in srgb, var(--info) 55%, var(--rule));
+  color: var(--info);
 }
 
 .item-status.status-in_progress {
-  border-color: color-mix(in srgb, var(--brass) 60%, var(--rule));
-  color: var(--brass);
+  border-color: color-mix(in srgb, var(--attn) 60%, var(--rule));
+  color: var(--attn);
 }
 
 .item-status.status-done {
-  border-color: color-mix(in srgb, var(--ok) 55%, var(--rule));
-  color: var(--ok);
+  border-color: color-mix(in srgb, var(--struct) 55%, var(--rule));
+  color: var(--struct);
 }
 
 .item-status.status-closed {
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .item-button.note-item {
@@ -580,13 +570,13 @@ body.resizing {
 .item-state.state-supported,
 .item-state.state-accepted,
 .item-state.state-resolved {
-  color: var(--ok);
+  color: var(--struct);
 }
 
 .item-state.state-rejected,
 .item-state.state-contested,
 .item-state.state-refuted {
-  color: var(--rust);
+  color: var(--danger);
 }
 
 .item-kind {
@@ -690,7 +680,7 @@ body.resizing {
   padding: 5px 12px;
   border-bottom: 1px solid var(--rule);
   background: var(--panel);
-  color: var(--brass);
+  color: var(--attn);
   font-size: 12px;
 }
 
@@ -1172,7 +1162,7 @@ dialog {
   max-height: calc(100dvh - 30px);
   padding: 14px;
   border: 1px solid var(--rule);
-  border-top: 3px solid var(--brass);
+  border-top: 3px solid var(--attn);
   border-radius: 0;
   background: var(--panel);
   color: var(--ink);
@@ -1197,7 +1187,7 @@ dialog form > div:not(.toolbar) > .field {
 }
 
 .form-error {
-  color: var(--rust);
+  color: var(--danger);
   overflow-wrap: anywhere;
 }
 
@@ -1244,7 +1234,7 @@ dialog form > div:not(.toolbar) > .field {
 }
 
 .palette-option[aria-selected="true"] {
-  border-color: var(--brass);
+  border-color: var(--attn);
   background: var(--panel2);
 }
 

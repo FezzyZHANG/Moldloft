@@ -183,7 +183,7 @@ export class Atlas {
     const dpr = Math.min(Math.max(1.5,devicePixelRatio),2);
     this.canvas.width = Math.round(w*dpr);
     this.canvas.height = Math.round(h*dpr);
-    this.ctx.setTransform(dpr,0,0,dpr,0,0);
+    this.ctx?.setTransform(dpr,0,0,dpr,0,0);
     this.w = w;
     this.h = h;
     this.paint();
@@ -197,6 +197,6 @@ export class Atlas {
   paint(dx = this.dx, dy = this.dy) {
     this.dx = dx;
     this.dy = dy;
-    if (this.w && this.lots.length) draw(this.ctx, this.w, this.h, this, dx, dy);
+    if (this.ctx && this.w && this.lots.length) draw(this.ctx, this.w, this.h, this, dx, dy);
   }
 }

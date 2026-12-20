@@ -191,7 +191,7 @@ export class Sidebar {
       })) : [empty('没有待审提案')]));
   }
 
-  renderItems() {
+  renderItems(reason) {
     const {graph, view, collapsed} = this.store;
     if (!graph) return;
     this.renderProposals();
@@ -252,6 +252,13 @@ export class Sidebar {
     if (focusKey && focusRegion && !focus.isConnected) {
       [...focusRegion.querySelectorAll('[data-item]')].find(node => node.dataset.item === focusKey)
         ?.focus({preventScroll: true});
+    }
+    // A jump from the graph or palette also locates the row in the index.
+    // Background refreshes must not interrupt someone reading elsewhere.
+    if (reason === 'open' || reason === 'selection') {
+      for (const region of document.querySelectorAll('.nav-scroll, #list-view:not([hidden])')) {
+        region.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'});
+      }
     }
   }
 

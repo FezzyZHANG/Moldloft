@@ -78,8 +78,13 @@
 .item-reading, .input-reviews:not(:empty) { margin-top: 18px; }
 .reader-summary, .proposal-rationale {
   margin-top: 14px;
-  font: 16px/1.75 Georgia, var(--serif);
+  font: 15px/1.65 Georgia, var(--serif);
   white-space: pre-wrap;
+}
+.reader-summary {
+  border-left: 2px solid var(--rule);
+  padding-left: 12px;
+  color: var(--ink2);
 }
 
 .inspector-actions, .proposal-check { margin-top: 14px; }

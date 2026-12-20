@@ -239,6 +239,9 @@ test('persistent geometry contains only numbers and restores current IDs, routes
   assert.equal(geometryKey(projection), key);
   const cached = await cachedLayout(projection, key, () => assert.fail('unexpected recomputation'));
   assert.equal(cached.children[0].x, 5);
+  const canvas = Object.assign(Object.create(Canvas.prototype), {layouts: new Map(), message() {}});
+  assert.equal((await canvas.layoutFor(projection, true)).children[0].x, 5);
+  assert.equal(canvas.engine, undefined, 'a persistent hit should not start a layout worker');
   assert.equal(cached.edges[0].labels[0].text, 'sample');
   assert.equal(cached.edges[0].labels[0].x, 25);
   assert.deepEqual(cached.edges[0].sections[0].bendPoints, layout.edges[0].sections[0].bendPoints);

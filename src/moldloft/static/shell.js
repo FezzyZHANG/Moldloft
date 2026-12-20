@@ -66,9 +66,9 @@ export class Shell {
         (side === 'right' && !store.selection)) return;
     actions.run(() => actions.guard(() => {
       const closing = this.overlay ? this.root.dataset.drawer === side : !this.panes.state[side+'Collapsed'];
-      if (closing && side === 'right' && (store.view.mode === 'overview' ||
-          (!this.overlay && store.selection.type === 'proposal'))) {
-        return actions.select(null);
+      if (closing && side === 'right') {
+        if (store.view.mode === 'overview') return actions.select(null);
+        if (!this.overlay && store.selection.type === 'proposal') return actions.leaveReview();
       }
       if (this.overlay) this.drawer(closing ? '' : side);
       else this.panes.toggle(side);
