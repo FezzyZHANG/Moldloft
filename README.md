@@ -86,7 +86,10 @@ Nothing is sent automatically.
 
 **图谱** opens the dependency graph, and **表格** opens the item table.
 Existing graph and item links still open the workbench directly. Use the
-sliders menu for graph management, themes, **实时动效** and anchor checks.
+sliders menu for graph management, themes, **实时动效**, **交互音效** and
+anchor checks. After the first click or key press, move the pointer over a
+ticket and a note to hear the difference. Choose **试听** to check the volume.
+Sound and motion have independent switches in this browser.
 The inbox holds pending proposals. **新建** creates a ticket, note, claim
 or inference.
 

@@ -33,12 +33,35 @@ identifiers and titles. A bookmark is included only within its scope.
 Note bodies, code excerpts and pending proposals stay out of the excerpt.
 Only **复制摘录** requests a clipboard write. Closing discards the text.
 
+## Motion and sound
+
 **实时动效** in settings controls the optional [pointer response](src/moldloft/static/parallax.js)
-and graph transitions. By default the switch follows the system reduced-motion
+on the overview and graph, perspective changes and inspector reveals.
+By default the switch follows the system reduced-motion
 preference. Switching it on or off saves an independent choice for this browser
 (`moldloft.motion.v1`). **恢复跟随系统** removes the override and immediately
 uses the current system preference. Dragging and zooming remain available
 with motion disabled.
+
+The graph keeps the text, edges and hit regions on one fixed front plane.
+One oblique projection displaces the grid, registration marks and card backs.
+Each layout supplies a single silhouette for the entire deck of cards. The
+back plate shares the graph's pan and zoom transform. Only its depth offset
+changes on hover. The light stays fixed above the upper left of the graph.
+Perspective transitions hide the backing until the new cards have landed.
+
+**交互音效** has a separate local switch. Audio starts on a gesture. The
+browser remembers the switch and level under `moldloft.sound.v1`. The
+initial level is −12 dB. The slider advances in 1 dB steps from −48 to
+0 dB and applies `10 ** (dB / 20)` to the master gain. Muting stops the
+active voices and preserves the level. **试听** plays the completion cue.
+
+[Short synthesized sounds](src/moldloft/static/cues.js) distinguish a control,
+a ticket and a note. Mouse position affects stereo placement. A rapid sweep
+can start at most one hover sound every 88 ms. The [mixer](src/moldloft/static/sound.js)
+reuses each waveform and limits simultaneous voices to four. A successful
+transition to `done` or an applied proposal has its own confirmation.
+Typing, background updates and draft autosaves have no notification sound.
 
 ## Perspectives
 
@@ -207,8 +230,11 @@ They appear on terminal route sections. Open markers use a 1.85-unit stroke
 with round caps and joins. A transparent 12-unit stroke (24 with touch
 targets) gives every edge a continuous click target. Clicking a dependency selects its
 blocked ticket. Clicking a note link selects its source note. A bundled edge
-uses the first underlying relation. Hovering a card highlights adjacent edges
-at width 3.2 (5.8 for `supports`) and dims other edges to opacity 0.23. Outside
+uses the first underlying relation. Hovering a connected card highlights
+adjacent edges and dims other edges to opacity 0.23. At map scale the outline
+responds immediately. The caption and route emphasis wait 65 ms to avoid
+flashing across tiny cards during a sweep. Keyboard focus and clicks remain
+immediate. Isolated cards leave the rest of the graph at full contrast. Outside
 `mouse` input mode the selected card keeps that highlight while nothing is hovered.
 
 Drag empty canvas to pan, scroll to zoom about the pointer, or double-click
@@ -261,7 +287,13 @@ collapse flags are saved under `moldloft.panes.v1`. At 960 px viewport width
 or less the panes become temporary drawers. They use the same editor DOM
 across resizes. The right pane appears when an item is selected.
 
+- **Index.** Use the section counts to jump to matching tickets, on-graph
+  notes or references. Ticket counts exclude parents shown solely for
+  context. Each sticky group header shows done tickets over all tickets in
+  that group, independent of filters and folds. Closed tickets stay in the
+  denominator.
 - **Ticket row.** The ID and status sit to the left of a three-line title.
+  They move above the title when the pane narrows to 220 px or less.
 - **Note row.** The first line contains the ID, state and kind. The title
   takes up to two lines. Selected ticket and note titles expand in full.
 - **List view.** The table puts ID and title in the first column, followed by
@@ -284,7 +316,10 @@ across resizes. The right pane appears when an item is selected.
 
 ## Markdown preview and saving
 
-An item opens for reading. **编辑** creates the form on demand, including
+An item opens for reading. The title panel shows the item kind and version.
+Shortcuts above the text jump directly to relevant sections such as
+subtasks, dependencies, incoming links and code anchors. Long note summaries
+follow these shortcuts. **编辑** creates the form on demand, including
 relation pickers and management actions. **保存并阅读** waits for a successful
 save before restoring the reading position. Input reviews remain available
 while reading. The proposal inspector presents the brief and rationale

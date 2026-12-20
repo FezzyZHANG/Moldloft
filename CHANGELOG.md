@@ -10,7 +10,14 @@
   Narrow screens use drawers. Items open for reading with editing one
   action away. Parallax and animated perspective changes follow the OS
   reduced-motion setting by default. The workbench switch can override it
-  locally or return to following the system.
+  locally or return to following the system. The graph's grid, registration
+  marks and card backs now share a pointer-driven projection. Text and
+  interactive targets stay aligned.
+- The index shows group completion and filtered section counts. The
+  inspector links straight to subtasks, dependencies and incoming links.
+- **交互音效** adds local synthesized sounds for hover, selection, view
+  changes and confirmed actions. The independent volume control starts at
+  −12 dB and includes a preview and mute switch.
 - The MCP proposal tool asks the agent for a short diff brief in the
   existing summary and rationale. Anchor checks still include bounded
   drift details.
