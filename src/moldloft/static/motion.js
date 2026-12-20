@@ -2,9 +2,12 @@ import {byId} from './ui.js';
 
 const key = 'moldloft.motion.v1';
 
-export function motionOn(storage) {
-  try { return (storage ?? globalThis.localStorage).getItem(key) !== 'off'; }
-  catch { return true; }
+function readPreference() {
+  try {
+    const value = localStorage.getItem(key);
+    if (value === 'on' || value === 'off') return value;
+  } catch { /* Fall back to the system setting. */ }
+  return null;
 }
 
 // The preference covers nonessential motion only. Camera gestures and
@@ -14,21 +17,35 @@ export class Motion {
     this.atlas = atlas;
     this.canvas = canvas;
     this.checkbox = byId('motion-toggle');
+    this.reset = byId('motion-reset');
     this.reduce = matchMedia('(prefers-reduced-motion: reduce)');
-    this.preferred = motionOn();
+    this.preferred = readPreference();
     this.reduce.onchange = () => this.update();
-    this.checkbox.onchange = () => {
-      this.preferred = this.checkbox.checked;
-      try { localStorage.setItem(key,this.preferred ? 'on' : 'off'); } catch {}
-      this.update();
+    this.checkbox.onchange = () => this.set(this.checkbox.checked ? 'on' : 'off');
+    this.reset.onclick = event => {
+      event.stopPropagation();
+      this.checkbox.focus();
+      this.set(null);
     };
     this.update();
   }
 
+  set(preference) {
+    this.preferred = preference;
+    try {
+      if (preference === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, preference);
+    } catch { /* The current tab still honors the choice. */ }
+    this.update();
+  }
+
   update() {
-    const enabled = this.preferred && !this.reduce.matches;
-    this.checkbox.disabled = this.reduce.matches;
-    byId('motion-hint').hidden = !this.reduce.matches;
+    const automatic = this.preferred === null;
+    const enabled = automatic ? !this.reduce.matches : this.preferred === 'on';
+    this.reset.hidden = automatic;
+    byId('motion-status').textContent = automatic
+      ? (enabled ? '跟随系统 · 已开启' : '系统偏好减少动态效果，可手动开启')
+      : (enabled ? '已手动开启' : '已手动关闭');
     this.checkbox.checked = enabled;
     document.documentElement.dataset.motion = enabled ? 'on' : 'off';
     this.canvas.setMotionEnabled(enabled);

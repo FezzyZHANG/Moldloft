@@ -34,9 +34,11 @@ Note bodies, code excerpts and pending proposals stay out of the excerpt.
 Only **复制摘录** requests a clipboard write. Closing discards the text.
 
 **实时动效** in settings controls the optional [pointer response](src/moldloft/static/parallax.js)
-and graph transitions. The local preference (`moldloft.motion.v1`) is independent
-of the theme. The OS reduced-motion setting takes precedence. Direct input,
-including dragging and zooming, remains available with motion disabled.
+and graph transitions. By default the switch follows the system reduced-motion
+preference. Switching it on or off saves an independent choice for this browser
+(`moldloft.motion.v1`). **恢复跟随系统** removes the override and immediately
+uses the current system preference. Dragging and zooming remain available
+with motion disabled.
 
 ## Perspectives
 
@@ -103,7 +105,8 @@ by stable item ID between fitted cameras, while route layers fade. The canvas
 caches up to eight layouts in memory and reads fresh item metadata on every
 paint. A direct transition lasts 200 ms. A knowledge/engineering switch
 uses two 150 ms legs, with the target layout requested alongside the full
-layout. Reduced motion skips the intermediate scene and animations.
+layout. With workbench motion off, the canvas skips the intermediate scene
+and animations.
 
 The ELK worker starts on the first layout cache miss. After the first graph
 paint, the canvas prepares other primary views during idle

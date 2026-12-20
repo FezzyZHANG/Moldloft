@@ -116,7 +116,8 @@
 }
 .menu-panel > button small { color: var(--ink2); font-family: var(--mono); }
 #motion-toggle { cursor:pointer; width:17px; height:17px; }
-#motion-hint { padding: 0 8px 6px; }
+#motion-hint { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 8px 6px; }
+#motion-reset { font-size:inherit; }
 #settings-menu .menu-panel { min-width: 248px; }
 #theme-select { font-size: 12px; }
 .connection { display:flex; margin: 8px; }
@@ -275,6 +276,4 @@
   #canvas-frame:has(+ #canvas-tools #local[data-active]) { --canvas-bottom:110px; }
   .perspectives button { min-width:40px; padding-inline:5px; }
 }
-@media (prefers-reduced-motion:reduce) {
-  .splitter { transition:none; }
-}
+html:not([data-motion="on"]) .splitter { transition:none; }

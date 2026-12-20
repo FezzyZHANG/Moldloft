@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readMode} from '../src/moldloft/static/shell.js';
 import {columns} from '../src/moldloft/static/atlas.js';
-import {motionOn} from '../src/moldloft/static/motion.js';
+import {Motion} from '../src/moldloft/static/motion.js';
 import {followPointer} from '../src/moldloft/static/parallax.js';
 
 test('a new visit opens the panorama, legacy deep links open the graph', () => {
@@ -25,9 +25,62 @@ test('atlas distinguishes closed work, does not reclassify notes and bounds dens
   assert.ok(dense.cells.length * dense.step >= 2049);
 });
 
-test('motion is an independent optional local preference', () => {
-  assert.equal(motionOn({getItem: key => key === 'moldloft.motion.v1' ? 'off' : null}), false);
-  assert.equal(motionOn({getItem() { throw Error('storage disabled'); }}), true);
+test('motion follows the system by default and a reversible local override takes precedence', t => {
+  const checkbox = {focus() {}}, reset = {}, hint = {}, system = {matches: true};
+  const controls = {'motion-toggle': checkbox, 'motion-reset': reset, 'motion-status': hint};
+  const saved = new Map(), dataset = {};
+  const browser = {
+    document: {getElementById: id => controls[id], documentElement: {dataset}},
+    matchMedia: () => system,
+    localStorage: {
+      getItem: key => saved.get(key),
+      setItem: (key, value) => saved.set(key, value),
+      removeItem: key => saved.delete(key),
+    },
+  };
+  for (const [name, value] of Object.entries(browser)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, {value, configurable: true});
+    t.after(() => original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]);
+  }
+  const canvas = {setMotionEnabled(on) { this.enabled = on; }};
+  function check(enabled, automatic) {
+    assert.ok(!checkbox.disabled);
+    assert.equal(checkbox.checked, enabled);
+    assert.equal(canvas.enabled, enabled);
+    assert.equal(dataset.motion, enabled ? 'on' : 'off');
+    assert.equal(reset.hidden, automatic);
+  }
+  new Motion({}, canvas);
+  check(false, true);
+  checkbox.checked = true;
+  checkbox.onchange();
+  check(true, false);
+  assert.equal(saved.get('moldloft.motion.v1'), 'on');
+  new Motion({}, canvas);
+  check(true, false);
+  reset.onclick({stopPropagation() {}});
+  check(false, true);
+  assert.equal(saved.size, 0);
+  system.matches = false;
+  system.onchange();
+  check(true, true);
+  checkbox.checked = false;
+  checkbox.onchange();
+  new Motion({}, canvas);
+  check(false, false);
+  system.matches = true;
+  system.onchange();
+  system.matches = false;
+  system.onchange();
+  check(false, false);
+  localStorage.getItem = localStorage.setItem = () => { throw Error('storage disabled'); };
+  system.matches = true;
+  new Motion({}, canvas);
+  check(false, true);
+  checkbox.checked = true;
+  checkbox.onchange();
+  check(true, false);
 });
 
 test('the scene coalesces pointer input and has no callbacks or residual pose after disposal', t => {

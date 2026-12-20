@@ -58,8 +58,11 @@
         <div class="menu-panel">
           <h2>外观</h2>
           <label>主题<select id="theme-select" aria-label="界面主题"></select></label>
-          <label>实时动效<input type="checkbox" id="motion-toggle" role="switch"></label>
-          <p class="muted" id="motion-hint" hidden>已跟随系统减少动态效果</p>
+          <label>实时动效<input type="checkbox" id="motion-toggle" role="switch" aria-describedby="motion-status"></label>
+          <div id="motion-hint" class="muted">
+            <span id="motion-status" role="status"></span>
+            <button type="button" id="motion-reset" class="text-link" hidden>恢复跟随系统</button>
+          </div>
           <h2>当前图谱</h2>
           <button type="button" id="verify-graph">校验代码锚点 <span id="drift-count" class="badge drifted" hidden></span></button>
           <button type="button" id="new-graph">新建图谱</button>
