@@ -386,6 +386,29 @@ class ApplyCommandTests(CliCase):
         self.assertEqual(self.store.revision(), 1)
         self.assertEqual(read_archive_revisions(mirror), {"default": 99})
 
+    def test_bad_manifest_keeps_the_receipt_and_allows_retry_after_repair(self):
+        folder = self.root / "archive"
+        path = folder / "manifest.yaml"
+        export_workspace(self.store, folder)
+        for key in ("revision", "encoding"):
+            with self.subTest(key=key):
+                before = path.read_bytes()
+                data = yaml.safe_load(before)
+                data["graphs"][0]["revision"] = None
+                broken = yaml.safe_dump(data).encode() if key == "revision" else b"\xff"
+                path.write_bytes(broken)
+                revision = self.store.revision()
+                failed = self.apply(OPS, revision, key, "--mirror", folder, code=3)
+                self.assertEqual(failed["mirror"]["state"], "error")
+                self.assertTrue(failed["mirror"]["error"])
+                self.assertEqual(path.read_bytes(), broken)
+                self.assertEqual(self.store.revision(), revision + 1)
+                path.write_bytes(before)
+                retry = self.apply(OPS, revision, key, "--mirror", folder)
+                self.assertTrue(retry["replayed"])
+                self.assertEqual(original(retry), original(failed))
+                self.assertEqual(read_archive_revisions(folder), {"default": revision + 1})
+
     def test_first_cli_write_does_not_mask_an_archive_one_revision_ahead(self):
         folder = self.root / "archive"
         self.invoke("--db", self.root / "other.db", "--mirror", folder, "new", "Independent")

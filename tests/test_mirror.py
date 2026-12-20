@@ -67,6 +67,20 @@ class MirrorTests(StoreCase):
         self.assertEqual(MirrorManager(self.store, folder).sync(force=True)["state"], "error")
         self.assertEqual(doc.read_bytes(), b"independent copy")
 
+    def test_startup_rejects_invalid_revision_maps_without_republishing(self):
+        folder = self.root / "archive"
+        export_workspace(self.store, folder)
+        path = folder / "manifest.yaml"
+        data = yaml.safe_load(path.read_bytes())
+        graph, = data["graphs"]
+        for graphs in ([dict(graph, id=[])], [graph, graph], [dict(graph, revision=False)],
+                       [dict(graph, revision="0")], [dict(graph, revision=-1)]):
+            with self.subTest(graphs=graphs):
+                raw = yaml.safe_dump(dict(data, graphs=graphs)).encode()
+                path.write_bytes(raw)
+                self.assertEqual(MirrorManager(self.store, folder).start()["state"], "error")
+                self.assertEqual(path.read_bytes(), raw)
+
     def test_manifest_stays_readable_until_publication_and_failure_rolls_back_documents(self):
         folder = self.root / "shared"
         ticket = self.ticket("Before")

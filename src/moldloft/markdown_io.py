@@ -75,8 +75,12 @@ def _unescape(body):
     return body.replace("<!-- moldloft:cr -->", "\r").replace("<!-- moldloft:literal:", "<!-- moldloft:")
 
 
-def _manifest(text):
-    manifest = _load(text)
+def _manifest(raw: bytes):
+    try:
+        manifest = _load(raw.decode("utf-8"))
+    except (ValueError, OverflowError) as exc:
+        # Decoding and YAML scalar conversion can fail outside yaml.YAMLError.
+        raise DomainError(f"Invalid manifest.yaml: {exc}") from exc
     _keys(manifest, ("format_version", "graphs"), ("sequences", "min_writer_version"))
     version = manifest["format_version"]
     if type(version) is not int or not 1 <= version <= FORMAT_VERSION:
@@ -215,16 +219,25 @@ def _integer(value, minimum):
         raise DomainError(f"Expected an integer of at least {minimum}")
 
 
-def _graph_dirs(root, graphs):
-    # Keep portable IDs readable, including when the archive moves to a case-insensitive filesystem.
+def _revisions(graphs):
+    """Validate the same IDs and counters for mirror checks and archive imports."""
     if not isinstance(graphs, list):
         raise DomainError("Expected workspace graphs")
-    folders, used = {}, set()
+    revisions = {}
     for graph in graphs:
         _keys(graph, _GRAPH)
         key = graph["id"]
-        if not isinstance(key, str) or not key.strip() or key in folders:
+        if not isinstance(key, str) or not key.strip() or key in revisions:
             raise DomainError("Invalid or duplicate graph ID")
+        _integer(graph["revision"], 0)
+        revisions[key] = graph["revision"]
+    return revisions
+
+
+def _graph_dirs(root, graphs):
+    # Keep portable IDs readable, including when the archive moves to a case-insensitive filesystem.
+    folders, used = {}, set()
+    for key in _revisions(graphs):
         name = key
         if (re.search(r'[<>:"/\\|?*\x00-\x1f]', key) or key.endswith((".", " ")) or key.startswith("~")
                 or PureWindowsPath(key).is_reserved() or len(key.encode()) > 180 or key.casefold() in used):
@@ -253,24 +266,14 @@ def read_archive_revisions(root: Path | str) -> dict[str, int] | None:
     manifest = _safe(root, root / "manifest.yaml")
     if not manifest.is_file():
         return None
-    return _revisions(_manifest(manifest.read_bytes().decode("utf-8")))
-
-
-def _revisions(manifest):
-    if not isinstance(manifest["graphs"], list):
-        raise DomainError("Expected workspace graphs")
-    revisions = {}
-    for graph in manifest["graphs"]:
-        _keys(graph, _GRAPH)
-        revisions[graph["id"]] = graph["revision"]
-    return revisions
+    return _revisions(_manifest(manifest.read_bytes())["graphs"])
 
 
 def protect_mirror(root: Path, expected: dict[str, int]) -> None:
     """Protect an early format-2 mirror even when start() skips a full export."""
     path = _safe(root, root / "manifest.yaml")
     original = path.read_bytes()
-    manifest = _manifest(original.decode("utf-8"))
+    manifest = _manifest(original)
     if manifest["format_version"] < 2 or "min_writer_version" in manifest:
         return
     # Equal revision counters need not imply identical data. Do not republish
@@ -278,7 +281,7 @@ def protect_mirror(root: Path, expected: dict[str, int]) -> None:
     with tempfile.TemporaryDirectory(dir=root) as temp:
         staged = Path(temp) / "manifest.yaml"
         staged.write_bytes(_yaml(dict(manifest, min_writer_version=FORMAT_VERSION)).encode("utf-8"))
-        if _revisions(manifest) != expected or path.read_bytes() != original:
+        if _revisions(manifest["graphs"]) != expected or path.read_bytes() != original:
             raise MirrorDivergenceError("Archive changed while protecting the mirror")
         staged.replace(path)
 
@@ -325,7 +328,7 @@ def _archive_changes(root, files):
     manifest = root / "manifest.yaml"
     previous = []
     if _safe(root, manifest).exists():
-        old = _manifest(manifest.read_bytes().decode("utf-8"))
+        old = _manifest(manifest.read_bytes())
         previous = list(_graph_dirs(root, old["graphs"]).values())
     stale = set()
     for folder in previous:
@@ -582,7 +585,7 @@ def _read_workspace(root):
             raise DomainError(f"Expected a list in {name}.yaml")
         return data
 
-    manifest = _manifest(read(root / "manifest.yaml"))
+    manifest = _manifest(_safe(root, root / "manifest.yaml").read_bytes())
     sequences = manifest.get("sequences", {})
     _keys(sequences, (), ("tickets", "anchors"))
     tables = defaultdict(list)
@@ -590,7 +593,6 @@ def _read_workspace(root):
     for graph in manifest["graphs"]:
         key = graph["id"]
         folder = folders[key]
-        _integer(graph["revision"], 0)
         _text_fields(graph, ("name", *_DATES))
         if not graph["name"].strip():
             raise DomainError("Graph name is required")
