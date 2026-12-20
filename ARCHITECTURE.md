@@ -183,19 +183,28 @@ SQLite-authoritative `MirrorManager` enabled explicitly via `--mirror DIR` or
 `MOLDLOFT_MIRROR`: CLI and stdio MCP commands flush synchronously after each
 committed write, while `serve` coalesces rapid edits on a background thread,
 flushes on shutdown, streams mirror state over `/api/graphs/{graph_id}/events`
-and exposes `GET /api/mirror` plus `POST /api/mirror/sync`. Automatic mirroring
-checks `manifest.yaml` before publishing and refuses to silently overwrite an
-archive that is ahead of or diverged from the live database. Status reads and
-pre-write checks recognize another process's completed export by comparing the
-changed revision map and generated files against a single SQLite snapshot.
-Checks run outside the write transaction. A CLI retry also checks the files
-before trusting a mirror already at the target revisions. An export reads
-one SQLite snapshot and replaces the old manifest in one final rename.
+and exposes `GET /api/mirror` plus `POST /api/mirror/sync`.
+
+`archive_lock.py` serializes local publishers by destination. It uses an
+exclusive, temporary file on Windows and a directory lock on Unix. A writer
+takes the lock before reading one SQLite snapshot and keeps it through the
+last manifest rename and checkpoint update. A waiting writer takes a fresh
+snapshot when it gets the lock. Graph commits finish before publication.
+
+Automatic sync checks the paths and bytes of all managed records, including
+proposals that can change without a new graph revision. New mirrors start
+empty or with a copy of the database's initial snapshot. The first CLI edit
+saves the pre-edit digest in the same transaction if needed. Later publishes
+remember the last successful digest per directory. A different archive
+requires explicit recovery even after restart or retry. A full manual export
+also updates the checkpoint for an already tracked directory.
+
+An explicit mirror status request checks the content, while event polling
+checks for changed revisions before comparing files. A safe retry repairs
+empty directories and their Git markers even when no document changed.
 The root key `min_writer_version: 2` makes version 1 writers fail their key
-check before pruning files. Startup also protects existing format 2 mirrors
-whose revisions match the database without rewriting their documents.
-For example, the
-default graph can produce these files.
+check before pruning files. Startup adds the key to an otherwise identical
+early format 2 mirror. The default graph can produce these files.
 
 ```text
 manifest.yaml                      # format version 2, graphs, ID sequences

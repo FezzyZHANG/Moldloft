@@ -1,20 +1,26 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
+from threading import Event
 import time
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 import yaml
 
+from moldloft import archive_lock
 from moldloft.__main__ import main
 from moldloft.app import _events, create_app
 from moldloft.config import resolve_mirror_path
-from moldloft.markdown_io import MirrorDivergenceError, export_workspace, read_archive_revisions
+from moldloft.markdown_io import MirrorDivergenceError, export_workspace, import_workspace, read_archive_revisions
 from moldloft.mirror import MirrorManager
+from moldloft.store import Store
 from tests import StoreCase
 
 
@@ -58,10 +64,14 @@ class MirrorTests(StoreCase):
         doc = folder / "graphs/default/notes/n-result.md"
         manifest.pop("min_writer_version")
         path.write_bytes(yaml.safe_dump(manifest).encode())
-        doc.write_bytes(b"independent copy")
         self.assertEqual(MirrorManager(self.store, folder).start()["state"], "synced")
-        self.assertEqual(doc.read_bytes(), b"independent copy")
         self.assertEqual(yaml.safe_load(path.read_bytes())["min_writer_version"], 2)
+        path.write_bytes(yaml.safe_dump(manifest).encode())
+        original = path.read_bytes()
+        doc.write_bytes(b"independent copy")
+        self.assertEqual(MirrorManager(self.store, folder).start()["state"], "diverged")
+        self.assertEqual(doc.read_bytes(), b"independent copy")
+        self.assertEqual(path.read_bytes(), original)
         manifest["min_writer_version"] = 3
         path.write_bytes(yaml.safe_dump(manifest).encode())
         self.assertEqual(MirrorManager(self.store, folder).sync(force=True)["state"], "error")
@@ -104,6 +114,58 @@ class MirrorTests(StoreCase):
         self.assertEqual((manifest.read_bytes(), doc.read_bytes()), previous)
         export_workspace(self.store, folder)
         self.assertEqual(read_archive_revisions(folder), {"default": 2})
+
+    def test_publication_lock_is_cross_process_and_released_even_after_abrupt_exit(self):
+        folder = self.root / "archive"
+        folder.mkdir()
+        program = """
+import os, sys
+from pathlib import Path
+from moldloft.archive_lock import publication_lock
+try:
+    with publication_lock(Path(sys.argv[1]), timeout=0):
+        os._exit(0)
+except TimeoutError:
+    sys.exit(2)
+"""
+        def peer():
+            env = dict(os.environ, PYTHONPATH=str(Path(archive_lock.__file__).resolve().parents[1]))
+            return subprocess.run([sys.executable, "-B", "-c", program, str(folder)], env=env, timeout=10).returncode
+
+        with archive_lock.publication_lock(folder):
+            self.assertEqual(peer(), 2)
+        self.assertEqual(peer(), 0)
+        with archive_lock.publication_lock(folder, timeout=0):
+            pass
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_waiting_publisher_reads_latest_snapshot_after_getting_the_lock(self):
+        folder = self.root / "archive"
+        mirror = self.store.attach_mirror(MirrorManager(self.store, folder))
+        mirror.start()
+        peer = Store(self.store.db_path)
+        waiting = Event()
+        acquire = archive_lock._try_lock
+
+        def observe(root):
+            fd = acquire(root)
+            if fd is None:
+                waiting.set()
+            return fd
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with archive_lock.publication_lock(folder), patch.object(archive_lock, "_try_lock", observe):
+                future = pool.submit(self.ticket, "First")
+                self.assertTrue(waiting.wait(timeout=3))
+                self.assertFalse(future.done())
+                self.assertEqual(peer.revision(), 1)  # The SQLite writer lock was already released.
+                peer.mutate([dict(op="ticket_create", temp_id="new:second", fields=dict(title="Second"))])
+                self.assertEqual(read_archive_revisions(folder), {"default": 0})
+            future.result(timeout=5)
+        self.assertEqual(read_archive_revisions(folder), {"default": 2})
+        restored = self.root / "restored.db"
+        import_workspace(restored, folder)
+        self.assertEqual(Store(restored).snapshot(), peer.snapshot())
 
     def test_incremental_publish_skips_unchanged_files(self):
         first = self.ticket("Stable ticket")
@@ -222,6 +284,51 @@ class MirrorTests(StoreCase):
         self.assertIn("Other branch", doc.read_text(encoding="utf-8"))
         self.assertEqual(mirror.sync(force=True)["state"], "synced")
         self.assertIn("My branch", doc.read_text(encoding="utf-8"))
+
+    def test_cold_start_and_later_edits_do_not_adopt_an_independent_archive(self):
+        folder = self.root / "mirror"
+        self.ticket("Local")
+        other = Store(self.root / "peer.db")
+        other.mutate([dict(op="ticket_create", temp_id="new:one", fields=dict(title="Independent"))])
+        export_workspace(other, folder)
+        before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        mirror = self.store.attach_mirror(MirrorManager(self.store, folder))
+        self.assertEqual(mirror.start()["state"], "diverged")
+        with redirect_stderr(io.StringIO()):
+            self.ticket("Second edit")
+        self.assertEqual(self.store.revision(), 2)
+        self.assertEqual(mirror.status()["state"], "diverged")
+        self.assertEqual(MirrorManager(self.store, folder).start()["state"], "diverged")
+        self.assertEqual({p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}, before)
+
+    def test_explicit_full_export_updates_a_tracked_mirror(self):
+        folder = self.root / "shared"
+        mirror = self.store.attach_mirror(MirrorManager(self.store, folder))
+        mirror.start()
+        peer = Store(self.store.db_path)
+        peer.mutate([dict(op="ticket_create", temp_id="new:one", fields=dict(title="Unmirrored"))])
+        export_workspace(peer, folder)
+        self.ticket("Workbench")
+        self.assertEqual(mirror.status()["state"], "synced")
+        self.assertEqual(read_archive_revisions(folder), {"default": 2})
+
+    def test_same_revision_checkout_swap_is_detected_on_the_next_write(self):
+        folder = self.root / "shared"
+        mirror = self.store.attach_mirror(MirrorManager(self.store, folder))
+        mirror.start()
+        self.ticket("Local")
+        doc = folder / "graphs/default/tickets/0001.md"
+        doc.write_bytes(doc.read_bytes().replace(b"Local", b"From another checkout"))
+        before = doc.read_bytes()
+        self.assertEqual(mirror.status()["state"], "diverged")
+        with redirect_stderr(io.StringIO()):
+            self.ticket("Another edit")
+        self.assertEqual(mirror.status()["state"], "diverged")
+        self.assertEqual(doc.read_bytes(), before)
+        self.assertEqual(mirror.sync(force=True)["state"], "synced")
+        self.assertIn(b"Local", doc.read_bytes())
+        self.ticket("After explicit recovery")
+        self.assertEqual(mirror.status()["state"], "synced")
 
     def test_cli_mirror_write_through_without_manual_export(self):
         self.checkout()

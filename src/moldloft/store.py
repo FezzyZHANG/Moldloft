@@ -250,9 +250,9 @@ class Store:
             for event in self._listeners:
                 event.set()
 
-    def mirror_status(self):
+    def mirror_status(self, *, verify=False):
         if self.mirror is not None:
-            return self.mirror.status()
+            return self.mirror.status(verify=verify)
         return dict(enabled=False, state="disabled", directory=None, revisions={}, error="")
 
     @contextmanager
@@ -275,15 +275,14 @@ class Store:
 
     @contextmanager
     def _write(self):
-        if self.mirror is not None:
-            # A CLI export can advance the shared baseline between workbench edits.
-            # Check it before changing the revision, outside the SQLite writer lock.
-            self.mirror.observe_publication()
+        initial = self.mirror.before_write() if self.mirror is not None else None
         committed = False
         with closing(connect(self.db_path)) as conn:
             try:
                 with write_tx(conn):
                     yield conn
+                    if initial and conn.total_changes:
+                        conn.execute("INSERT OR IGNORE INTO mirror_checkpoints(directory, digest) VALUES (?, ?)", initial)
             except sqlite3.IntegrityError as exc:
                 raise DomainError(f"Conflicting graph data: {exc}", 409) from exc
             committed = bool(conn.total_changes)
@@ -314,7 +313,7 @@ class Store:
                 signature.update(row["id"].encode())
             state = dict(revision=revision, pending_sig=signature.hexdigest())
         if self.mirror is not None:
-            state["mirror"] = self.mirror.status()
+            state["mirror"] = self.mirror.status(verify=False)
         return state
 
     def get_graph(self, graph_id):

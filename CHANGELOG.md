@@ -4,6 +4,9 @@
 
 - Empty, ticket-only and note-only graphs now survive a Git checkout.
   Exports keep the required empty directories with zero-byte `.gitkeep` files.
+- Local publishers serialize by directory before reading a snapshot. Mirror
+  checkpoints protect independent histories across CLI restarts, even at the
+  same graph revision. Retries also repair missing empty directories.
 - A running workbench now follows CLI exports to the same mirror. A later
   save no longer reports a false divergence. Independent archives that reach
   the same revision during a write or retry keep their contents. An invalid

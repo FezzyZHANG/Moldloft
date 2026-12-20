@@ -17,7 +17,7 @@ from moldloft.__main__ import main
 from moldloft.app import create_app
 from moldloft.db import connect, utc_now
 from moldloft.errors import DomainError
-from moldloft.markdown_io import export_workspace, read_archive_revisions
+from moldloft.markdown_io import export_workspace, import_workspace, read_archive_revisions
 from moldloft.store import Store
 from tests import StoreCase
 
@@ -419,7 +419,37 @@ class ApplyCommandTests(CliCase):
         again = self.apply(OPS, 0, "caught-up", "--mirror", folder, code=3)
         self.assertTrue(again["replayed"])
         self.assertEqual(again["mirror"]["state"], "diverged")
+        later = self.apply(OPS, 1, "new-request", "--mirror", folder, code=3)
+        self.assertEqual(later["revision"], 2)
+        delayed = self.apply(OPS, 0, "caught-up", "--mirror", folder, code=3)
+        self.assertTrue(delayed["replayed"])
+        self.assertEqual(delayed["mirror"]["state"], "diverged")
         self.assertEqual({p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}, before)
+
+    def test_retry_keeps_a_pending_proposal_at_the_same_revision(self):
+        folder = self.root / "archive"
+        self.apply(OPS, 0, "primary", "--mirror", folder)
+        p = self.store.submit_proposal([dict(op="ticket_update", ticket_id=1, fields=dict(title="Later"))],
+                                       base_revision=1, summary="Pending", rationale="Check")
+        again = self.apply(OPS, 0, "primary", "--mirror", folder)
+        self.assertTrue(again["replayed"])
+        self.assertEqual(again["mirror"]["state"], "synced")
+        self.assertEqual(self.store.revision(), 1)
+        self.assertIn(p["id"], (folder / "graphs/default/proposals.yaml").read_text(encoding="utf-8"))
+
+    def test_retry_repairs_directories_omitted_by_an_older_git_checkout(self):
+        folder = self.root / "archive"
+        self.apply(OPS, 0, "primary", "--mirror", folder)
+        notes = folder / "graphs/default/notes"
+        (notes / ".gitkeep").unlink()
+        notes.rmdir()
+        retried = self.apply(OPS, 0, "primary", "--mirror", folder)
+        self.assertTrue(retried["replayed"])
+        self.assertEqual(retried["mirror"]["state"], "synced")
+        self.assertEqual((notes / ".gitkeep").read_bytes(), b"")
+        restored = self.root / "restored.db"
+        import_workspace(restored, folder)
+        self.assertEqual(Store(restored).snapshot(), self.store.snapshot())
 
     def test_export_and_restore_keep_the_record_and_deduplication(self):
         first = self.apply(OPS, 0, "archived")

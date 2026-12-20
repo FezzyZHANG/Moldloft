@@ -253,7 +253,7 @@ def _apply(store, graph, args):
                                 request_id=args.request_id, summary=args.summary)
     if receipt["replayed"] and store.mirror is not None:
         # A retry after a failed archive publish republishes without writing the graph again.
-        store.mirror.sync(replay=True)
+        store.mirror.sync()
     receipt["mirror"] = store.mirror_status()
     if args.json:
         _print(receipt)

@@ -6,14 +6,7 @@ import sys
 from threading import Event, Lock, Thread
 
 from .errors import DomainError
-from .markdown_io import (
-    MirrorDivergenceError,
-    check_mirror_divergence,
-    export_workspace,
-    matching_mirror_revisions,
-    protect_mirror,
-    read_archive_revisions,
-)
+from .markdown_io import MirrorDivergenceError, initial_checkpoint, matching_mirror_revisions, publish_mirror
 
 
 class MirrorManager:
@@ -30,46 +23,54 @@ class MirrorManager:
         self._sync_lock = Lock()
         self._state = "idle"
         self._revisions: dict[str, int] = {}
-        self._last_revisions: dict[str, int] | None = None
         self._error = ""
         self._dirty = False
         self._wake = Event()
         self._stop = Event()
         self._thread: Thread | None = None
 
-    def _live_revisions(self) -> dict[str, int]:
-        return {g["id"]: g["revision"] for g in self.store.list_graphs()}
+    def before_write(self):
+        # The workbench normally has a checkpoint from start(). A fresh CLI
+        # process can be the first writer attached to an existing archive.
+        with self._state_lock:
+            if self._state == "synced":
+                return None
+        return initial_checkpoint(self.store, self.directory)
 
     def _diverged(self, exc):
         self._state = "diverged"
         self._revisions = dict(exc.details.get("archive_revisions") or {})
-        if self._last_revisions is None:
-            self._last_revisions = exc.details.get("live_revisions")
         self._error = exc.message
 
-    def observe_publication(self) -> None:
-        """Follow another process using the same database and mirror, without publishing."""
+    def observe_publication(self, *, verify) -> None:
+        """Follow another process without trusting its revision numbers alone."""
         with self._state_lock:
-            previous = self._last_revisions
-            state = self._state
-            if state not in ("idle", "synced", "syncing"):
+            if self._state != "synced":
                 return
+            previous = self._revisions
         try:
-            revisions = matching_mirror_revisions(self.store, self.directory, previous)
+            revisions = matching_mirror_revisions(self.store, self.directory, previous, verify=verify)
         except MirrorDivergenceError as exc:
             with self._state_lock:
-                if self._last_revisions is previous and self._state == state and state != "syncing":
+                if self._revisions is previous and self._state == "synced":
                     self._diverged(exc)
             return
-        except (DomainError, OSError, sqlite3.Error, UnicodeError):
-            # An unavailable mirror must not prevent a SQLite commit. Sync reports errors.
+        except TimeoutError:
+            return  # A peer is publishing. Keep the last complete snapshot.
+        except (DomainError, OSError, sqlite3.Error, UnicodeError) as exc:
+            with self._state_lock:
+                if self._revisions is previous and self._state == "synced":
+                    self._state, self._error = "error", str(exc)
             return
         with self._state_lock:
-            if revisions is not None and self._last_revisions is previous and self._state == state:
-                self._revisions = self._last_revisions = revisions
+            if revisions is not None and self._revisions is previous and self._state == "synced":
+                self._revisions = revisions
 
-    def status(self) -> dict:
-        self.observe_publication()
+    def status(self, *, verify=True) -> dict:
+        self.observe_publication(verify=verify)
+        return self._status()
+
+    def _status(self) -> dict:
         with self._state_lock:
             return dict(
                 enabled=True,
@@ -80,31 +81,13 @@ class MirrorManager:
             )
 
     def start(self) -> dict:
-        """Inspect initial archive state, sync if empty/behind, and start async worker if enabled."""
-        try:
-            live = self._live_revisions()
-            archive = check_mirror_divergence(self.directory, live)
-            if archive == live:
-                protect_mirror(self.directory, live)
-                with self._state_lock:
-                    self._state = "synced"
-                    self._revisions = dict(live)
-                    self._last_revisions = dict(live)
-                    self._error = ""
-            else:
-                self.sync(force=False)
-        except MirrorDivergenceError as exc:
-            with self._state_lock:
-                self._diverged(exc)
-        except (OSError, DomainError) as exc:
-            with self._state_lock:
-                self._state = "error"
-                self._error = str(exc)
+        """Verify or initialize the archive before starting the background writer."""
+        result = self.sync()
         if self.mode == "async" and self._thread is None:
             self._stop.clear()
             self._thread = Thread(target=self._run, name="moldloft-mirror", daemon=True)
             self._thread.start()
-        return self.status()
+        return result
 
     def close(self) -> None:
         """Stop the background worker and flush any pending mirror write before exit."""
@@ -136,36 +119,24 @@ class MirrorManager:
         self._wake.set()
         self.store.notify_listeners()
 
-    def sync(self, *, force: bool = False, replay: bool = False) -> dict:
-        """Synchronize the archive directory with live SQLite; never rolls back SQLite."""
+    def sync(self, *, force: bool = False) -> dict:
+        """Synchronize the archive directory with live SQLite. Never roll back SQLite."""
         with self._sync_lock:
-            with self._state_lock:
-                expected = None if force else (
-                    dict(self._last_revisions) if self._last_revisions is not None else None
-                )
             try:
-                export_workspace(
-                    self.store,
-                    self.directory,
-                    check_divergence=not force,
-                    expected_revisions=expected,
-                    replay=replay,
-                )
-                revisions = read_archive_revisions(self.directory) or self._live_revisions()
+                revisions = publish_mirror(self.store, self.directory, force=force)
                 with self._state_lock:
                     self._state = "synced"
-                    self._revisions = dict(revisions)
-                    self._last_revisions = dict(revisions)
+                    self._revisions = revisions
                     self._error = ""
             except MirrorDivergenceError as exc:
                 with self._state_lock:
                     self._diverged(exc)
-            except (OSError, DomainError) as exc:
+            except (OSError, DomainError, sqlite3.Error, UnicodeError) as exc:
                 with self._state_lock:
                     self._state = "error"
                     self._error = str(exc)
         self.store.notify_listeners()
-        return self.status()
+        return self._status()
 
     def _run(self) -> None:
         while not self._stop.is_set():

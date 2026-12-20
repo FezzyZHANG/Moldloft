@@ -272,11 +272,15 @@ an empty `.gitkeep` in each empty `tickets/` or `notes/` directory so a Git
 checkout retains the directories required for import. Publishing skips
 unchanged files and replaces `manifest.yaml` last. Pass `--mirror DIR` (or set
 `MOLDLOFT_MIRROR`) on `serve`, `mcp`, `new`, `done`, `edit`, `anchor`, `apply`
-or `graph new` to keep
-an archive directory updated automatically after committed writes while guarding
-against silently overwriting an archive whose manifest is ahead of or diverged
-from the live database. Import validates
-the archive and restores it in one transaction. On an occupied workspace,
+or `graph new` to update the archive after committed writes. Local writers
+publish one at a time. The database remembers the last verified contents of
+each mirror. Even if revision numbers agree, an unfamiliar archive is
+preserved and reported as `diverged`. Compare both copies before recovery.
+To keep the archive, import it into a separate database first. To publish
+the database over the archive, back up the directory and explicitly force
+sync in the workbench. Avoid switching Git branches during a publication.
+
+Import validates the archive and restores it in one transaction. On an occupied workspace,
 `import DIR --replace` replaces the entire target's graph data.
 
 **Before upgrading**, stop all processes sharing the database or mirror and

@@ -233,7 +233,7 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None,
 
     @app.get("/api/mirror")
     def mirror_status():
-        return state.store.mirror_status()
+        return state.store.mirror_status(verify=True)
 
     @app.post("/api/mirror/sync")
     def mirror_sync(body: MirrorSync = MirrorSync()):
