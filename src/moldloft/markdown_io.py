@@ -75,8 +75,12 @@ def _unescape(body):
     return body.replace("<!-- moldloft:cr -->", "\r").replace("<!-- moldloft:literal:", "<!-- moldloft:")
 
 
-def _manifest(text):
-    manifest = _load(text)
+def _manifest(raw: bytes):
+    try:
+        manifest = _load(raw.decode("utf-8"))
+    except (ValueError, OverflowError) as exc:
+        # Decoding and YAML scalar conversion can fail outside yaml.YAMLError.
+        raise DomainError(f"Invalid manifest.yaml: {exc}") from exc
     _keys(manifest, ("format_version", "graphs"), ("sequences", "min_writer_version"))
     version = manifest["format_version"]
     if type(version) is not int or not 1 <= version <= FORMAT_VERSION:
@@ -215,16 +219,25 @@ def _integer(value, minimum):
         raise DomainError(f"Expected an integer of at least {minimum}")
 
 
-def _graph_dirs(root, graphs):
-    # Keep portable IDs readable, including when the archive moves to a case-insensitive filesystem.
+def _revisions(graphs):
+    """Validate the same IDs and counters for mirror checks and archive imports."""
     if not isinstance(graphs, list):
         raise DomainError("Expected workspace graphs")
-    folders, used = {}, set()
+    revisions = {}
     for graph in graphs:
         _keys(graph, _GRAPH)
         key = graph["id"]
-        if not isinstance(key, str) or not key.strip() or key in folders:
+        if not isinstance(key, str) or not key.strip() or key in revisions:
             raise DomainError("Invalid or duplicate graph ID")
+        _integer(graph["revision"], 0)
+        revisions[key] = graph["revision"]
+    return revisions
+
+
+def _graph_dirs(root, graphs):
+    # Keep portable IDs readable, including when the archive moves to a case-insensitive filesystem.
+    folders, used = {}, set()
+    for key in _revisions(graphs):
         name = key
         if (re.search(r'[<>:"/\\|?*\x00-\x1f]', key) or key.endswith((".", " ")) or key.startswith("~")
                 or PureWindowsPath(key).is_reserved() or len(key.encode()) > 180 or key.casefold() in used):
@@ -253,24 +266,14 @@ def read_archive_revisions(root: Path | str) -> dict[str, int] | None:
     manifest = _safe(root, root / "manifest.yaml")
     if not manifest.is_file():
         return None
-    return _revisions(_manifest(manifest.read_bytes().decode("utf-8")))
-
-
-def _revisions(manifest):
-    if not isinstance(manifest["graphs"], list):
-        raise DomainError("Expected workspace graphs")
-    revisions = {}
-    for graph in manifest["graphs"]:
-        _keys(graph, _GRAPH)
-        revisions[graph["id"]] = graph["revision"]
-    return revisions
+    return _revisions(_manifest(manifest.read_bytes())["graphs"])
 
 
 def protect_mirror(root: Path, expected: dict[str, int]) -> None:
     """Protect an early format-2 mirror even when start() skips a full export."""
     path = _safe(root, root / "manifest.yaml")
     original = path.read_bytes()
-    manifest = _manifest(original.decode("utf-8"))
+    manifest = _manifest(original)
     if manifest["format_version"] < 2 or "min_writer_version" in manifest:
         return
     # Equal revision counters need not imply identical data. Do not republish
@@ -278,7 +281,7 @@ def protect_mirror(root: Path, expected: dict[str, int]) -> None:
     with tempfile.TemporaryDirectory(dir=root) as temp:
         staged = Path(temp) / "manifest.yaml"
         staged.write_bytes(_yaml(dict(manifest, min_writer_version=FORMAT_VERSION)).encode("utf-8"))
-        if _revisions(manifest) != expected or path.read_bytes() != original:
+        if _revisions(manifest["graphs"]) != expected or path.read_bytes() != original:
             raise MirrorDivergenceError("Archive changed while protecting the mirror")
         staged.replace(path)
 
@@ -320,13 +323,12 @@ def check_mirror_divergence(
     return archive_revisions
 
 
-def _publish(root, folders, files):
-    """Replace only changed archive-owned files, restoring previous bytes if publishing fails."""
-    root.mkdir(parents=True, exist_ok=True)
+def _archive_changes(root, files):
+    """Plan publication without creating, changing or deleting anything."""
     manifest = root / "manifest.yaml"
     previous = []
     if _safe(root, manifest).exists():
-        old = _manifest(manifest.read_bytes().decode("utf-8"))
+        old = _manifest(manifest.read_bytes())
         previous = list(_graph_dirs(root, old["graphs"]).values())
     stale = set()
     for folder in previous:
@@ -334,24 +336,44 @@ def _publish(root, folders, files):
             directory = _safe(root, folder / table)
             stale.update(p for p in directory.glob("*.md") if pattern.fullmatch(p.stem))
         stale.update(folder / name for name in ("edges.yaml", "anchors.yaml", "proposals.yaml"))
-    for folder in folders:
-        for table in ("tickets", "notes"):
-            _safe(root, folder / table).mkdir(parents=True, exist_ok=True)
     to_remove = sorted(stale - files.keys())
     encoded = {}
-    to_write = []
     for path, content in files.items():
         _safe(root, path)
         raw = content.encode("utf-8")
         if path.is_file() and path.read_bytes() == raw:
             continue
         encoded[path] = raw
-        to_write.append(path)
-    if to_remove or to_write:
+    return previous, to_remove, encoded
+
+
+def _publish(root, folders, files):
+    """Replace only changed archive-owned files, restoring previous bytes if publishing fails."""
+    root.mkdir(parents=True, exist_ok=True)
+    manifest = root / "manifest.yaml"
+    previous, to_remove, encoded = _archive_changes(root, files)
+    # Import requires both directories, but Git drops empty ones. Publish
+    # zero-byte markers with the documents and leave user content alone.
+    folders = set(folders)
+    populated = {path.parent for path in files if path.suffix == ".md"}
+    for folder in sorted(folders.union(previous)):
+        for table in ("tickets", "notes"):
+            directory = _safe(root, folder / table)
+            if folder in folders:
+                directory.mkdir(parents=True, exist_ok=True)
+            marker = directory / ".gitkeep"
+            if marker.is_symlink():
+                continue
+            if folder in folders and directory not in populated:
+                if not marker.exists():
+                    encoded[marker] = b""
+            elif marker.is_file() and marker.stat().st_size == 0:
+                to_remove.append(marker)
+    if to_remove or encoded:
         with tempfile.TemporaryDirectory(dir=root) as temp, ExitStack() as rollback:
             # Publish the manifest last in one rename. Moving it aside for a
             # backup would let concurrent readers mistake a live mirror for an empty one.
-            for index, path in enumerate([*to_remove, *to_write]):
+            for index, path in enumerate([*to_remove, *encoded]):
                 if path == manifest:
                     continue
                 _safe(root, path)
@@ -370,11 +392,69 @@ def _publish(root, folders, files):
                 staged.write_bytes(encoded[manifest])
                 staged.replace(_safe(root, manifest))
             rollback.pop_all()
-    for folder in set(previous) - set(folders):
+    for folder in set(previous) - folders:
         for directory in (folder / "tickets", folder / "notes", folder):
             if directory.is_dir() and not any(directory.iterdir()):
                 directory.rmdir()
-    return len(to_write), len(to_remove)
+    return len(encoded), len(to_remove)
+
+
+def _workspace_files(conn, root, graphs):
+    files = {}
+    sequences = dict(conn.execute("SELECT name, seq FROM sqlite_sequence ORDER BY name"))
+    folders = _graph_dirs(root, graphs)
+    for key, folder in folders.items():
+        snap = _snapshot(conn, key)
+        links = defaultdict(list)
+        for link in snap["note_links"]:
+            links[link["source_note_id"]].append(link)
+        for ticket in snap["tickets"]:
+            files[folder / "tickets" / f"{ticket['id']:04d}.md"] = _ticket_document(ticket, _DATES)
+        for note in snap["notes"]:
+            files[folder / "notes" / (note["id"] + ".md")] = _note_document(
+                note, links[note["id"]], (*_DATES, *NOTE_AUDIT))
+        files[folder / "edges.yaml"] = _yaml([[e[k] for k in (*EDGE_KEY, "seen_text") if k in e]
+                                              for e in snap["edges"]])
+        files[folder / "anchors.yaml"] = _yaml(snap["anchors"])
+        files[folder / "proposals.yaml"] = _yaml(_rows(
+            conn, "SELECT rowid, * FROM proposals WHERE graph_id=? ORDER BY id", key))
+    # v1 mirror writers check the set of keys but ignore format_version.
+    # This field makes them fail before replacing or pruning any files.
+    files[root / "manifest.yaml"] = _yaml(dict(format_version=FORMAT_VERSION,
+                                               min_writer_version=FORMAT_VERSION,
+                                               graphs=graphs, sequences=sequences))
+    return folders, files
+
+
+def _check_same_snapshot(root, files, live):
+    # Equal revision counters cannot distinguish independent histories on two branches.
+    _, removed, changed = _archive_changes(root, files)
+    if removed or changed:
+        raise MirrorDivergenceError(
+            "Archive mirror changed externally and differs from the database at the same revision.",
+            archive_revisions=live, live_revisions=live,
+        )
+
+
+def matching_mirror_revisions(store, root, previous):
+    """Check the initial CLI baseline or recognize another writer's completed export."""
+    with closing(connect(store.db_path)) as conn:
+        conn.execute("BEGIN")
+        graphs = _rows(conn, "SELECT * FROM graphs ORDER BY id")
+        live = {g["id"]: g["revision"] for g in graphs}
+        if previous is None:
+            # An archive one revision ahead can look current just after our first commit.
+            return check_mirror_divergence(root, live)
+        if live == previous or read_archive_revisions(root) != live:
+            return None
+        _, files = _workspace_files(conn, root, graphs)
+    try:
+        _check_same_snapshot(root, files, live)
+    except MirrorDivergenceError:
+        if read_archive_revisions(root) != live:
+            return None  # A later snapshot was published while we were comparing.
+        raise
+    return live
 
 
 def export_workspace(
@@ -384,40 +464,27 @@ def export_workspace(
     graph_id: str | None = None,
     check_divergence: bool = False,
     expected_revisions: dict[str, int] | None = None,
+    replay: bool = False,
 ) -> dict:
     root = Path(out_dir).resolve()
-    files = {}
     with closing(connect(store.db_path)) as conn:
         conn.execute("BEGIN")
         graphs = _rows(conn, "SELECT * FROM graphs WHERE ? IS NULL OR id=? ORDER BY id", graph_id, graph_id)
         if not graphs and graph_id is not None:
             raise DomainError("Graph not found", 404)
-        live_revisions = {g["id"]: g["revision"] for g in graphs}
-        if check_divergence:
-            check_mirror_divergence(root, live_revisions, expected_revisions=expected_revisions)
-        sequences = dict(conn.execute("SELECT name, seq FROM sqlite_sequence ORDER BY name"))
-        folders = _graph_dirs(root, graphs)
-        for key, folder in folders.items():
-            snap = _snapshot(conn, key)
-            links = defaultdict(list)
-            for link in snap["note_links"]:
-                links[link["source_note_id"]].append(link)
-            for ticket in snap["tickets"]:
-                files[folder / "tickets" / f"{ticket['id']:04d}.md"] = _ticket_document(ticket, _DATES)
-            for note in snap["notes"]:
-                files[folder / "notes" / (note["id"] + ".md")] = _note_document(
-                    note, links[note["id"]], (*_DATES, *NOTE_AUDIT))
-            files[folder / "edges.yaml"] = _yaml([[e[k] for k in (*EDGE_KEY, "seen_text") if k in e]
-                                                  for e in snap["edges"]])
-            files[folder / "anchors.yaml"] = _yaml(snap["anchors"])
-            files[folder / "proposals.yaml"] = _yaml(_rows(
-                conn, "SELECT rowid, * FROM proposals WHERE graph_id=? ORDER BY id", key))
-    # v1 mirror writers check the set of keys but ignore format_version.
-    # This field makes them fail before replacing or pruning any files.
-    files[root / "manifest.yaml"] = _yaml(dict(format_version=FORMAT_VERSION,
-                                               min_writer_version=FORMAT_VERSION,
-                                               graphs=graphs, sequences=sequences))
-    _publish(root, folders.values(), files)
+        folders, files = _workspace_files(conn, root, graphs)
+    # Rendering large histories takes time. Check the manifest just before publication.
+    live_revisions = {g["id"]: g["revision"] for g in graphs}
+    archive = None
+    if check_divergence:
+        archive = check_mirror_divergence(root, live_revisions, expected_revisions=expected_revisions)
+    # A replay made no local edit. An apparently current archive might still be
+    # the independent snapshot that blocked the original publication.
+    externally_changed = expected_revisions is not None and archive != expected_revisions
+    if archive == live_revisions and (externally_changed or replay):
+        _check_same_snapshot(root, files, live_revisions)
+    else:
+        _publish(root, folders.values(), files)
     return dict(graphs=len(graphs), directory=str(root))
 
 
@@ -518,7 +585,7 @@ def _read_workspace(root):
             raise DomainError(f"Expected a list in {name}.yaml")
         return data
 
-    manifest = _manifest(read(root / "manifest.yaml"))
+    manifest = _manifest(_safe(root, root / "manifest.yaml").read_bytes())
     sequences = manifest.get("sequences", {})
     _keys(sequences, (), ("tickets", "anchors"))
     tables = defaultdict(list)
@@ -526,7 +593,6 @@ def _read_workspace(root):
     for graph in manifest["graphs"]:
         key = graph["id"]
         folder = folders[key]
-        _integer(graph["revision"], 0)
         _text_fields(graph, ("name", *_DATES))
         if not graph["name"].strip():
             raise DomainError("Graph name is required")

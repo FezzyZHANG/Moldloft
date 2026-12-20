@@ -67,6 +67,20 @@ class MirrorTests(StoreCase):
         self.assertEqual(MirrorManager(self.store, folder).sync(force=True)["state"], "error")
         self.assertEqual(doc.read_bytes(), b"independent copy")
 
+    def test_startup_rejects_invalid_revision_maps_without_republishing(self):
+        folder = self.root / "archive"
+        export_workspace(self.store, folder)
+        path = folder / "manifest.yaml"
+        data = yaml.safe_load(path.read_bytes())
+        graph, = data["graphs"]
+        for graphs in ([dict(graph, id=[])], [graph, graph], [dict(graph, revision=False)],
+                       [dict(graph, revision="0")], [dict(graph, revision=-1)]):
+            with self.subTest(graphs=graphs):
+                raw = yaml.safe_dump(dict(data, graphs=graphs)).encode()
+                path.write_bytes(raw)
+                self.assertEqual(MirrorManager(self.store, folder).start()["state"], "error")
+                self.assertEqual(path.read_bytes(), raw)
+
     def test_manifest_stays_readable_until_publication_and_failure_rolls_back_documents(self):
         folder = self.root / "shared"
         ticket = self.ticket("Before")
@@ -159,6 +173,55 @@ class MirrorTests(StoreCase):
         st = mirror.sync(force=False)
         self.assertEqual(st["state"], "diverged")
         self.assertEqual(read_archive_revisions(mirror_dir), {"default": 1})
+
+    def test_workbench_follows_cli_publications_even_without_an_intervening_read(self):
+        folder = self.root / "shared"
+        args = ["--db", str(self.store.db_path), "--mirror", str(folder)]
+        app = create_app(self.store.db_path, repos={}, mirror_dir=folder)
+        with TestClient(app, base_url="http://localhost:8787") as client, redirect_stdout(io.StringIO()):
+            self.assertEqual(main([*args, "new", "First CLI ticket"]), 0)
+            self.assertEqual(client.get("/api/mirror").json()["revisions"], {"default": 1})
+            self.assertEqual(main([*args, "new", "Second CLI ticket"]), 0)
+            event = app.state.store.event_state("default")
+            self.assertEqual(event["mirror"]["revisions"], {"default": 2})
+            self.assertEqual(main([*args, "done", "1"]), 0)
+            # No SSE poll or status request before the next workbench write.
+            result = client.post("/api/graphs/default/tickets", json={"fields": {"title": "Workbench"}})
+            self.assertEqual(result.status_code, 200)
+        self.assertEqual(read_archive_revisions(folder), {"default": 4})
+        self.assertIn("status: done", (folder / "graphs/default/tickets/0001.md").read_text(encoding="utf-8"))
+        self.assertIn("Workbench", (folder / "graphs/default/tickets/0003.md").read_text(encoding="utf-8"))
+
+    def test_external_archive_with_matching_revision_but_different_content_is_not_a_peer(self):
+        folder = self.root / "shared"
+        mirror = self.store.attach_mirror(MirrorManager(self.store, folder))
+        mirror.start()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--db", str(self.store.db_path), "--mirror", str(folder), "new", "CLI"]), 0)
+        path = folder / "graphs/default/tickets/0001.md"
+        path.write_bytes(b"Independent archive")
+        self.assertEqual(mirror.status()["state"], "diverged")
+        self.assertEqual(mirror.sync()["state"], "diverged")
+        with redirect_stderr(io.StringIO()):
+            self.ticket("Workbench")
+        self.assertEqual(mirror.status()["state"], "diverged")
+        self.assertEqual(path.read_bytes(), b"Independent archive")
+        self.assertEqual(read_archive_revisions(folder), {"default": 1})
+
+    def test_workbench_catching_up_to_a_different_branch_does_not_replace_it(self):
+        folder = self.root / "shared"
+        mirror = self.store.attach_mirror(MirrorManager(self.store, folder))
+        mirror.start()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--db", str(self.root / "other.db"), "--mirror", str(folder),
+                                   "new", "Other branch"]), 0)
+        with redirect_stderr(io.StringIO()):
+            self.ticket("My branch")
+        self.assertEqual(mirror.status()["state"], "diverged")
+        doc = folder / "graphs/default/tickets/0001.md"
+        self.assertIn("Other branch", doc.read_text(encoding="utf-8"))
+        self.assertEqual(mirror.sync(force=True)["state"], "synced")
+        self.assertIn("My branch", doc.read_text(encoding="utf-8"))
 
     def test_cli_mirror_write_through_without_manual_export(self):
         self.checkout()
