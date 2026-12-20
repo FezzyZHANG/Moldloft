@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **局部图谱** now pins the selected item while you inspect neighboring cards.
+  **还原视角** returns to the previous camera and keeps the inspected item selected.
+
+- Panning and pinching now move a shared surface once per frame. The
+  workbench reuses graph geometry across visits, prepares other views
+  while idle and avoids redundant initial refreshes.
+
+- Knowledge ranges isolate arguments, decisions with sources and open
+  questions. Engineering focuses on work by default, with all attached notes
+  and tickets alone available on demand. The URL retains the range and
+  local graph settings.
+
 - Empty, ticket-only and note-only graphs now survive a Git checkout.
   Exports keep the required empty directories with zero-byte `.gitkeep` files.
 - Local publishers serialize by directory before reading a snapshot. Mirror

@@ -6,6 +6,30 @@ export const itemKey = (type, id) => type === 'ticket' ? ticketKey(id) : noteKey
 export const edgeTypes = ['requires', 'assumes', 'supports', 'challenges', 'tested_by', 'relates'];
 export const viaLabels = {via: '经论证', via_challenges: '经论证反驳'};
 export const perspectives = ['all', 'knowledge', 'engineering'];
+export const scopes = {
+  knowledge: [['all', '全部知识'], ['arguments', '命题与论证'], ['decisions', '决策与出处'], ['open', '未解问题']],
+  engineering: [['work', '执行相关'], ['linked', '全部关联'], ['tickets', '仅工单']],
+};
+
+export function readScope(perspective, value) {
+  const choices = scopes[perspective];
+  return choices?.find(([key]) => key === value)?.[0] ?? choices?.[0][0];
+}
+
+export function readNeighborhood(params) {
+  const direction = params.get('direction');
+  const depth = Number(params.get('depth'));
+  return {local: params.get('local') === '1', depth: [1, 2, 3].includes(depth) ? depth : 1,
+    direction: ['upstream', 'downstream'].includes(direction) ? direction : 'both'};
+}
+
+export function writeNeighborhood(params, view) {
+  for (const key of ['local', 'depth', 'direction']) params.delete(key);
+  if (!view.local) return;
+  params.set('local', '1');
+  if (view.depth > 1) params.set('depth', String(view.depth));
+  if (view.direction !== 'both') params.set('direction', view.direction);
+}
 // A rejected or superseded argument no longer carries its conclusion either way.
 const concluded = new Set(['rejected', 'superseded']);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -125,7 +149,54 @@ export function groupValue(name) {
   return name.startsWith('__') ? '_' + name : name;
 }
 
-export function filterItems(graph, filter, local = null) {
+// Keep the source records intact. The lens narrows which notes we draw or list.
+function knowledgeIds(graph, scope) {
+  if (!scope || scope === 'all') return null;
+  const seeds = new Set((graph.notes || []).filter(n => n.in_graph !== false && (
+    scope === 'arguments' ? n.kind === 'claim' || n.kind === 'inference' :
+    scope === 'decisions' ? n.kind === 'decision' :
+    n.kind === 'question' && n.state === 'open')).map(n => n.id));
+  const ids = new Set(seeds);
+  for (const link of graph.note_links || []) {
+    const {source_note_id: source, relation, target_id: target} = link;
+    if (link.target_type !== 'note') continue;
+    if (scope === 'arguments') {
+      if (seeds.has(target) && ['assumes', 'supports', 'challenges'].includes(relation)) ids.add(source);
+    } else {
+      // One hop only: a reference to a source does not pull in its entire neighborhood.
+      if (seeds.has(source)) ids.add(target);
+      if (seeds.has(target)) ids.add(source);
+    }
+  }
+  return ids;
+}
+
+function engineeringIds(graph, filter, included, scoped, rows) {
+  if (filter.engineeringScope === 'tickets') return new Set();
+  const linked = filter.engineeringScope === 'linked';
+  const byId = new Map((graph.notes || []).map(n => [n.id, n]));
+  const attached = new Map();
+  const ids = new Set();
+  for (const link of graph.note_links || []) {
+    if (link.target_type !== 'ticket' || (scoped && !included.has(link.target_id))) continue;
+    const note = byId.get(link.source_note_id);
+    if (!note) continue;
+    attached.set(noteKey(note.id), note.id);
+    if (linked || link.relation !== 'relates' || (note.kind === 'decision' && note.state === 'accepted') ||
+        (note.kind === 'question' && note.state === 'open')) ids.add(note.id);
+  }
+  // Preserve the two real endpoints of a folded engineering argument. A
+  // generic ticket reference alone never makes the whole notebook visible.
+  if (!linked) {
+    for (const [from, to, type] of rows ?? viewRelations(graph, {...filter, showNotes: true}, filter.types)) {
+      if (!viaLabels[type]) continue;
+      for (const key of [from, to]) if (attached.has(key)) ids.add(attached.get(key));
+    }
+  }
+  return ids;
+}
+
+export function filterItems(graph, filter, local = null, rows = null) {
   const knowledge = filter.perspective === 'knowledge';
   const engineering = filter.perspective === 'engineering';
   const byId = new Map(graph.tickets.map(row => [row.id, row]));
@@ -141,12 +212,14 @@ export function filterItems(graph, filter, local = null) {
     }
   }
   const scoped = !knowledge && !filter.local && !local && (filter.status || filter.group);
-  const linked = (engineering || scoped) && new Set((graph.note_links || [])
-    .filter(link => link.target_type === 'ticket' && (!scoped || included.has(link.target_id)))
-    .map(link => link.source_note_id));
+  const linked = knowledge ? knowledgeIds(graph, filter.knowledgeScope) :
+    engineering ? engineeringIds(graph, filter, included, scoped, rows) : scoped ? new Set((graph.note_links || [])
+      .filter(link => link.target_type === 'ticket' && included.has(link.target_id))
+      .map(link => link.source_note_id)) : null;
   const notes = (graph.notes || []).filter(note =>
     (!engineering || note.in_graph !== false) && matchesItem(note, filter.search) &&
-    (!local || local.has(noteKey(note.id))) && (!linked || note.in_graph === false || linked.has(note.id)));
+    (!local || local.has(noteKey(note.id))) && (!linked || linked.has(note.id) ||
+      (!knowledge && !engineering && note.in_graph === false)));
   return {matching, included, notes};
 }
 
@@ -158,7 +231,7 @@ export function project(graph, collapsed = new Set(), filter = {}) {
   const types = showNotes ? filter.types : new Set(filter.types && !filter.types.has('requires') ? [] : ['requires']);
   const rows = viewRelations(graph, filter, types);
   const local = filter.focus ? neighborhood(graph, filter.focus, filter.depth, null, filter.direction, rows) : null;
-  const {included, notes} = filterItems(graph, filter, local);
+  const {included, notes} = filterItems(graph, filter, local, rows);
   const groups = new Map();
   const tickets = new Map();
   for (const ticket of graph.tickets.filter(row => included.has(row.id)).sort((a, b) => compare(a.id, b.id))) {
@@ -212,9 +285,11 @@ export function project(graph, collapsed = new Set(), filter = {}) {
       if (!ticket && !note) continue;
       const badge = ticket?.ready || ticket?.blockers?.length || (note || ticket).review_notes?.length ||
         note?.adoption_stale || note?.open_challenges?.length || note?.pending_supports?.length;
-      node.width = 202;
-      node.height = 66 + (badge ? 21 : 0) + (drift ? 21 : 0);
-      node.data.face = {width: node.width, height: node.height};
+      const detail = filter.focus || (filter.perspective === 'knowledge' && filter.knowledgeScope === 'arguments');
+      const lines = detail ? 3 : 2;
+      node.width = detail ? 248 : 202;
+      node.height = 66 + (lines - 2) * 17 + (badge ? 21 : 0) + (drift ? 21 : 0);
+      node.data.face = {width: node.width, height: node.height, lines};
     }
   }
 

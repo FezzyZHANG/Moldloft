@@ -87,7 +87,8 @@ still demonstrates Git verification.
    **知识** (knowledge) and **工程** (engineering). The graph and table share
    the same data. The inspector keeps your selection across views.
 2. **知识** shows the evidence, assumption and inference behind the claim.
-   **工程** shows tickets and directly linked notes. Click the dashed
+   **工程** shows tickets with the premises, decisions and other notes
+   relevant to execution. Click the dashed
    **经论证** connection to inspect the intervening inference.
 3. Select **已有站点的预测得到改善**. Expand **待纳入依据** to read the later
    station-by-station calculation. Choose **纳入依据** to include it in future
@@ -101,11 +102,19 @@ still demonstrates Git verification.
 5. In the claim inspector, **新建验证工单** creates a test that can run even if
    the claim is in doubt. **添加支持论证** opens a new supporting argument.
 
+For a larger graph, use **命题与论证** to trace supporting evidence or
+**决策与出处** to find related source notes. In **工程**, switch from
+**执行相关** to **全部关联** for background notes or **仅工单** for the
+dependency graph alone. The range and local neighborhood are included in
+the URL, so you can return to the same selection and depth.
+
 ## Plan and explore
 
 Create or switch graphs in the top bar. Select a ticket or note to open its
-inspector. The local graph view follows upstream or downstream links from the
-selection. Filter by group and status, including active or ready work, to see
+inspector. Choose **局部图谱** to pin that item as the center. Select any
+neighbor to inspect it while keeping the same neighborhood. Change direction
+or depth to explore from the original center. **还原视角** returns to the
+previous view and keeps the last item selected. Filter by group and status, including active or ready work, to see
 matching tickets and their linked canvas notes.
 
 - An edge `A → B` means B depends on A. An `open` ticket is ready when every

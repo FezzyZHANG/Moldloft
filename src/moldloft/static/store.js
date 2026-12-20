@@ -1,4 +1,4 @@
-import {edgeTypes, itemKey} from './layout.js';
+import {edgeTypes, itemKey, previewOverlay, project} from './layout.js';
 
 export class ApiError extends Error {
   constructor(status, data) {
@@ -50,10 +50,32 @@ export function findItem(graph, target) {
   return graph?.[`${target.type}s`].find(row => row.id === target.id) || null;
 }
 
+export function localCenter(graph, target) {
+  if (target?.type !== 'ticket' && target?.type !== 'note') return null;
+  const item = findItem(graph, target);
+  if (!item || (target.type === 'note' && !item.in_graph)) return null;
+  return {type: target.type, id: target.id};
+}
+
 const anchorStamp = anchor => JSON.stringify([
   anchor.repo, anchor.kind, anchor.ref, anchor.pinned_sha, anchor.path, anchor.start_line, anchor.end_line,
   anchor.content_hash, anchor.target_type, anchor.target_id,
 ]);
+
+// The first SSE event carries the current revision and the digest of all
+// pending IDs. Compare it with what was actually fetched, including changes
+// to the queue between opening the graph and subscribing.
+export async function pendingSignature(graph, proposals) {
+  if (graph.pending_proposals !== proposals.length || !globalThis.crypto?.subtle) return null;
+  const bytes = new TextEncoder().encode(proposals.map(p => p.id).sort().join(''));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+const initialView = () => ({
+  mode: 'graph', perspective: 'all', search: '', status: '', group: '', local: null, direction: 'both', depth: 1,
+  showNotes: true, types: new Set(edgeTypes), connect: null, knowledgeScope: 'all', engineeringScope: 'work',
+});
 
 export class WorkbenchStore {
   graphs = [];
@@ -65,8 +87,8 @@ export class WorkbenchStore {
   connection = 'offline';
   mirror = null;
   collapsed = new Set();
-  view = {mode: 'graph', perspective: 'all', search: '', status: '', group: '', local: false, direction: 'both', depth: 1,
-    showNotes: true, types: new Set(edgeTypes), connect: null};
+  view = initialView();
+  beforeRelated = null;
   listeners = new Set();
   opening = 0;
   graphEpoch = 0;
@@ -93,9 +115,10 @@ export class WorkbenchStore {
     return this.graphs;
   }
 
-  async open(id, selection, beforeCommit) {
+  async open(id, selection, beforeCommit, center = null) {
     const request = ++this.opening;
     const [graph, proposals] = await this.read(id);
+    const pendingSig = await pendingSignature(graph, proposals).catch(() => null);
     if (request !== this.opening || !await beforeCommit()) return false;
     if (request !== this.opening) return false;
     this.stopEvents();
@@ -104,13 +127,16 @@ export class WorkbenchStore {
     this.mirror = graph.mirror || null;
     this.proposals = proposals;
     this.selection = selection?.type === 'proposal' || findItem(graph, selection) ? selection : null;
+    this.reviewOrigin = null;
     this.inspection = null;
     this.drift.clear();
     this.verificationOrder.clear();
+    this.restoreRelated();
     this.collapsed.clear();
     this.view.connect = null;
+    this.view.local = localCenter(graph, center);
     this.view.group = '';
-    this.pendingSig = null;
+    this.pendingSig = pendingSig;
     this.connection = 'connecting';
     this.emit('open');
     this.startEvents(id);
@@ -123,12 +149,17 @@ export class WorkbenchStore {
     return [graph, pending.proposals];
   }
 
-  async refresh(id = this.graph?.id) {
+  async refresh(id = this.graph?.id, eventSignature = null) {
     if (!id || this.graph?.id !== id) return;
     const epoch = this.graphEpoch;
+    const event = this.latestEvent;
     const request = ++this.loading;
     const [graph, proposals] = await this.read(id);
+    const signature = await pendingSignature(graph, proposals).catch(() => null);
     if (epoch !== this.graphEpoch || request < this.appliedLoad || graph.revision < this.graph.revision) return;
+    // A read started by a local write may already contain the latest event.
+    const latest = this.latestEvent;
+    if (event !== latest && (graph.revision < latest.revision || signature !== latest.pending_sig)) return;
     this.appliedLoad = request;
     const old = new Map(this.graph.anchors.map(anchor => [anchor.id, anchorStamp(anchor)]));
     const current = new Map(graph.anchors.map(anchor => [anchor.id, anchorStamp(anchor)]));
@@ -136,6 +167,7 @@ export class WorkbenchStore {
     this.graph = graph;
     this.mirror = graph.mirror || null;
     this.proposals = proposals;
+    this.pendingSig = signature ?? eventSignature;
     this.emit('snapshot');
   }
 
@@ -150,13 +182,14 @@ export class WorkbenchStore {
     const reload = () => this.refresh(id).catch(this.report);
     const source = new EventSource(`${graphPath(id)}/events`);
     this.events = source;
+    this.latestEvent = {revision: this.graph.revision, pending_sig: this.pendingSig};
+    // A fresh revision event follows every open, including reconnects.
     source.onopen = () => {
       if (this.events !== source) return;
       clearInterval(this.poll);
       this.poll = null;
       this.connection = 'online';
       this.emit('connection');
-      reload();
     };
     source.addEventListener('revision', event => {
       if (this.events !== source) return;
@@ -165,9 +198,13 @@ export class WorkbenchStore {
         this.mirror = mirror;
         this.emit('mirror');
       }
+      // A queue can return to the displayed state while a read of the intervening
+      // state is in flight. Invalidate that read even when no new fetch is needed.
+      if (revision !== this.latestEvent.revision || pending_sig !== this.latestEvent.pending_sig) {
+        this.latestEvent = {revision, pending_sig};
+      }
       if (revision !== this.graph.revision || pending_sig !== this.pendingSig) {
-        this.pendingSig = pending_sig;
-        reload();
+        this.refresh(id, pending_sig).catch(this.report);
       }
     });
     source.onerror = () => {
@@ -179,12 +216,64 @@ export class WorkbenchStore {
   }
 
   select(target) {
+    if (target?.type === 'proposal' && this.selection?.type !== 'proposal') this.reviewOrigin = this.selection;
     this.selection = target;
     this.inspection = null;
     this.emit('selection');
   }
 
-  updateView(fields) {
+  get preview() {
+    return this.view.mode === 'graph' && this.inspection?.status === 'pending' && this.inspection.preview
+      ? this.inspection : null;
+  }
+
+  // A review projects the entire change set without touching the user's view or folds.
+  canvasState() {
+    const preview = this.preview;
+    const view = preview ? initialView() : this.view;
+    const collapsed = preview ? new Set() : this.collapsed;
+    const graph = previewOverlay(this.graph, preview);
+    const focus = preview ? null : this.localKey;
+    const filter = {...view, drift: this.drift, focus};
+    const projectView = perspective => project(graph, collapsed, {...filter, perspective,
+      showNotes: perspective === 'engineering' ? filter.engineeringScope !== 'tickets' : filter.showNotes});
+    const persist = !preview && !focus && !view.search && !view.status && !view.group && !collapsed.size;
+    return {graph, view, focus, preview: preview?.id, related: this.related, projectView, persist};
+  }
+
+  get related() {
+    return !!this.beforeRelated;
+  }
+
+  showRelatedTickets() {
+    const local = localCenter(this.graph, this.selection);
+    if (local?.type !== 'note') return;
+    this.updateView({perspective: 'engineering', engineeringScope: 'linked', local, direction: 'both', depth: 1},
+      {related: true});
+  }
+
+  restoreRelated() {
+    if (!this.beforeRelated) return;
+    this.view = this.beforeRelated.view;
+    this.collapsed = this.beforeRelated.collapsed;
+    this.beforeRelated = null;
+    this.view.local = localCenter(this.graph, this.view.local);
+  }
+
+  toggleLocal() {
+    if (!this.canToggleLocal) return;
+    if (this.related) this.updateView({mode: 'graph'}, {related: false});
+    else this.updateView({mode: 'graph', local: this.view.local ? null : this.selection});
+  }
+
+  updateView(fields, {related = this.related} = {}) {
+    if ('local' in fields) fields = {...fields, local: localCenter(this.graph, fields.local)};
+    if (!related || fields.local === null) this.restoreRelated();
+    else if (!this.related && fields.local?.type === 'note') {
+      this.beforeRelated = {view: this.view, collapsed: this.collapsed};
+      this.view = initialView();
+      this.collapsed = new Set();
+    }
     Object.assign(this.view, fields);
     this.emit('view');
   }
@@ -235,5 +324,14 @@ export class WorkbenchStore {
   get selectedKey() {
     const target = this.selection;
     return target && target.type !== 'proposal' ? itemKey(target.type, target.id) : null;
+  }
+
+  get localKey() {
+    const center = this.view.local;
+    return center ? itemKey(center.type, center.id) : null;
+  }
+
+  get canToggleLocal() {
+    return !this.preview && !!(this.view.local || localCenter(this.graph, this.selection));
   }
 }

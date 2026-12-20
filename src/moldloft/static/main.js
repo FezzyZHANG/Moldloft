@@ -1,14 +1,14 @@
 import {Canvas} from './canvas.js';
 import {Inspector} from './inspector.js';
-import {filterItems, groupKey, groupValue, matchesItem, matchesStatus, perspectives, previewOverlay,
-  project, ticketKey} from './layout.js';
+import {filterItems, groupKey, groupValue, matchesItem, matchesStatus, perspectives, readNeighborhood,
+  readScope, scopes, ticketKey, writeNeighborhood} from './layout.js';
 import {Palette} from './palette.js';
 import {PaneLayout} from './panes.js';
 import {Review} from './review.js';
 import {Sidebar} from './sidebar.js';
-import {findItem, readTarget, targetParam, WorkbenchStore} from './store.js';
+import {findItem, localCenter, readTarget, targetName, targetParam, WorkbenchStore} from './store.js';
 import {ThemeManager, THEMES} from './theme.js';
-import {button, byId} from './ui.js';
+import {button, byId, kindNames, options} from './ui.js';
 
 function report(error) {
   byId('notice-text').textContent = error.message || String(error);
@@ -26,7 +26,7 @@ const actions = {
   guard: action => inspector.beforeAction(action),
   create: (...args) => sidebar.create(...args),
   perspective: switchPerspective,
-  openGraph, select, pickNode,
+  openGraph, select, pickNode, toggleLocal,
   reference: value => run(() => select(readTarget(value), {reveal: true})),
   collapse: key => {
     if (store.collapsed.has(key)) store.collapsed.delete(key);
@@ -59,8 +59,12 @@ let navigation = 0;
 function readLocation() {
   const params = new URLSearchParams(location.search);
   const view = params.get('view');
+  const perspective = perspectives.includes(view) ? view : 'all';
+  const {local, ...controls} = readNeighborhood(params);
+  // Old local links use the selected item as their implicit center.
+  const center = local ? readTarget(params.get('center') ?? params.get('item')) : null;
   return {graph: params.get('graph'), item: readTarget(params.get('item')),
-    perspective: perspectives.includes(view) ? view : 'all'};
+    perspective, scope: readScope(perspective, params.get('scope')), neighborhood: {...controls, local: center}};
 }
 
 function writeLocation(replace = false) {
@@ -69,26 +73,52 @@ function writeLocation(replace = false) {
   url.searchParams.set('graph', store.graph.id);
   if (store.view.perspective === 'all') url.searchParams.delete('view');
   else url.searchParams.set('view', store.view.perspective);
+  const perspective = store.view.perspective;
+  const scope = store.view[perspective + 'Scope'];
+  if (scope && scope !== readScope(perspective)) url.searchParams.set('scope', scope);
+  else url.searchParams.delete('scope');
   const item = targetParam(store.selection);
   if (item) url.searchParams.set('item', item);
   else url.searchParams.delete('item');
-  if (url.href !== location.href) history[replace ? 'replaceState' : 'pushState'](null, '', url);
+  const center = targetParam(store.view.local);
+  if (center && center !== item) url.searchParams.set('center', center);
+  else url.searchParams.delete('center');
+  writeNeighborhood(url.searchParams, store.view);
+  // A normal local graph can have the same URL as a temporary linked-ticket jump.
+  if (url.href !== location.href || !!history.state?.related !== store.related) {
+    history[replace ? 'replaceState' : 'pushState'](store.related ? {related: true} : null, '', url);
+  }
 }
 
-function switchPerspective(perspective, {replace = false} = {}) {
-  if (!perspectives.includes(perspective) || perspective === store.view.perspective) return;
+function toggleLocal() {
+  if (!store.canToggleLocal) return;
+  canvas.fitPending = true;
+  store.toggleLocal();
+  writeLocation();
+}
+
+function switchPerspective(perspective, {replace = false, scope, neighborhood, related = store.related} = {}) {
+  if (!perspectives.includes(perspective)) return;
+  const key = perspective + 'Scope';
+  const sameNeighborhood = !neighborhood || (neighborhood.depth === store.view.depth &&
+    neighborhood.direction === store.view.direction && targetParam(neighborhood.local) === targetParam(store.view.local));
+  if (perspective === store.view.perspective && sameNeighborhood && related === store.related &&
+      (!scope || store.view[key] === scope)) return;
   if (perspective === 'knowledge') store.view.connect = null;
-  store.updateView({perspective});
+  canvas.fitPending = true;
+  const next = {perspective, ...neighborhood};
+  if (scope) next[key] = readScope(perspective, scope);
+  store.updateView(next, {related});
   writeLocation(replace);
 }
 
-async function openGraph(id, target, {replace = false} = {}) {
+async function openGraph(id, target, {replace = false, center = null} = {}) {
   if (id === store.graph?.id) return select(target || null, {replace});
   const request = ++navigation;
   await actions.guard(async () => {
     if (request !== navigation) return;
-    if (!await store.open(id, target, () => actions.guard(() => request === navigation))) return;
-    if (store.selectedKey) canvas.reveal(store.selectedKey);
+    if (!await store.open(id, target, () => actions.guard(() => request === navigation), center)) return;
+    if (store.selectedKey && !store.view.local) canvas.reveal(store.selectedKey);
     writeLocation(replace);
   });
 }
@@ -110,16 +140,16 @@ function reveal(target) {
       item = byId.get(item.parent_id);
     }
   } else {
-    if (view.perspective === 'engineering' && (!row.in_graph || !store.graph.note_links.some(link =>
-      link.source_note_id === row.id && link.target_type === 'ticket'))) {
+    if (view.perspective === 'engineering' &&
+        !filterItems(store.graph, {...view, status: '', group: ''}).notes.includes(row)) {
       view.perspective = 'knowledge';
       view.connect = null;
     }
-    if (!row.in_graph) {
-      view.local = false;
-      return;
+    if (view.perspective === 'knowledge' && !filterItems(store.graph, view).notes.includes(row)) {
+      view.knowledgeScope = 'all';
     }
-    view.showNotes = true;
+    if (!row.in_graph) return;
+    if (view.perspective === 'all') view.showNotes = true;
     if ((view.status || view.group) && !filterItems(store.graph, view).notes.includes(row)) {
       view.status = view.group = '';
     }
@@ -133,15 +163,17 @@ async function select(target, {reveal: show = false, replace = false} = {}) {
     if (target && target.type !== 'proposal' && !findItem(store.graph, target)) {
       throw new Error('当前图谱没有此项目');
     }
-    if (show) reveal(target);
+    // Inspecting a neighbor must not expand groups, reset filters, pan or zoom.
+    const follow = show && !store.view.local && !store.preview;
+    if (follow) reveal(target);
     if (target?.type !== store.selection?.type || target?.id !== store.selection?.id) {
       if (target?.type === 'proposal') {
         store.view.mode = 'graph';
         store.view.connect = null;
       }
       store.select(target);
-    } else if (show) store.emit('view');
-    if (show) canvas.reveal(store.selectedKey);
+    } else if (follow) store.emit('view');
+    if (follow) canvas.reveal(store.selectedKey);
     writeLocation(replace);
   });
 }
@@ -192,66 +224,132 @@ function renderHeader() {
     'new-claim', 'new-inference']) byId(id).disabled = !graph;
 }
 
-function renderCanvas() {
-  const {graph, view, selectedKey} = store;
-  if (!graph) return;
+function renderStats(graph, view, layout) {
+  const {matching: tickets, notes} = layout ? {matching: [], notes: []} : filterItems(graph, view);
+  if (layout) {
+    function visit(node) {
+      if (node.data.ticket) tickets.push(node.data.ticket);
+      if (node.data.note) notes.push(node.data.note);
+      node.children?.forEach(visit);
+    }
+    layout.children.forEach(visit);
+  }
+  const parts = [];
+  if (view.perspective !== 'knowledge') {
+    parts.push(`${tickets.length} 工单`, `${tickets.filter(row => row.ready).length} 可执行`);
+    if (layout) {
+      const dependencies = layout.edges.filter(e => e.data.type === 'requires');
+      parts.push(`${dependencies.reduce((n, e) => n + e.data.edges.length, 0)} 依赖`);
+    }
+  }
+  if (notes.length) parts.push(`${notes.length} 笔记`);
+  if (view.perspective === 'knowledge') {
+    for (const kind of ['claim', 'inference', 'decision', 'question', 'evidence']) {
+      const count = notes.filter(n => n.kind === kind).length;
+      if (count) parts.push(count + ' ' + kindNames[kind]);
+    }
+  }
+  for (const [field, label] of [['open_challenges', '反证待评估'], ['pending_supports', '依据待纳入']]) {
+    const count = notes.reduce((total, row) => total + (row[field]?.length || 0), 0);
+    if (count) parts.push(`${count} 条${label}`);
+  }
+  if (!parts.length) parts.push('0 笔记');
+  byId('graph-stats').textContent = [...parts, 'r' + graph.revision].join(' · ');
+}
+
+function renderCanvas(reason) {
+  if (!store.graph) return;
+  const {view, ...scene} = store.canvasState();
+  const {graph, preview, projectView} = scene;
   const inspection = store.inspection?.status === 'pending' ? store.inspection : null;
   const show = view.mode === 'graph';
   const knowledge = view.perspective === 'knowledge';
   for (const tab of document.querySelectorAll('.perspectives button')) {
     tab.setAttribute('aria-pressed', tab.dataset.view === view.perspective);
+    tab.disabled = !!preview;
   }
-  byId('show-notes').closest('label').hidden = knowledge;
+  const scope = byId('view-scope');
+  const choices = scopes[view.perspective];
+  scope.hidden = !choices;
+  if (choices) {
+    if (scope.dataset.perspective !== view.perspective) {
+      options(scope, choices);
+      scope.dataset.perspective = view.perspective;
+    }
+    scope.value = view[view.perspective + 'Scope'];
+    scope.title = knowledge ? '按命题、决策或未解问题查看知识，保留相应依据或出处' :
+      '执行相关 · 前提、支持、反证、验证、已采纳决策、未解问题及折叠论证的端点';
+  }
+  byId('show-notes').closest('label').hidden = view.perspective !== 'all';
   for (const input of document.querySelectorAll('.legend input')) {
     input.closest('label').hidden = knowledge && ['requires', 'tested_by'].includes(input.value);
+    input.checked = view.types.has(input.value);
+    input.disabled = !!preview;
   }
   byId('canvas-tools').hidden = !show;
   byId('canvas-frame').hidden = !show;
   byId('list-view').hidden = show;
-  byId('local').checked = view.local;
+  const local = byId('local');
+  local.disabled = !store.canToggleLocal;
+  local.toggleAttribute('data-active', !!view.local);
+  local.textContent = view.local ? '还原视角' : '局部图谱';
+  local.title = preview ? '提案预览显示全量图谱' :
+    view.local ? `当前中心 · ${targetName(view.local.type, view.local.id)}，点击还原视角` :
+    local.disabled ? '先选择工单或图谱笔记' : '固定以当前选中项为中心，查看邻居';
   byId('direction').value = view.direction;
   byId('depth').value = view.depth;
   byId('direction').disabled = byId('depth').disabled = !view.local;
   byId('show-notes').checked = view.showNotes;
+  byId('show-notes').disabled = !!preview;
   const message = byId('canvas-message');
-  message.hidden = !inspection && !view.connect && !(view.local && !selectedKey && show);
+  message.hidden = !show || (!inspection && !view.connect);
   if (view.connect) {
     message.replaceChildren(`#${view.connect.id} → 请选择后续工单`,
       button('取消连接', () => store.updateView({connect: null})));
-  } else message.textContent = inspection ?
-    (inspection.preview ? '提案预览 · 新增 / 修改 / 删除' : '此提案没有可显示的图谱预览') :
-    '选择一个工单或图谱笔记以查看局部图谱';
-  const current = previewOverlay(graph, inspection);
+  } else if (preview) {
+    const origin = findItem(store.graph, store.reviewOrigin) ? store.reviewOrigin : store.view.local;
+    message.replaceChildren('提案预览 · 全量图谱，暂时忽略筛选与折叠 · 新增 / 修改 / 删除',
+      button('退出预览', () => run(() => select(origin))));
+  } else message.textContent = '此提案没有可显示的图谱预览';
   const outside = byId('outside-view');
   const item = findItem(graph, store.selection);
-  const hidden = item && (knowledge ? store.selection.type === 'ticket' :
-    view.perspective === 'engineering' && store.selection.type === 'note' &&
-      !filterItems(graph, view).notes.includes(item));
+  const hidden = item && ((knowledge && store.selection.type === 'ticket') ||
+    (view.perspective !== 'all' && store.selection.type === 'note' &&
+      !filterItems(graph, {...view, search: '', status: '', group: ''}).notes.includes(item)));
   outside.hidden = !hidden;
   if (hidden) {
-    const next = knowledge ? 'engineering' : 'knowledge';
-    outside.replaceChildren(`已保留选择 · ${item.title}`,
-      button(knowledge ? '转到工程' : '转到知识', () => switchPerspective(next)));
+    const ticket = store.selection.type === 'ticket';
+    outside.replaceChildren(`已保留选择 · ${item.title}`, button(ticket ? '转到工程' :
+      knowledge ? '全部知识' : '转到知识', () => switchPerspective(ticket ? 'engineering' : 'knowledge',
+      {scope: ticket ? undefined : 'all'})));
+    if (show && !knowledge && item.in_graph && graph.note_links.some(link =>
+      link.source_note_id === item.id && link.target_type === 'ticket')) {
+      outside.append(button('查看关联工单', () => {
+        canvas.fitPending = true;
+        store.showRelatedTickets();
+        writeLocation();
+      }));
+    }
   }
-  const ready = graph.tickets.filter(row => row.ready).length;
-  const count = field => graph.notes.reduce((total, row) => total + (row[field]?.length || 0), 0);
-  const notices = count('open_challenges');
-  const pending = count('pending_supports');
-  byId('graph-stats').textContent =
-    `${graph.tickets.length} 工单 · ${ready} 可执行 · ${graph.notes.length} 笔记 · ${graph.edges.length} 依赖` +
-    (notices ? ` · ${notices} 条反证待评估` : '') +
-    (pending ? ` · ${pending} 条依据待纳入` : '') + ` · r${graph.revision}`;
   if (!show) {
+    renderStats(graph, view);
     canvas.suspend();
     return;
   }
-  const filter = {...view, drift: store.drift, focus: view.local ? selectedKey : null};
-  const projection = perspective => project(current, store.collapsed, {...filter, perspective});
-  canvas.update(projection(view.perspective), selectedKey, view.connect, view.perspective, () => projection('all'));
+  const projection = projectView(view.perspective);
+  renderStats(graph, view, projection);
+  canvas.update({...scene, projection, selected: store.selectedKey, connect: view.connect,
+    perspective: view.perspective, selectionOnly: reason === 'selection'});
 }
 
 store.subscribe(reason => {
   if (reason === 'open') canvas.reset();
+  if (reason === 'snapshot' && store.view.local && !localCenter(store.graph, store.view.local)) {
+    store.view.local = null;
+    store.restoreRelated();
+    canvas.fitPending = true;
+    writeLocation(true);
+  }
   if (['graphs', 'open', 'snapshot'].includes(reason)) sidebar.renderGraphs();
   if (['graphs', 'connection', 'mirror', 'open', 'snapshot', 'drift'].includes(reason)) renderHeader();
   if (reason === 'graphs' || reason === 'connection' || reason === 'mirror') return;
@@ -261,7 +359,7 @@ store.subscribe(reason => {
     review.select(store.selection?.type === 'proposal' ? store.selection : null);
   }
   if (reason === 'snapshot') void review.refresh();
-  renderCanvas();
+  renderCanvas(reason);
 });
 
 byId('new-ticket').addEventListener('click', () => run(() => actions.create('ticket')));
@@ -272,6 +370,8 @@ for (const kind of ['claim', 'inference']) {
 for (const tab of document.querySelectorAll('.perspectives button')) {
   tab.addEventListener('click', () => switchPerspective(tab.dataset.view));
 }
+byId('view-scope').addEventListener('change', event =>
+  switchPerspective(store.view.perspective, {scope: event.target.value}));
 byId('verify-graph').addEventListener('click', () => run(actions.verify));
 byId('mirror-status')?.addEventListener('click', () => run(async () => {
   const state = store.mirror?.state;
@@ -287,13 +387,18 @@ byId('mirror-status')?.addEventListener('click', () => run(async () => {
   await store.syncMirror(false);
 }));
 byId('fit').addEventListener('click', actions.fit);
+byId('local').addEventListener('click', toggleLocal);
 byId('zoom-in').addEventListener('click', () => canvas.zoom(1.2));
 byId('zoom-out').addEventListener('click', () => canvas.zoom(1 / 1.2));
 for (const [id, key, read] of [
-  ['local', 'local', node => node.checked], ['show-notes', 'showNotes', node => node.checked],
+  ['show-notes', 'showNotes', node => node.checked],
   ['direction', 'direction', node => node.value], ['depth', 'depth', node => Number(node.value)],
 ]) {
-  byId(id).addEventListener('change', event => store.updateView({[key]: read(event.target)}));
+  byId(id).addEventListener('change', event => {
+    canvas.fitPending = true;
+    store.updateView({[key]: read(event.target)});
+    writeLocation();
+  });
 }
 const legend = document.querySelector('.legend');
 legend.addEventListener('change', () => store.updateView({
@@ -312,11 +417,11 @@ window.addEventListener('beforeunload', event => {
     event.returnValue = true;
   }
 });
-window.addEventListener('popstate', () => run(async () => {
-  const {graph, item, perspective} = readLocation();
+window.addEventListener('popstate', event => run(async () => {
+  const {graph, item, perspective, scope, neighborhood} = readLocation();
   try {
-    await openGraph(graph || 'default', item, {replace: true});
-    switchPerspective(perspective, {replace: true});
+    await openGraph(graph || 'default', item, {replace: true, center: neighborhood.local});
+    switchPerspective(perspective, {replace: true, scope, neighborhood, related: !!event.state?.related});
   }
   catch (error) {
     writeLocation(true);
@@ -342,10 +447,11 @@ document.addEventListener('pointerdown', event => {
 
 renderHeader();
 void run(async () => {
-  await applyInputMode();
-  const {graph, item, perspective} = readLocation();
-  store.view.perspective = perspective;
-  const graphs = await store.listGraphs();
+  const {graph, item, perspective, scope, neighborhood} = readLocation();
+  Object.assign(store.view, {perspective, ...neighborhood});
+  if (scope) store.view[perspective + 'Scope'] = scope;
+  const [graphs] = await Promise.all([store.listGraphs(), applyInputMode()]);
   const id = graphs.some(candidate => candidate.id === graph) ? graph : 'default';
-  await openGraph(id, id === graph || !graph ? item : null, {replace: true});
+  const requested = id === graph || !graph;
+  await openGraph(id, requested ? item : null, {replace: true, center: requested ? neighborhood.local : null});
 });

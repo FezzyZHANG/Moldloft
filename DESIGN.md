@@ -11,14 +11,49 @@ and its table. A URL without a `view` parameter starts at **全量**. The browse
 keeps the graph ID and item ID when switching, even if the destination omits the
 item. In that case the inspector remains open and the canvas offers a return
 link. Explicitly following a link to an item outside the current perspective
-opens a perspective that contains it. A hidden selection in local mode still
-provides the starting point for finding its visible neighbors.
+opens a perspective that contains it. In a local graph, inspection stays
+independent of the pinned center, even when that center is hidden in a
+different perspective.
 
 | View | URL | Visible items |
 | --- | --- | --- |
 | 全量 | default | Tickets, containment, dependencies, notes and note links, with the existing filters. |
 | 知识 | `?view=knowledge` | On-graph notes and their links. Ticket status, group and the show-notes toggle are set aside. |
-| 工程 | `?view=engineering` | Tickets and their directly attached graph notes. A claim's verification tickets have a separate edge style. |
+| 工程 | `?view=engineering` | Tickets and notes directly relevant to execution. A claim's verification tickets have a separate edge style. |
+
+The range selector applies to both canvas and table. **知识** starts with
+all notes. **命题与论证** (`scope=arguments`) follows the formal inputs of
+claims and inferences. **决策与出处** (`scope=decisions`) and **未解问题**
+(`scope=open`) include their immediate note neighbors. Such a reference
+retains its original relation and never implies support.
+
+**工程** starts with ticket links other than `relates`, plus linked accepted
+decisions, open questions and both endpoints of folded arguments.
+**全部关联** (`scope=linked`) includes all directly attached graph notes.
+**仅工单** (`scope=tickets`) hides notes for this perspective. The full
+graph's show-notes preference is independent. If the selected graph note is
+outside the engineering range, choose **查看关联工单** to see its direct
+neighbors. The jump temporarily clears search, status, group and edge filters
+and expands folded tickets. **还原视角** restores those settings and the
+previous range, including any pinned center.
+
+Select a ticket or on-graph note and press **局部图谱**. The **中心** label
+stays with that item as the inspector visits neighbors. **还原视角** keeps the
+last selection and restores the previous camera when the layout still matches.
+If the layout changed or the page opened on a local link, it fits the current
+graph. A deleted or off-graph center ends local mode.
+
+While a pending proposal has a preview, the canvas shows the expanded full
+graph with all edge types, regardless of filters or a pinned center. This
+keeps changes such as a disconnected ticket deletion visible. **退出预览**
+returns to the previous selection and camera when the layout still matches.
+Reviewing a proposal inside a local graph leaves the earlier full-graph
+camera available for **还原视角**.
+
+Local graph URLs carry the selection in `item` and the center in `center`
+when they differ. Older `local=1` links use `item` as their center. The URL
+can include `depth=2` or `depth=3` and `direction=upstream` or `direction=downstream`. Canvas counts
+reflect the visible cards and edges after filtering and collapsing.
 
 Reference notes stay off the canvas. In the engineering view, two directly
 attached notes may share a path through a hidden inference. A dashed
@@ -31,8 +66,17 @@ never writes these shortcuts back into the graph.
 Knowledge and engineering transitions pass through the full layout. The
 intermediate scene never changes the URL, selection or filters. Cards travel
 by stable item ID between fitted cameras, while route layers fade. The canvas
-caches up to three geometries and reads fresh item metadata on every paint.
-Reduced motion skips the intermediate scene and animations.
+caches up to eight layouts in memory and reads fresh item metadata on every
+paint. A direct transition lasts 200 ms. A knowledge/engineering switch
+uses two 150 ms legs, with the target layout requested alongside the full
+layout. Reduced motion skips the intermediate scene and animations.
+
+After the first paint, the canvas prepares other primary views during idle
+time. Browser storage under `moldloft.geometry.v1` holds at most eight
+numeric layouts, keyed by a digest of structural inputs. Filtered searches,
+local neighborhoods and previews skip persistent caching. Geometry contains
+no item IDs, titles, group names or text. Cache misses, unreadable entries
+and disabled storage fall back to the layout worker.
 
 ## Color and themes
 
@@ -86,7 +130,9 @@ evidence and general notes `--info`, and decisions `--struct`.
 Claims use a structure accent, inferences an attention accent and dashed
 outline. Graphs containing either kind on the canvas use a compact top-down
 layout for all three views. Their item faces measure 202 × 66 units plus
-21 units per visible badge row.
+21 units per visible badge row. Local diagrams and the argument range use
+248 × 83 faces with a third title line. Support arrowheads use a fixed
+15-unit marker so the double stroke remains visible between adjacent cards.
 See the [SVG drawing code](src/moldloft/static/canvas.js).
 
 Badges rank by urgency. Information (`--info`) marks ready work and pending
@@ -132,6 +178,14 @@ Drag empty canvas to pan, scroll to zoom about the pointer, or double-click
 empty canvas to fit. Revealing a card below 0.55× zoom centers it at 0.85×.
 At higher zoom, reveal recenters only when the card center falls outside the
 viewport's 24 px inset.
+
+During a pan or pinch the camera accumulates all pointer deltas. One
+animation-frame callback transforms the shared surface relative to the last
+committed camera. The fixed frame handles input, clipping and keyboard
+focus so its outline stays put during the first drag after a reload. Release or
+cancellation commits the final SVG transform, including any movement since
+the last frame. Hover updates use the incident edges of the old and new
+cards, indexed once per paint.
 
 ## Touch input
 

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs} from '../src/moldloft/static/knowledge.js';
-import {edgeTypes, filterItems, previewOverlay, project} from '../src/moldloft/static/layout.js';
+import {edgeTypes, filterItems, previewOverlay, project, readNeighborhood, readScope,
+  writeNeighborhood} from '../src/moldloft/static/layout.js';
 import {noteStates} from '../src/moldloft/static/ui.js';
+import {WorkbenchStore} from '../src/moldloft/static/store.js';
 import {animateView, startPose, viewPath} from '../src/moldloft/static/view-transition.js';
 
 function fixture() {
@@ -165,6 +167,206 @@ test('a pending support has its own cue without becoming a new graph relation', 
     assert.ok(result.height >= 87);
   }
   assert.deepEqual(graph, before);
+});
+
+test('engineering keeps actionable notes and can restore background links or show only work', () => {
+  const graph = fixture();
+  function add(id, kind, state, relation = 'relates') {
+    graph.notes.push({id, title: id, kind, state, in_graph: true});
+    graph.note_links.push({source_note_id: id, relation, target_type: 'ticket', target_id: 2});
+  }
+  add('n-why', 'question', 'resolved');
+  add('n-ask', 'question', 'open');
+  add('n-plan', 'decision', 'accepted');
+  add('n-old', 'decision', 'superseded');
+  add('n-document', 'note', 'active');
+  add('n-trial', 'claim', 'proposed', 'tested_by');
+  const saved = structuredClone(graph);
+  const items = engineeringScope => {
+    const view = {perspective: 'engineering', engineeringScope};
+    const canvas = visible(project(graph, new Set(), view));
+    const {matching, notes} = filterItems(graph, view);
+    assert.deepEqual(canvas, [...matching.map(t => 't:' + t.id), ...notes.map(n => 'n:' + n.id)].sort());
+    return canvas;
+  };
+  assert.deepEqual(items('work'), ['n:n-a', 'n:n-ask', 'n:n-plan', 'n:n-result', 'n:n-trial', 't:1', 't:2']);
+  assert.equal(items('linked').length, 10);
+  assert.deepEqual(items('tickets'), ['t:1', 't:2']);
+  assert.equal(visible(project(graph)).length, 12);
+  assert.deepEqual(graph, saved);
+});
+
+test('knowledge lenses use real inputs or one-hop references without inferring support', () => {
+  const graph = fixture();
+  const add = (source_note_id, relation, target_id) =>
+    graph.note_links.push({source_note_id, relation, target_id, target_type: 'note'});
+  graph.notes.push({id: 'n-d', title: 'Choice', kind: 'decision', state: 'accepted', in_graph: true},
+    {id: 'n-p', title: 'Premise', kind: 'assumption', state: 'adopted', in_graph: true});
+  add('n-p', 'assumes', 'n-step');
+  add('n-d', 'relates', 'n-extra');
+  add('n-d', 'relates', 'n-ref');
+  add('n-extra', 'relates', 'n-result');
+  const saved = structuredClone(graph);
+  const show = knowledgeScope => project(graph, new Set(), {perspective: 'knowledge', knowledgeScope});
+  assert.deepEqual(visible(show('arguments')), ['n:n-a', 'n:n-p', 'n:n-result', 'n:n-step']);
+  assert.deepEqual(types(show('arguments')), ['assumes', 'supports', 'supports']);
+  assert.deepEqual(visible(show('decisions')), ['n:n-d', 'n:n-extra']);
+  assert.deepEqual(types(show('decisions')), ['relates']);
+  assert.deepEqual(visible(show('open')), ['n:n-d', 'n:n-extra', 'n:n-result']);
+  assert.equal(visible(show('all')).length, 6);
+  assert.deepEqual(graph, saved);
+});
+
+test('local graph pins a ticket while the inspector visits its neighbors', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  store.select({type: 'ticket', id: 1});
+  store.toggleLocal();
+  const local = () => project(store.graph, store.collapsed, {...store.view, focus: store.localKey});
+  const initial = local();
+  assert.deepEqual(visible(initial), ['n:n-a', 't:1', 't:2']);
+  store.select({type: 'ticket', id: 2});
+  assert.equal(store.selectedKey, 't:2');
+  assert.equal(store.localKey, 't:1');
+  assert.deepEqual(local(), initial);
+  store.updateView({direction: 'downstream'});
+  assert.deepEqual(visible(local()), ['n:n-a', 't:1', 't:2']);
+  store.updateView({depth: 2});
+  assert.ok(visible(local()).includes('n:n-step'));
+  assert.equal(store.localKey, 't:1');
+  store.toggleLocal();
+  assert.equal(store.localKey, null);
+  assert.equal(store.selectedKey, 't:2');
+  assert.equal(visible(local()).length, 6);
+  store.toggleLocal();
+  assert.equal(store.localKey, 't:2');
+});
+
+test('local notes survive selection changes, while non-canvas items cannot start a neighborhood', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  for (const target of [null, {type: 'proposal', id: 'p'}, {type: 'note', id: 'n-ref'}, {type: 'ticket', id: 9}]) {
+    store.select(target);
+    assert.equal(store.canToggleLocal, false);
+    store.toggleLocal();
+    assert.equal(store.localKey, null);
+  }
+  store.select({type: 'note', id: 'n-step'});
+  store.toggleLocal();
+  store.select({type: 'note', id: 'n-result'});
+  store.updateView({perspective: 'engineering'});
+  assert.equal(store.localKey, 'n:n-step');
+  assert.deepEqual(visible(project(store.graph, store.collapsed, {...store.view, focus: store.localKey})),
+    ['n:n-a', 'n:n-result']);
+  store.select(null);
+  assert.equal(store.canToggleLocal, true);
+  store.toggleLocal();
+  assert.equal(store.canToggleLocal, false);
+});
+
+const canvas = store => {
+  const {view, projectView} = store.canvasState();
+  return projectView(view.perspective);
+};
+
+test('review shows a disconnected deletion and leaves the pinned neighborhood intact', () => {
+  const store = new WorkbenchStore();
+  store.graph = {...fixture(), edges: [], note_links: []};
+  const center = {type: 'ticket', id: 1};
+  store.select(center);
+  store.toggleLocal();
+  store.updateView({search: 'Collect', status: 'done', group: 'A', showNotes: false, types: new Set()});
+  store.collapsed.add('g:B');
+  const original = canvas(store);
+  assert.deepEqual(visible(original), ['t:1']);
+  store.select({type: 'proposal', id: 'p'});
+  store.inspection = {id: 'p', status: 'pending', preview: {tickets: store.graph.tickets.slice(0, 1)},
+    changes: [{entity: 'tickets', id: 2, action: 'delete'}]};
+  const deleted = flatten(canvas(store)).find(node => node.id === 't:2');
+  assert.equal(deleted?.data.ticket._proposal, 'deleted');
+  assert.equal(store.canvasState().focus, null);
+  assert.equal(store.canvasState().persist, false);
+  assert.equal(store.canToggleLocal, false);
+  assert.equal(store.graph.tickets[1]._proposal, undefined);
+  store.select(store.reviewOrigin);
+  assert.equal(store.selectedKey, 't:1');
+  assert.equal(store.localKey, 't:1');
+  assert.deepEqual(canvas(store), original);
+  assert.ok(store.collapsed.has('g:B'));
+});
+
+test('review temporarily unfolds all note and edge types even in a restricted perspective', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  store.updateView({perspective: 'knowledge', knowledgeScope: 'decisions', types: new Set(), showNotes: false});
+  store.select({type: 'proposal', id: 'p'});
+  store.inspection = {id: 'p', status: 'pending', preview: {note_links: store.graph.note_links.slice(1)},
+    changes: [{entity: 'note_links', id: ['n-a', 'relates', 'ticket', 1], action: 'delete'}]};
+  const removed = canvas(store).edges.find(edge => edge.data.change === 'removed');
+  assert.deepEqual([removed.sources[0], removed.targets[0]], ['n:n-a', 't:1']);
+  store.inspection.status = 'rejected';
+  assert.deepEqual(visible(canvas(store)), []);
+  assert.equal(store.view.perspective, 'knowledge');
+});
+
+test('show related tickets reveals the ticket and edge, then restores filters and folds', () => {
+  for (const filter of [{status: 'active'}, {search: 'n-doc'}, {group: 'B'},
+    {types: new Set(edgeTypes.filter(type => type !== 'relates'))}]) {
+    const store = new WorkbenchStore();
+    store.graph = fixture();
+    store.graph.notes.push({id: 'n-doc', title: 'n-doc', kind: 'note', in_graph: true});
+    store.graph.note_links.push({source_note_id: 'n-doc', relation: 'relates', target_type: 'ticket', target_id: 1});
+    store.select({type: 'note', id: 'n-doc'});
+    store.updateView({perspective: 'engineering', ...filter});
+    store.collapsed.add('g:A');
+    const before = structuredClone(store.view);
+    const original = canvas(store);
+    store.showRelatedTickets();
+    assert.deepEqual(visible(canvas(store)), ['n:n-doc', 't:1']);
+    assert.deepEqual(types(canvas(store)), ['relates']);
+    store.select({type: 'ticket', id: 1});
+    store.toggleLocal();
+    assert.equal(store.selectedKey, 't:1');
+    assert.deepEqual(store.view, before);
+    assert.deepEqual(store.collapsed, new Set(['g:A']));
+    assert.deepEqual(canvas(store), original);
+  }
+});
+
+test('history distinguishes a linked-ticket jump from the same pinned center with filters', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  const local = {type: 'note', id: 'n-a'};
+  const pinned = {perspective: 'engineering', engineeringScope: 'tickets', local};
+  store.updateView({...pinned, status: 'active'});
+  store.select(local);
+  store.showRelatedTickets();
+  const jump = {...pinned, engineeringScope: 'linked'};
+  assert.ok(visible(canvas(store)).includes('t:1'));
+  store.updateView(pinned, {related: false});
+  assert.equal(store.view.status, 'active');
+  store.updateView(jump, {related: true});
+  assert.ok(visible(canvas(store)).includes('t:1'));
+  store.toggleLocal();
+  assert.equal(store.localKey, 'n:n-a');
+  assert.equal(store.view.status, 'active');
+  assert.equal(store.view.engineeringScope, 'tickets');
+  store.toggleLocal();
+  assert.equal(store.localKey, null);
+});
+
+test('scope and local links reject invalid input and round trip without touching other parameters', () => {
+  assert.equal(readScope('all', 'linked'), undefined);
+  assert.equal(readScope('knowledge', 'linked'), 'all');
+  assert.equal(readScope('engineering', 'arguments'), 'work');
+  assert.equal(readScope('engineering', 'tickets'), 'tickets');
+  const query = new URLSearchParams('graph=default&item=4&direction=sideways&depth=200&local=no');
+  assert.deepEqual(readNeighborhood(query), {local: false, depth: 1, direction: 'both'});
+  const state = {local: true, depth: 2, direction: 'upstream'};
+  writeNeighborhood(query, state);
+  assert.deepEqual(readNeighborhood(query), state);
+  writeNeighborhood(query, {...state, local: false});
+  assert.equal(String(query), 'graph=default&item=4');
 });
 
 test('both directions go through the full layout exactly once, except for reduced motion', () => {
