@@ -152,6 +152,21 @@ class ApiTests(StoreCase):
         self.assertEqual(self.tool("verify_ground_truth")["summary"], {"fresh": 1})
         self.assertEqual(self.tool("get_ready_work")["tickets"][0]["anchor_count"], 1)
 
+    def test_agent_can_read_a_drifted_anchor_diff_without_rebinding(self):
+        tid = self.ticket("Review")
+        self.api("POST", self.graph + "/mutate", dict(operations=[
+            dict(op="anchor_add", target_type="ticket", target_id=tid,
+                 anchor=dict(kind="file", repo="fixture", path=self.file.name, start_line=2, end_line=2))]))
+        before = self.store.snapshot()
+        self.file.write_bytes(self.file.read_bytes().replace(b"bravo", b"revised"))
+        self.commit("Revise pinned line")
+        drift = self.tool("verify_ground_truth", target=str(tid))["results"][0]
+        self.assertEqual(drift["status"], "drifted")
+        self.assertIn("-bravo", drift["diff"])
+        self.assertIn("+revised", drift["diff"])
+        self.assertEqual(self.tool("get_item", target=str(tid), include_drift=True)["drift"], [drift])
+        self.assertEqual(self.store.snapshot(), before)
+
     def test_streamable_http_tools_and_human_review(self):
         init = self.rpc("initialize", dict(protocolVersion="2025-03-26", capabilities={},
                                            clientInfo=dict(name="workbench-test", version="1")))
@@ -159,6 +174,9 @@ class ApiTests(StoreCase):
         tools = self.rpc("tools/list", {})["tools"]
         self.assertCountEqual([t["name"] for t in tools], [
             "list_graphs", "get_ready_work", "get_item", "search", "verify_ground_truth", "propose_changes", "get_proposal"])
+        prompt = next(t["description"] for t in tools if t["name"] == "propose_changes")
+        for term in ("diff brief", "summary", "rationale"):
+            self.assertIn(term, prompt)
         graph = self.tool("list_graphs")["graphs"][0]
         args = dict(operations=[dict(op="ticket_create", temp_id="new:t", fields=dict(title="设计验证"))],
                     base_revision=graph["revision"], summary="Plan", rationale="Review the design", request_id="same")
