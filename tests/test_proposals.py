@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import json
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -13,6 +14,26 @@ class ProposalTests(StoreCase):
     def submit(self, operations, **options):
         options.setdefault("base_revision", self.store.revision())
         return self.store.submit_proposal(operations, summary="Review", rationale="Evidence", **options)
+
+    def test_legacy_confirmation_cannot_take_the_field_edit_exception(self):
+        key = self.note("n-a", kind="assumption")
+        confirm = self.submit([dict(op="note_update", note_id=key, fields=dict(state="adopted"))])["id"]
+        text = self.submit([dict(op="note_update", note_id=key, fields=dict(summary="Edit"))])["id"]
+        # This is the per-note version map stored by the v1 proposal writer.
+        with closing(connect(self.store.db_path)) as conn, conn:
+            raw = conn.execute("SELECT operations_json FROM proposals WHERE id=?", (confirm,)).fetchone()[0]
+            batch = json.loads(raw)
+            batch["versions"] = {"note:n-a": 1}
+            conn.execute("UPDATE proposals SET operations_json=? WHERE id=?", (json.dumps(batch), confirm))
+        self.note("n-e", kind="evidence", links=[dict(relation="challenges", target_type="note", target_id=key)])
+        self.assertEqual({p["id"]: p["applicable"] for p in self.store.list_proposals()},
+                         {confirm: False, text: True})
+        self.assertFalse(self.store.inspect_proposal(confirm)["applicable"])
+        with self.assertRaisesRegex(DomainError, "original graph revision"):
+            self.store.apply_proposal(confirm)
+        self.assertEqual(self.store.get_proposal(confirm)["status"], "expired")
+        self.store.apply_proposal(text)
+        self.assertEqual(self.store.get_item(key)["item"]["open_challenges"], ["n-e"])
 
     def test_idempotency_and_scope(self):
         ops = [dict(op="ticket_create", temp_id="new:p", fields=dict(title="Proposed"))]

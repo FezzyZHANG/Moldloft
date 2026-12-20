@@ -49,7 +49,7 @@
         </div>
       </div>
       <div class="nav-scroll">
-        <section><h2>工单</h2><div id="ticket-tree"></div></section>
+        <section id="ticket-section"><h2>工单</h2><div id="ticket-tree"></div></section>
         <section><h2>图谱笔记</h2><div id="note-list"></div></section>
         <section><h2>概览 / 参考</h2><div id="reference-list"></div></section>
         <section id="pending-section" tabindex="-1">
@@ -63,6 +63,17 @@
       aria-label="拖拽调整左侧栏宽度（双击重置）" aria-valuemin="180" aria-valuemax="520" aria-valuenow="250" title="拖拽调整左侧栏宽度（双击重置）"></div>
 
     <section id="graph-pane" aria-label="依赖图谱">
+      <div class="perspective-bar toolbar">
+        <div class="segmented perspectives" role="group" aria-label="图谱视图">
+          <button type="button" data-view="all" aria-pressed="true" title="全量视图 · 工单、笔记与全部关系">全量</button>
+          <button type="button" data-view="knowledge" aria-pressed="false" title="知识视图 · 命题、论证与其他图谱笔记">知识</button>
+          <button type="button" data-view="engineering" aria-pressed="false" title="工程视图 · 工单、依赖与直接关联的笔记">工程</button>
+        </div>
+        <div class="toolbar research-actions">
+          <button type="button" id="new-claim" title="新建命题 · Claim" aria-label="新建命题 Claim">＋ 命题</button>
+          <button type="button" id="new-inference" title="新建论证 · Inference" aria-label="新建论证 Inference">＋ 论证</button>
+        </div>
+      </div>
       <div id="canvas-tools" class="canvas-tools">
         <div class="toolbar">
           <button type="button" id="toggle-left" aria-pressed="true" title="显示 / 隐藏左侧栏 (Alt+[)">左栏</button>
@@ -84,10 +95,12 @@
           <label><input type="checkbox" value="assumes" checked><i class="assumes"></i>前提</label>
           <label><input type="checkbox" value="supports" checked><i class="supports"></i>支持</label>
           <label><input type="checkbox" value="challenges" checked><i class="challenges"></i>反证</label>
+          <label><input type="checkbox" value="tested_by" checked><i class="tested_by"></i>验证</label>
           <label><input type="checkbox" value="relates" checked><i class="relates"></i>关联</label>
         </div>
       </div>
       <div id="canvas-message" class="canvas-message" role="status" hidden></div>
+      <div id="outside-view" class="canvas-message" role="status" hidden></div>
       <div id="canvas-frame">
         <svg id="dag" tabindex="0" role="group" aria-label="交互式图谱，使用方向键平移">
           <title>依赖图谱</title>
@@ -118,6 +131,7 @@
   <dialog id="item-dialog" aria-labelledby="item-dialog-title">
     <form>
       <h2 id="item-dialog-title">新建</h2>
+      <p id="item-context" class="muted" hidden></p>
       <label class="field"><span>标题</span><input name="title" maxlength="200" required autofocus></label>
       <div id="new-note-fields" hidden>
         <label class="field"><span>笔记 ID（可自动分配）</span><input name="id" placeholder="n-slug" maxlength="64" pattern="n-[a-z0-9][a-z0-9\-]{0,62}"></label>

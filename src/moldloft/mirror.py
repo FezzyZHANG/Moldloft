@@ -9,6 +9,7 @@ from .markdown_io import (
     MirrorDivergenceError,
     check_mirror_divergence,
     export_workspace,
+    protect_mirror,
     read_archive_revisions,
 )
 
@@ -53,6 +54,7 @@ class MirrorManager:
             live = self._live_revisions()
             archive = check_mirror_divergence(self.directory, live)
             if archive == live:
+                protect_mirror(self.directory, live)
                 with self._state_lock:
                     self._state = "synced"
                     self._revisions = dict(live)

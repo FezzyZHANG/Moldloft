@@ -1,10 +1,18 @@
 import {AnchorPanel} from './anchors.js';
 import {AttentionSaver, ItemDraft} from './draft.js';
+import {inputReviews, reviewedLabel} from './input-review.js';
+import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs, sameLink} from './knowledge.js';
 import {markdown} from './markdown.js';
 import {api, findItem, graphPath, readTarget, targetName} from './store.js';
-import {bindForm, button, byId, element, field, noteStates, options, priorities, relationLabels,
-  showDialog, statuses} from './ui.js';
+import {bindForm, button, byId, element, field, kindNames, noteKinds, noteStates, options, priorities,
+  relationLabels, showDialog, stateNames, statuses} from './ui.js';
 
+// Repeating the confirmed state acknowledges the current text, inputs and challenges.
+const confirmations = {
+  assumption: {state: 'adopted', label: '重新采纳前提'},
+  claim: {state: 'supported', label: '重新确认命题'},
+  inference: {state: 'accepted', label: '重新接受论证'},
+};
 const ticketFields = ['title', 'description', 'tech_notes', 'status', 'priority', 'group_name', 'parent_id'];
 const noteFields = ['title', 'summary', 'body', 'kind', 'state', 'in_graph', 'links'];
 const fieldLabels = {title: '标题', description: '说明', tech_notes: '技术笔记', status: '状态',
@@ -86,8 +94,7 @@ export class Inspector {
     const row = findItem(graph, target);
     if (!row) return null;
     const item = {...row, revision: graph.revision};
-    if (target.type === 'note') item.links = graph.note_links.filter(link => link.source_note_id === row.id)
-      .map(({relation, target_type, target_id}) => ({relation, target_type, target_id}));
+    if (target.type === 'note') item.links = linksFrom(graph, row.id);
     return item;
   }
 
@@ -135,15 +142,22 @@ export class Inspector {
     const isTicket = target.type === 'ticket';
     const graphId = this.store.graph.id;
     this.controls = new Map();
+    this.stateRevision = null;
+    this.ownSaves = new Map();
     this.draft = new ItemDraft(async (base, fields) => {
       const path = `${graphPath(graphId)}/${target.type}s/${encodeURIComponent(target.id)}`;
       const payload = {version: base.version, fields};
       if (isTicket && ('group_name' in fields || 'parent_id' in fields)) payload.revision = base.revision;
+      if (!isTicket && reviewsInputs(fields.kind ?? base.kind, fields.state)) {
+        // An earlier text save can complete after the state has been chosen.
+        payload.revision = this.stateRevision ?? base.revision;
+      }
       try {
         const result = await api(path, 'PATCH', payload);
+        const version = result.versions[`${target.type}:${target.id}`] ?? base.version;
+        if (version > base.version) this.ownSaves.set(base.version, version);
         await this.store.refresh(graphId).catch(this.actions.report);
-        return {...base, ...fields, revision: result.revision,
-          version: result.versions[`${target.type}:${target.id}`] ?? base.version};
+        return {...base, ...fields, revision: result.revision, version};
       } catch (error) {
         if (error.status === 409 || error.status === 404) {
           setTimeout(() => this.store.refresh(graphId).catch(this.actions.report), 0);
@@ -174,18 +188,21 @@ export class Inspector {
         this.text('group_name', 80), this.select('parent_id', [], select => select.value ? Number(select.value) : null)),
       this.markdownField('description'), this.markdownField('tech_notes'));
     } else {
-      const kind = this.select('kind', Object.keys(noteStates).map(value => [value, value]), select => {
+      const kind = this.select('kind', noteKinds, select => {
         this.draft.set('state', noteStates[select.value][0]);
         this.syncNoteStates(select.value);
         return select.value;
       });
-      fields.append(element('div', {className: 'field-grid'}, kind, this.select('state', [])),
+      this.reviewScope = element('div', {className: 'muted', role: 'status', hidden: ''});
+      fields.append(element('div', {className: 'field-grid'}, kind, this.select('state', [])), this.reviewScope,
         this.control('in_graph', element('input', {type: 'checkbox'}), node => node.checked, true),
         this.text('summary', 1000, true), this.markdownField('body'));
     }
     this.quick = element('div', {className: 'toolbar inspector-actions'});
     this.relations = element('section', {className: 'inspector-section'});
-    this.root.append(title, this.conflict, fields, this.quick, this.relations, this.anchorSection);
+    this.reviewPanels = new Map();
+    this.reviewInputs = element('section', {className: 'input-reviews', 'aria-label': '待核对材料'});
+    this.root.append(title, this.conflict, this.reviewInputs, fields, this.quick, this.relations, this.anchorSection);
     this.draft.load(current);
     this.syncControls();
   }
@@ -193,8 +210,12 @@ export class Inspector {
   control(key, node, read = control => control.value, toggle = false) {
     this.controls.set(key, {node, read});
     node.addEventListener(node.matches('select, [type=checkbox]') ? 'change' : 'input', () => {
+      if (key === 'state') this.stateRevision = this.store.graph.revision;
       this.draft.set(key, read(node));
-      if (key === 'kind') this.renderRelations();
+      if (key === 'kind') {
+        this.renderQuick();
+        this.renderRelations();
+      }
       if (key === 'parent_id') this.updateGroupControl();
     });
     if (toggle) return element('label', {className: 'toggle'}, node, fieldLabels[key]);
@@ -233,7 +254,16 @@ export class Inspector {
 
   syncNoteStates(kind) {
     const states = noteStates[kind];
-    options(this.controls.get('state').node, states.map(state => [state, state]), this.draft.values.state);
+    options(this.controls.get('state').node, states.map(state => [state, stateNames[state] + ' · ' + state]),
+      this.draft.values.state);
+    const prompts = {
+      claim: ['适用范围、条件和局限', '写下可检验的判断，以及什么结果会改变它。'],
+      inference: ['方法与前提', '说明如何从下面列出的依据得出或质疑命题。'],
+    };
+    const [summary, body] = prompts[kind] || ['', ''];
+    this.controls.get('summary').node.placeholder = summary;
+    this.controls.get('body').node.placeholder = body;
+    this.root.querySelector('.inspector-heading .item-id').textContent = kindNames[kind];
   }
 
   updateGroupControl() {
@@ -270,6 +300,13 @@ export class Inspector {
   renderSave() {
     const draft = this.draft;
     if (!draft || !this.saveStatus) return;
+    if (this.target.type === 'note' && this.reviewScope) {
+      const {kind, state} = draft.values;
+      this.reviewScope.hidden = !!draft.conflict || state === draft.base?.state || !reviewsInputs(kind, state);
+      this.reviewScope.textContent = state === 'contested' ?
+        '保存时将当前反证标为已评估。以后新增或改写的反证会再次提醒。' :
+        '保存时将确认当前全部依据，并把现有反证标为已评估。';
+    }
     this.saveStatus.textContent = saveLabels[draft.state];
     this.saveStatus.dataset.state = draft.state;
     const box = this.conflict;
@@ -278,15 +315,17 @@ export class Inspector {
     const current = this.current();
     const conflict = draft.conflict;
     box.replaceChildren(element('strong', {text: conflict ? '版本冲突 · 本地草稿已保留' : '保存失败 · 本地草稿已保留'}));
-    if (draft.error) box.append(element('p', {text: draft.error.message}));
+    if (draft.error && !conflict) box.append(element('p', {text: draft.error.message}));
     if (!conflict) {
       box.append(button('重试保存', () => this.save()));
       return;
     }
     const usable = current && !conflict.deleted && !(current.version < conflict.current?.version) &&
-      !(current.revision < conflict.revision) && (current.version !== draft.base.version ||
+      !(current.revision < conflict.revision) && (Number.isInteger(conflict.revision) || current.version !== draft.base.version ||
         current.revision !== draft.base.revision);
     if (usable) {
+      const recheck = this.target.type === 'note' && reviewsInputs(draft.values.kind, draft.patch.state);
+      if (recheck) box.append(element('p', {text: '图谱已变更，请先核对最新依据与反证。合入文字后需重新选择状态。'}));
       const describe = value => typeof value === 'string' ? value : JSON.stringify(value ?? null);
       for (const [key, value] of Object.entries(draft.patch)) {
         box.append(element('details', {}, element('summary', {text: fieldLabels[key]}),
@@ -295,10 +334,13 @@ export class Inspector {
       box.append(element('div', {className: 'toolbar'}, button('采用服务器版本', () => {
         draft.load(current);
         this.syncControls();
-      }), button('将草稿合入最新版本', () => {
+      }), button(recheck ? '保留文字，重新核对' : '将草稿合入最新版本', () => {
         draft.rebase(current);
+        if (recheck) {
+          draft.set('state', draft.values.kind === current.kind ? current.state : noteStates[draft.values.kind][0]);
+        }
         this.syncControls();
-        this.save();
+        if (!recheck) this.save();
       })));
     } else if (conflict.deleted) {
       box.append(element('p', {text: '此项目已被移除。可以从编辑器复制草稿内容。'}),
@@ -310,6 +352,28 @@ export class Inspector {
 
   runAfterSave(action) {
     return () => this.actions.run(() => this.actions.guard(action));
+  }
+
+  reviewAction(row, operation, source) {
+    // Capture the base now. Saving another draft or polling the server
+    // between reading and clicking must never advance it.
+    const graph = {id: row.graph_id, revision: row.revision};
+    const {ownSaves} = this;
+    return this.runAfterSave(async () => {
+      // Reviewing one source depends on two notes. Text saved from this inspector is known to the reader.
+      let {version} = row;
+      while (ownSaves.has(version)) version = ownSaves.get(version);
+      const versions = source && {[`note:${row.id}`]: version, [`note:${source.id}`]: source.version};
+      try {
+        await this.store.mutate([operation], graph, versions);
+      } catch (error) {
+        if (error.status !== 409) throw error;
+        await this.store.refresh(graph.id);
+        throw new Error(source ? '目标或来源笔记已更新，本次评估没有生效。请核对最新材料后再确认。' :
+          '图谱已更新，本次确认没有生效。请核对最新材料后再确认。');
+      }
+      await this.store.refresh(graph.id);
+    });
   }
 
   renderQuick() {
@@ -332,14 +396,15 @@ export class Inspector {
         options(this.moveControls.namedItem('target_graph_id'), choices);
         showDialog(byId('move-dialog'));
       })));
-    } else if (row.adoption_stale) {
-      actions.push(button('重新采纳前提', this.runAfterSave(async () => {
-        const item = this.current();
-        if (item.kind !== 'assumption' || item.state !== 'adopted') throw new Error('当前笔记不是已采纳的前提');
-        await api(`${graphPath(item.graph_id)}/notes/${id}`, 'PATCH',
-          {fields: {state: 'adopted'}, version: item.version});
-        await store.refresh();
-      })));
+    } else if (this.draft.values.kind === 'claim') {
+      actions.push(button('添加支持论证', () => this.actions.run(() => this.actions.create('note', 'inference', id))),
+        button('新建验证工单', () => this.actions.run(() => this.actions.create('ticket', 'note', id))));
+    }
+    const confirmation = confirmations[row.kind];
+    if (row.state === confirmation?.state && row.adoption_stale) {
+      const bulk = row.open_challenges?.length || row.pending_supports?.length;
+      actions.push(button(confirmation.label + (bulk ? '（含全部依据与反证）' : ''),
+        this.reviewAction(row, {op: 'note_update', note_id: id, fields: {state: row.state}})));
     }
     actions.push(button('删除', this.runAfterSave(async () => {
       if (!confirm(`删除「${this.current().title}」？`)) return;
@@ -363,6 +428,33 @@ export class Inspector {
     if (!choices.length) throw new Error('没有其他可连接的工单');
     options(this.dependencyControls.namedItem('ticket_id'), choices);
     showDialog(byId('dependency-dialog'));
+  }
+
+  // Inputs live on their source notes, so save this draft first and guard
+  // the inverse edit with the graph revision, not the inference's version.
+  inferenceInput() {
+    const {graph} = this.store;
+    const id = this.target.id;
+    const relationOf = {evidence: 'supports', assumption: 'assumes', claim: 'assumes'};
+    const used = new Set(graph.note_links.filter(l => l.target_id === id &&
+      (l.relation === 'supports' || l.relation === 'assumes')).map(l => l.source_note_id));
+    const choices = graph.notes.filter(n => relationOf[n.kind] && !used.has(n.id) && n.in_graph)
+      .map(n => [n.id, kindNames[n.kind] + ' · ' + n.title + ' (' + n.id + ')']);
+    if (!choices.length) return element('p', {className: 'empty', text: '可从图谱中的证据、假设或命题添加依据'});
+    const source = options(element('select', {'aria-label': '论证依据'}), choices);
+    const add = button('添加依据', () => {
+      const key = source.value;
+      this.actions.run(() => this.actions.guard(async () => {
+        const current = this.store.graph;
+        const note = current.notes.find(n => n.id === key);
+        if (current.id !== graph.id || !note || !relationOf[note.kind]) throw new Error('依据已更新，请重新选择');
+        await this.store.mutate([addNoteLink(current, key, {
+          relation: relationOf[note.kind], target_type: 'note', target_id: id,
+        })]);
+        await this.store.refresh();
+      }));
+    });
+    return element('div', {className: 'input-editor'}, source, add);
   }
 
   renderRelations() {
@@ -389,8 +481,6 @@ export class Inspector {
             await store.refresh();
           })));
       }
-      const item = this.current();
-      for (const note of item?.review_notes || []) rows.push(row('前提待复核', targetButton('note', note)));
     } else {
       const {links, kind} = this.draft.values;
       for (const [index, link] of links.entries()) {
@@ -399,31 +489,64 @@ export class Inspector {
           this.renderRelations();
         }));
       }
-      const allowed = kind === 'assumption' ? ['assumes', 'relates'] :
-        kind === 'evidence' ? ['supports', 'challenges', 'relates'] : ['relates'];
+      const allowed = outgoingRelations(kind);
+      if (kind === 'claim' || kind === 'inference') {
+        rows.push(element('li', {className: 'muted', text: kind === 'claim' ?
+          '用「关联」快速连接笔记。需要共同前提时，先添加支持论证。不同论证是独立的支持路径。' :
+          '一条论证中的前提和证据必须共同成立。'}));
+      }
       const relation = options(element('select', {'aria-label': '链接类型'}),
         allowed.map(key => [key, relationLabels[key]]));
-      const choices = [
-        ...graph.tickets.map(item => [String(item.id), `#${item.id} ${item.title}`]),
-        ...graph.notes.filter(item => item.id !== target.id).map(item => [item.id, `${item.id} ${item.title}`]),
-      ];
-      const other = options(element('select', {'aria-label': '链接目标'}), choices);
+      const other = element('select', {'aria-label': '链接目标'});
       const add = button('添加链接', () => {
         const {type, id} = readTarget(other.value);
         const link = {relation: relation.value, target_type: type, target_id: id};
-        if (this.draft.values.links.some(existing => existing.relation === link.relation &&
-            existing.target_type === type && existing.target_id === id)) return;
+        if (this.draft.values.links.some(existing => sameLink(existing, link))) return;
         this.draft.set('links', [...this.draft.values.links, link]);
         this.renderRelations();
-      }, {disabled: choices.length ? null : ''});
+      });
+      const updateTargets = () => {
+        const valid = (type, item) => item.id !== target.id && canLink(kind, relation.value, type, item.kind) &&
+          !links.some(link => link.relation === relation.value && link.target_id === item.id);
+        const choices = [
+          ...graph.tickets.filter(item => valid('ticket', item)).map(item => [String(item.id), `#${item.id} ${item.title}`]),
+          ...graph.notes.filter(item => valid('note', item)).map(item => [item.id, `${kindNames[item.kind]} · ${item.title} (${item.id})`]),
+        ];
+        options(other, choices.length ? choices : [['', '无可用目标']]);
+        other.disabled = add.disabled = !choices.length;
+      };
+      relation.addEventListener('change', updateTargets);
+      updateTargets();
       rows.push(element('li', {className: 'link-editor'}, relation, other, add));
     }
+    const current = this.current();
+    const reviews = (current?.review_notes || []).map(note =>
+      row('依据待复核', targetButton('note', note)));
+    this.reviewPanels = current && target.type === 'note' ? inputReviews(graph, current,
+      ref => this.actions.reference(ref), (...args) => this.reviewAction(...args), this.reviewPanels) : new Map();
+    const panels = [...this.reviewPanels.values()];
+    const {children} = this.reviewInputs;
+    if (panels.length !== children.length || panels.some((panel, i) => panel !== children[i])) {
+      this.reviewInputs.replaceChildren(...panels);
+    }
+    const inference = this.draft.values.kind === 'inference';
     const backlinks = graph.note_links.filter(link => link.target_type === target.type && link.target_id === target.id)
-      .map(link => row(relationLabels[link.relation], targetButton('note', link.source_note_id)));
-    relations.replaceChildren(element('h3', {text: target.type === 'ticket' ? '依赖与前提' : '链接'}),
+      .map(({relation, source_note_id: id}) => {
+        let label = relationLabels[relation];
+        if (relation === 'supports' && current?.pending_supports?.includes(id)) label = '待纳入依据';
+        if (relation === 'challenges' && Object.hasOwn(current?.challenge_reviews || {}, id)) {
+          return element('li', {className: 'reviewed-challenge'},
+            targetButton('note', id),
+            element('span', {className: 'muted', text: reviewedLabel(current.challenge_reviews[id])}));
+        }
+        return row(label, targetButton('note', id));
+      });
+    relations.replaceChildren(...(reviews.length ? [element('ul', {className: 'relations review-hints'}, ...reviews)] : []),
+      element('h3', {text: target.type === 'ticket' ? '依赖与前提' : inference ? '论证指向' : '链接'}),
       ...(rows.length ? [element('ul', {className: 'relations'}, ...rows)] :
         [element('p', {className: 'empty', text: '暂无连接'})]),
-      element('h3', {text: '反向链接'}),
+      element('h3', {text: inference ? '论证依据与反向链接' : '反向链接'}),
+      ...(inference ? [this.inferenceInput()] : []),
       ...(backlinks.length ? [element('ul', {className: 'relations'}, ...backlinks)] :
         [element('p', {className: 'empty', text: '暂无反向链接'})]));
   }

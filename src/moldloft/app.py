@@ -58,13 +58,14 @@ class NoteCreate(Payload):
     fields: dict
 
 
-class NotePatch(Payload):
+class NotePatch(Revision):
     fields: dict
     version: int
 
 
 class Mutation(Revision):
     operations: list[dict]
+    versions: dict[str, int] | None = None
 
 
 class Reanchor(Payload):

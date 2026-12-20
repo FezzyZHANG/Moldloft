@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+from pathlib import Path
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -44,6 +45,51 @@ class MirrorTests(StoreCase):
         self.assertEqual(resolve_mirror_path(str(target)), target.resolve())
         with patch.dict(os.environ, {"MOLDLOFT_MIRROR": str(target)}):
             self.assertEqual(resolve_mirror_path(), target.resolve())
+
+    def test_old_writers_refuse_the_manifest_before_pruning_files(self):
+        self.note("n-result", kind="claim", state="supported")
+        folder = self.root / "shared"
+        export_workspace(self.store, folder)
+        path = folder / "manifest.yaml"
+        manifest = yaml.safe_load(path.read_bytes())
+        self.assertEqual(manifest["min_writer_version"], 2)
+        # v1 _keys rejects extra fields even on equal revision or a forced sync.
+        self.assertTrue(manifest.keys() - {"format_version", "graphs", "sequences"})
+        doc = folder / "graphs/default/notes/n-result.md"
+        manifest.pop("min_writer_version")
+        path.write_bytes(yaml.safe_dump(manifest).encode())
+        doc.write_bytes(b"independent copy")
+        self.assertEqual(MirrorManager(self.store, folder).start()["state"], "synced")
+        self.assertEqual(doc.read_bytes(), b"independent copy")
+        self.assertEqual(yaml.safe_load(path.read_bytes())["min_writer_version"], 2)
+        manifest["min_writer_version"] = 3
+        path.write_bytes(yaml.safe_dump(manifest).encode())
+        self.assertEqual(MirrorManager(self.store, folder).sync(force=True)["state"], "error")
+        self.assertEqual(doc.read_bytes(), b"independent copy")
+
+    def test_manifest_stays_readable_until_publication_and_failure_rolls_back_documents(self):
+        folder = self.root / "shared"
+        ticket = self.ticket("Before")
+        export_workspace(self.store, folder)
+        self.store.patch_ticket(ticket, {"title": "After"}, version=1)
+        manifest = folder / "manifest.yaml"
+        doc = folder / f"graphs/default/tickets/{ticket:04d}.md"
+        previous = (manifest.read_bytes(), doc.read_bytes())
+        replace = Path.replace
+
+        def interrupt(path, dest):
+            self.assertNotEqual(path, manifest)
+            self.assertEqual(read_archive_revisions(folder), {"default": 1})
+            if dest == manifest:
+                self.assertIn(b"After", doc.read_bytes())
+                raise OSError("Publication interrupted")
+            return replace(path, dest)
+
+        with patch.object(Path, "replace", interrupt), self.assertRaisesRegex(OSError, "interrupted"):
+            export_workspace(self.store, folder)
+        self.assertEqual((manifest.read_bytes(), doc.read_bytes()), previous)
+        export_workspace(self.store, folder)
+        self.assertEqual(read_archive_revisions(folder), {"default": 2})
 
     def test_incremental_publish_skips_unchanged_files(self):
         first = self.ticket("Stable ticket")

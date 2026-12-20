@@ -65,7 +65,7 @@ export class WorkbenchStore {
   connection = 'offline';
   mirror = null;
   collapsed = new Set();
-  view = {mode: 'graph', search: '', status: '', group: '', local: false, direction: 'both', depth: 1,
+  view = {mode: 'graph', perspective: 'all', search: '', status: '', group: '', local: false, direction: 'both', depth: 1,
     showNotes: true, types: new Set(edgeTypes), connect: null};
   listeners = new Set();
   opening = 0;
@@ -196,8 +196,10 @@ export class WorkbenchStore {
     return api(`${graphPath(graph)}/search?${params}`);
   }
 
-  mutate(operations, graph = this.graph) {
-    return api(`${graphPath(graph.id)}/mutate`, 'POST', {operations, revision: graph.revision});
+  // Item versions narrow the check to the named notes. Otherwise any change to the graph conflicts.
+  mutate(operations, graph = this.graph, versions) {
+    return api(`${graphPath(graph.id)}/mutate`, 'POST', versions ? {operations, versions} :
+      {operations, revision: graph.revision});
   }
 
   async syncMirror(force = false) {

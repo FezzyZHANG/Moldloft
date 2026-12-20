@@ -181,6 +181,100 @@ class ApiTests(StoreCase):
         self.assertEqual(self.tool("get_proposal", proposal_id=second)["decision_note"], "Duplicate")
         self.assertEqual(self.api("POST", self.graph + "/proposals/clear", {"statuses": ["rejected"]}), {"cleared": 1})
 
+    def test_claim_and_inference_proposal_preserves_distinct_verification(self):
+        ops = [
+            dict(op="ticket_create", temp_id="new:test", fields=dict(title="Test")),
+            dict(op="note_create", id="n-path", fields=dict(kind="inference", title="论证",
+                 links=[dict(relation="supports", target_type="note", target_id="n-out")])),
+            dict(op="note_create", id="n-out", fields=dict(kind="claim", title="跨站结论",
+                 links=[dict(relation="tested_by", target_type="ticket", target_id="new:test")])),
+        ]
+        pid = self.tool("propose_changes", operations=ops, base_revision=0, summary="Research",
+                        rationale="Review")["proposal_id"]
+        self.assertEqual(self.api("GET", self.graph)["notes"], [])
+        self.api("POST", f"/api/proposals/{pid}/apply", {})
+        result = self.tool("get_item", target="n-out")["item"]
+        self.assertEqual(result["review_notes"], ["n-path"])
+        self.assertEqual(self.tool("get_ready_work")["tickets"][0]["review_notes"], [])
+        self.api("PATCH", self.graph + "/notes/n-path",
+                 dict(version=1, revision=self.store.revision(), fields=dict(state="accepted")))
+        self.assertEqual(self.tool("get_item", target="n-out")["item"]["review_notes"], [])
+        self.assertEqual(self.tool("search", query="跨站结论")["results"][0]["item_id"], "n-out")
+
+    def test_stale_note_patch_and_batch_cannot_confirm_an_unseen_challenge(self):
+        self.note("n-c", kind="claim")
+        seen = self.api("GET", self.graph)
+        version = seen["notes"][0]["version"]
+        self.note("n-x", kind="evidence", links=[dict(relation="challenges", target_type="note", target_id="n-c")])
+        current = self.api("GET", self.graph)
+        self.assertEqual(current["notes"][0]["version"], version)
+        path = self.graph + "/notes/n-c"
+        for state in ("supported", "contested"):
+            fields = dict(state=state)
+            for guard in ({}, dict(revision=seen["revision"])):
+                with self.subTest(state=state, guard=guard):
+                    err = self.api("PATCH", path, dict(version=version, fields=fields, **guard), 409)
+                    self.assertEqual(err["current"], current["revision"])
+                    self.api("POST", self.graph + "/mutate", dict(operations=[
+                        dict(op="note_update", note_id="n-c", fields=fields)], **guard), 409)
+        self.assertEqual(self.api("GET", self.graph), current)
+        self.assertEqual(self.store.get_item("n-c")["item"]["open_challenges"], ["n-x"])
+        self.api("PATCH", path, dict(version=version, fields=dict(summary="Independent edit")))
+        self.api("PATCH", path, dict(version=version + 1, revision=self.store.revision(), fields=dict(state="supported")))
+        self.assertEqual(self.store.get_item("n-c")["item"]["open_challenges"], [])
+
+    def test_a_direct_source_review_compares_only_its_two_notes(self):
+        tid = self.ticket("Use")
+        self.note("n-c", kind="claim", state="supported")
+        self.note("n-x", kind="evidence", links=[dict(relation="challenges", target_type="note", target_id="n-c")])
+        versions = {f"note:{n['id']}": n["version"] for n in self.api("GET", self.graph)["notes"]}
+        body = dict(operations=[dict(op="challenge_ack", note_id="n-c", source_note_id="n-x")])
+        self.api("PATCH", f"{self.graph}/tickets/{tid}", dict(version=1, fields=dict(description="Progress")))
+        self.api("POST", self.graph + "/mutate", body, 409)
+        self.api("POST", self.graph + "/mutate", dict(body, versions=dict(versions, **{"note:n-x": 9})), 409)
+        result = self.api("POST", self.graph + "/mutate", dict(body, versions=versions))
+        self.assertEqual(result["versions"], {"note:n-c": versions["note:n-c"]})
+        self.assertEqual(self.store.get_item("n-c")["item"]["open_challenges"], [])
+
+    def test_proposed_source_reviews_record_the_time_only_on_approval(self):
+        self.note("n-c", kind="claim", state="supported")
+        for key, relation in (("n-e", "supports"), ("n-x", "challenges")):
+            self.note(key, kind="evidence", links=[dict(relation=relation, target_type="note", target_id="n-c")])
+        def get():
+            return self.tool("get_item", target="n-c")["item"]
+        before = get()
+        self.assertEqual((before["pending_supports"], before["open_challenges"]), (["n-e"], ["n-x"]))
+        ops = [dict(op="basis_accept", note_id="n-c", source_note_id="n-e"),
+               dict(op="challenge_ack", note_id="n-c", source_note_id="n-x")]
+        pid = self.tool("propose_changes", operations=ops, base_revision=self.store.revision(),
+                        summary="Review two sources", rationale="Compare with data")["proposal_id"]
+        preview = self.api("GET", f"/api/proposals/{pid}")["preview"]
+        proposed = next(row for row in preview["notes"] if row["id"] == "n-c")
+        self.assertEqual(proposed["challenge_reviews"], {"n-x": ""})
+        self.assertEqual(get(), before)
+        when = "2026-12-17T10:00:01Z"
+        with patch("moldloft.store.utc_now", return_value=when):
+            self.api("POST", f"/api/proposals/{pid}/apply", {})
+        after = get()
+        self.assertEqual((after["pending_supports"], after["open_challenges"]), ([], []))
+        self.assertEqual(after["challenge_reviews"], {"n-x": when})
+        self.assertEqual(after["state"], before["state"])
+
+    def test_agents_see_and_acknowledge_a_rewritten_premise(self):
+        tid = self.ticket("Use")
+        self.note("n-premise", kind="assumption", state="adopted", links=[
+            dict(relation="assumes", target_type="ticket", target_id=tid)])
+        self.api("PATCH", self.graph + "/notes/n-premise", dict(version=1, fields=dict(body="Rewritten")))
+        self.assertEqual(self.tool("get_ready_work")["tickets"][0]["upstream_changes"], ["n-premise"])
+        pid = self.tool("propose_changes", operations=[dict(op="upstream_ack", target_type="ticket", target_id=tid)],
+                        base_revision=self.store.revision(), summary="No change needed",
+                        rationale="Still holds")["proposal_id"]
+        change, = self.api("GET", f"/api/proposals/{pid}")["changes"]
+        self.assertEqual((change["entity"], change["action"], change["fields"]["seen_text"]["after"]),
+                         ("note_links", "update", None))
+        self.api("POST", f"/api/proposals/{pid}/apply", {})
+        self.assertEqual(self.tool("get_item", target=str(tid))["item"]["upstream_changes"], [])
+
     def test_payload_budget_and_mcp_hosts(self):
         title, body = "Budget", "数" * 20000
         tid = self.ticket(title, description=body, tech_notes=body)

@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from contextlib import ExitStack, closing
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -17,10 +18,12 @@ import yaml
 from .db import connect, init_db, rebuild_fts, write_tx
 from .errors import DomainError
 from .git_truth import anchor_spec
-from .reducer import (ANCHOR_FIELDS, EDGE_KEY, LINK_KEY, NOTE_ID_RE, NOTE_KINDS, NOTE_RELATIONS,
+from .reducer import (ANCHOR_FIELDS, EDGE_KEY, LINK_KEY, NOTE_AUDIT, NOTE_ID_RE, NOTE_KINDS, NOTE_RELATIONS,
                       TICKET_PRIORITIES, TICKET_STATUSES, _Graph, _OP_KEYS, _validate_text)
 from .store import Store, _insert, _rows, _snapshot
 
+# Version 2 adds claims, inferences and the basis of a confirmation. Version 1 still imports.
+FORMAT_VERSION = 2
 _IDENTITY = ("id", "graph_id", "version")
 _DATES = ("created_at", "updated_at")
 _TICKET = (*_IDENTITY, "title", "status", "priority", "group_name", "parent_id")
@@ -72,6 +75,18 @@ def _unescape(body):
     return body.replace("<!-- moldloft:cr -->", "\r").replace("<!-- moldloft:literal:", "<!-- moldloft:")
 
 
+def _manifest(text):
+    manifest = _load(text)
+    _keys(manifest, ("format_version", "graphs"), ("sequences", "min_writer_version"))
+    version = manifest["format_version"]
+    if type(version) is not int or not 1 <= version <= FORMAT_VERSION:
+        raise DomainError(f"Unsupported workspace format {version}")
+    minimum = manifest.get("min_writer_version", 1)
+    if type(minimum) is not int or not 1 <= minimum <= FORMAT_VERSION:
+        raise DomainError(f"Unsupported minimum writer version {minimum}")
+    return manifest
+
+
 def _document(meta, body):
     return "---\n" + _yaml(meta) + "---\n" + body
 
@@ -111,7 +126,7 @@ def _links(links):
         raise DomainError("Expected links list")
     result = []
     for link in links:
-        _keys(link, LINK_KEY[1:])
+        _keys(link, LINK_KEY[1:], ("seen_text",))
         kind, key = link["target_type"], link["target_id"]
         if kind == "ticket":
             if isinstance(key, str) and re.fullmatch(r"[0-9]{1,19}", key):
@@ -121,13 +136,14 @@ def _links(links):
             raise DomainError("Invalid note link target")
         if link["relation"] not in NOTE_RELATIONS:
             raise DomainError("Invalid note link relation")
-        result.append(dict(relation=link["relation"], target_type=kind, target_id=key))
+        _text_fields(link, link.keys() & {"seen_text"})
+        result.append(dict(link, target_id=key))
     return result
 
 
 def _note_document(note, links, audit=()):
     meta = _select(note, (*_NOTE, *audit))
-    meta["links"] = [_select(link, LINK_KEY[1:]) for link in links]
+    meta["links"] = [_select(link, [k for k in (*LINK_KEY[1:], "seen_text") if k in link]) for link in links]
     return _document(meta, _escape(note["body"]))
 
 
@@ -137,7 +153,7 @@ def render_note_md(note: dict, links: list[dict]) -> str:
 
 def parse_note_md(text: str) -> tuple[dict, dict]:
     meta, body = _split(text)
-    _keys(meta, (*_NOTE, "links"), (*_DATES, "adopted_body_hash"))
+    _keys(meta, (*_NOTE, "links"), (*_DATES, *NOTE_AUDIT))
     fields = dict(_select(meta, _NOTE[3:]), links=_links(meta["links"]), body=_unescape(body))
     _validate_text(fields)
     if not isinstance(fields["kind"], str) or fields["state"] not in NOTE_KINDS.get(fields["kind"], ()):
@@ -183,7 +199,8 @@ def edit_in_editor(store: Store, target: str, *, editor=None, graph_id=None) -> 
                 revision = loaded["revision"] if delta.keys() & {"group_name", "parent_id"} else None
                 result = store.patch_ticket(item["id"], delta, revision=revision, **base)
             else:
-                result = store.patch_note(item["id"], delta, **base)
+                revision = loaded["revision"] if "state" in delta else None
+                result = store.patch_note(item["id"], delta, revision=revision, **base)
             response = dict(changed=True, result=result)
     except DomainError as exc:
         raise DomainError(exc.message, exc.status, **(exc.details | {"draft_path": str(path)})) from exc
@@ -236,15 +253,34 @@ def read_archive_revisions(root: Path | str) -> dict[str, int] | None:
     manifest = _safe(root, root / "manifest.yaml")
     if not manifest.is_file():
         return None
-    old = _load(manifest.read_bytes().decode("utf-8"))
-    _keys(old, ("format_version", "graphs"), ("sequences",))
-    if not isinstance(old["graphs"], list):
+    return _revisions(_manifest(manifest.read_bytes().decode("utf-8")))
+
+
+def _revisions(manifest):
+    if not isinstance(manifest["graphs"], list):
         raise DomainError("Expected workspace graphs")
     revisions = {}
-    for graph in old["graphs"]:
+    for graph in manifest["graphs"]:
         _keys(graph, _GRAPH)
         revisions[graph["id"]] = graph["revision"]
     return revisions
+
+
+def protect_mirror(root: Path, expected: dict[str, int]) -> None:
+    """Protect an early format-2 mirror even when start() skips a full export."""
+    path = _safe(root, root / "manifest.yaml")
+    original = path.read_bytes()
+    manifest = _manifest(original.decode("utf-8"))
+    if manifest["format_version"] < 2 or "min_writer_version" in manifest:
+        return
+    # Equal revision counters need not imply identical data. Do not republish
+    # the database here or modify the archived documents.
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        staged = Path(temp) / "manifest.yaml"
+        staged.write_bytes(_yaml(dict(manifest, min_writer_version=FORMAT_VERSION)).encode("utf-8"))
+        if _revisions(manifest) != expected or path.read_bytes() != original:
+            raise MirrorDivergenceError("Archive changed while protecting the mirror")
+        staged.replace(path)
 
 
 def check_mirror_divergence(
@@ -290,8 +326,7 @@ def _publish(root, folders, files):
     manifest = root / "manifest.yaml"
     previous = []
     if _safe(root, manifest).exists():
-        old = _load(manifest.read_bytes().decode("utf-8"))
-        _keys(old, ("format_version", "graphs"), ("sequences",))
+        old = _manifest(manifest.read_bytes().decode("utf-8"))
         previous = list(_graph_dirs(root, old["graphs"]).values())
     stale = set()
     for folder in previous:
@@ -314,8 +349,11 @@ def _publish(root, folders, files):
         to_write.append(path)
     if to_remove or to_write:
         with tempfile.TemporaryDirectory(dir=root) as temp, ExitStack() as rollback:
-            # The manifest is published last. All renames stay on the destination filesystem.
+            # Publish the manifest last in one rename. Moving it aside for a
+            # backup would let concurrent readers mistake a live mirror for an empty one.
             for index, path in enumerate([*to_remove, *to_write]):
+                if path == manifest:
+                    continue
                 _safe(root, path)
                 backup = Path(temp) / str(index)
                 if path in encoded:
@@ -327,6 +365,10 @@ def _publish(root, folders, files):
                 if path in encoded:
                     staged.replace(path)
                     rollback.callback(path.unlink)
+            if manifest in encoded:
+                staged = Path(temp) / "manifest.yaml"
+                staged.write_bytes(encoded[manifest])
+                staged.replace(_safe(root, manifest))
             rollback.pop_all()
     for folder in set(previous) - set(folders):
         for directory in (folder / "tickets", folder / "notes", folder):
@@ -364,17 +406,22 @@ def export_workspace(
                 files[folder / "tickets" / f"{ticket['id']:04d}.md"] = _ticket_document(ticket, _DATES)
             for note in snap["notes"]:
                 files[folder / "notes" / (note["id"] + ".md")] = _note_document(
-                    note, links[note["id"]], (*_DATES, "adopted_body_hash"))
-            files[folder / "edges.yaml"] = _yaml([[e[k] for k in EDGE_KEY] for e in snap["edges"]])
+                    note, links[note["id"]], (*_DATES, *NOTE_AUDIT))
+            files[folder / "edges.yaml"] = _yaml([[e[k] for k in (*EDGE_KEY, "seen_text") if k in e]
+                                                  for e in snap["edges"]])
             files[folder / "anchors.yaml"] = _yaml(snap["anchors"])
             files[folder / "proposals.yaml"] = _yaml(_rows(
                 conn, "SELECT rowid, * FROM proposals WHERE graph_id=? ORDER BY id", key))
-    files[root / "manifest.yaml"] = _yaml(dict(format_version=1, graphs=graphs, sequences=sequences))
+    # v1 mirror writers check the set of keys but ignore format_version.
+    # This field makes them fail before replacing or pruning any files.
+    files[root / "manifest.yaml"] = _yaml(dict(format_version=FORMAT_VERSION,
+                                               min_writer_version=FORMAT_VERSION,
+                                               graphs=graphs, sequences=sequences))
     _publish(root, folders.values(), files)
     return dict(graphs=len(graphs), directory=str(root))
 
 
-def _archived_document(path, graph_id, table):
+def _archived_document(path, graph_id, table, version):
     text = path.read_bytes().decode("utf-8")
     links, audit = [], _DATES
     if table == "tickets":
@@ -386,9 +433,24 @@ def _archived_document(path, graph_id, table):
         if not isinstance(meta["id"], str) or not NOTE_ID_RE.fullmatch(meta["id"]):
             raise DomainError("Invalid note ID")
         filename = meta["id"] + ".md"
-        audit = (*_DATES, "adopted_body_hash")
-        if meta.get("adopted_body_hash") is not None:
-            _text_fields(meta, ("adopted_body_hash",))
+        audit = (*_DATES, *NOTE_AUDIT)
+        if version == 1:
+            meta.setdefault("confirmed_basis", None)
+        _text_fields(meta, [k for k in NOTE_AUDIT if meta.get(k) is not None])
+        if meta.get("confirmed_basis") is not None:
+            basis = json.loads(meta["confirmed_basis"])
+            if not isinstance(basis, dict):
+                raise DomainError("Invalid confirmed basis")
+            _text_fields(basis, basis)
+            for name, value in basis.items():
+                if name.startswith("weighed_at:"):
+                    source = name.partition(":")[2]
+                    if not NOTE_ID_RE.fullmatch(source) or f"challenges:{source}" not in basis:
+                        raise DomainError("Missing challenge for assessment date")
+                    try:
+                        datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+                    except ValueError as exc:
+                        raise DomainError("Invalid challenge assessment date") from exc
         for link in fields.pop("links"):
             if link["target_type"] == "note" and link["target_id"] == meta["id"]:
                 raise DomainError("Self note link")
@@ -456,10 +518,7 @@ def _read_workspace(root):
             raise DomainError(f"Expected a list in {name}.yaml")
         return data
 
-    manifest = _load(read(root / "manifest.yaml"))
-    _keys(manifest, ("format_version", "graphs"), ("sequences",))
-    if type(manifest["format_version"]) is not int or manifest["format_version"] != 1:
-        raise DomainError("Unsupported workspace format")
+    manifest = _manifest(read(root / "manifest.yaml"))
     sequences = manifest.get("sequences", {})
     _keys(sequences, (), ("tickets", "anchors"))
     tables = defaultdict(list)
@@ -478,15 +537,17 @@ def _read_workspace(root):
             if not directory.is_dir():
                 raise DomainError(f"Missing workspace directory: {directory}")
             for path in sorted(directory.glob("*.md")):
-                row, links = _archived_document(_safe(root, path), key, table)
+                row, links = _archived_document(_safe(root, path), key, table, manifest["format_version"])
                 snap[table].append(row)
                 snap["note_links"].extend(links)
         for edge in records(folder, "edges"):
-            if not isinstance(edge, list) or len(edge) != 2:
+            if not isinstance(edge, list) or len(edge) not in (2, 3):
                 raise DomainError("Expected a pair of ticket IDs")
-            for value in edge:
+            for value in edge[:2]:
                 _integer(value, 1)
-            snap["edges"].append(dict(zip(EDGE_KEY, edge)))
+            row = dict(zip((*EDGE_KEY, "seen_text"), edge))
+            _text_fields(row, row.keys() & {"seen_text"})
+            snap["edges"].append(row)
         for row in snap["anchors"]:
             _validate_anchor(row, key)
         # The reducer checks both DAGs, same-graph targets, relation kinds and inherited groups.

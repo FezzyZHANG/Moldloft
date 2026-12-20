@@ -53,13 +53,14 @@ export async function computeLayout(projection, {engine, options = {}} = {}) {
   const layoutOptions = {
     'elk.algorithm': 'layered',
     'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
-    'elk.direction': 'RIGHT',
+    'elk.direction': projection.research ? 'DOWN' : 'RIGHT',
+    ...(projection.research ? {'elk.layered.layering.strategy': 'LONGEST_PATH'} : {}),
     'elk.edgeRouting': 'ORTHOGONAL',
     'elk.randomSeed': '1',
     'elk.aspectRatio': String(aspect),
     'elk.padding': '[top=8,left=8,bottom=8,right=8]',
-    'elk.layered.spacing.nodeNodeBetweenLayers': '36',
-    'elk.spacing.nodeNode': '24',
+    'elk.layered.spacing.nodeNodeBetweenLayers': projection.research ? '30' : '36',
+    'elk.spacing.nodeNode': projection.research ? '20' : '24',
   };
   const data = new Map();
   function configure({data: metadata, children, ...node}) {
@@ -67,8 +68,8 @@ export async function computeLayout(projection, {engine, options = {}} = {}) {
     if (!children?.length) return node;
     return {...node, children: children.map(configure), layoutOptions: {
       ...layoutOptions,
-      'elk.padding': metadata?.ticket ? '[top=122,left=18,bottom=18,right=18]' :
-        '[top=50,left=18,bottom=18,right=18]',
+      'elk.padding': metadata?.ticket ? `[top=${node.height + 8},left=18,bottom=18,right=18]` :
+        projection.research ? '[top=42,left=12,bottom=12,right=12]' : '[top=50,left=18,bottom=18,right=18]',
     }};
   }
   const parts = [];

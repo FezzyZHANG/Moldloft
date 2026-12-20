@@ -4,6 +4,36 @@ The canvas shows ticket dependencies and note links. Card accents identify
 the item, line patterns identify the relationship, and the inspector holds the
 editable text. For the graph rules, see [Architecture](ARCHITECTURE.md#graph-reduction).
 
+## Perspectives
+
+The three buttons above the canvas change the projection of the current graph
+and its table. A URL without a `view` parameter starts at **全量**. The browser
+keeps the graph ID and item ID when switching, even if the destination omits the
+item. In that case the inspector remains open and the canvas offers a return
+link. Explicitly following a link to an item outside the current perspective
+opens a perspective that contains it. A hidden selection in local mode still
+provides the starting point for finding its visible neighbors.
+
+| View | URL | Visible items |
+| --- | --- | --- |
+| 全量 | default | Tickets, containment, dependencies, notes and note links, with the existing filters. |
+| 知识 | `?view=knowledge` | On-graph notes and their links. Ticket status, group and the show-notes toggle are set aside. |
+| 工程 | `?view=engineering` | Tickets and their directly attached graph notes. A claim's verification tickets have a separate edge style. |
+
+Reference notes stay off the canvas. In the engineering view, two directly
+attached notes may share a path through a hidden inference. A dashed
+**经论证** edge represents a premise or supporting input followed by a support
+link. **经论证反驳** ends in a challenge, so a counter-argument stays visible in
+this view. Click either or press Enter to inspect the underlying inference.
+Rejected and superseded inferences are not folded into a path. The projection
+never writes these shortcuts back into the graph.
+
+Knowledge and engineering transitions pass through the full layout. The
+intermediate scene never changes the URL, selection or filters. Cards travel
+by stable item ID between fitted cameras, while route layers fade. The canvas
+caches up to three geometries and reads fresh item metadata on every paint.
+Reduced motion skips the intermediate scene and animations.
+
 ## Color and themes
 
 | Role | CSS properties | Where it appears |
@@ -29,7 +59,7 @@ See the [theme registry](src/moldloft/static/theme.js) and [CSS definitions](src
 
 ## Cards and accents
 
-Ticket and note faces are 114 SVG units tall and at most 244 wide. The title
+Standard ticket and note faces are 114 SVG units tall and at most 244 wide. The title
 wraps to two lines. A ticket's solid left bar is 4 units wide. Ready uses
 `--info`, in-progress uses `--attn` with a 6 px glow, and unfinished blockers
 override the fill with `--danger` on active tickets. Terminal tickets use
@@ -53,7 +83,21 @@ has vertices `(0,y+5) (5,y) (5,y+7) (0,y+12)`. The first starts at `y=2`,
 subsequent starts are 12 units apart, and a dash is drawn while
 `y + 12 <= height - 2`. Assumptions use `--attn`, questions `--info-soft`,
 evidence and general notes `--info`, and decisions `--struct`.
+Claims use a structure accent, inferences an attention accent and dashed
+outline. Graphs containing either kind on the canvas use a compact top-down
+layout for all three views. Their item faces measure 202 × 66 units plus
+21 units per visible badge row.
 See the [SVG drawing code](src/moldloft/static/canvas.js).
+
+Badges rank by urgency. Information (`--info`) marks ready work and pending
+evidence (**待纳入依据**). A notice
+(`--attn-soft`, **反证待评估**) asks for a look when convenient. Attention
+(`--attn`, **依据待复核**) asks for review before relying on the item. Danger
+(`--danger`) marks blocked work and drifted or missing pins. The status line under
+the canvas counts individual open challenges and pending supports. The
+inspector lets readers expand each source and act on it individually.
+An open review panel stays open through unrelated edits and closes when its
+target or source changes.
 
 ## Edges and navigation
 
@@ -61,8 +105,12 @@ See the [SVG drawing code](src/moldloft/static/canvas.js).
 | --- | --- | --- | --- |
 | `requires` (blocker → blocked ticket) | `--edge-requires` | 2.5, solid | Filled triangle `M0 1 L10 5 L0 9 z` |
 | `assumes` | `--attn-soft` | 2, `10 5` | Open chevron `M1 1 L9 5 L1 9` |
+| `supports` while awaiting admission | `--info` | 2.5, `5 4` | Same as admitted support |
 | `supports` | `--info` | 5, solid, with a 1.8-unit `--canvas-bg` line drawn over its center to form two rails | Same filled triangle as `requires` |
 | `challenges` | `--danger` | 2.6, `9 3 2 3` | Terminal bar and stem `M8 1 L8 9 M0 5 L8 5` |
+| `tested_by` | `--struct` | 2.5, `12 4 3 4` | Diamond |
+| `via` (display only) | `--attn-soft` | 2.5, `5 6` | Open chevron |
+| `via_challenges` (display only) | `--danger` | 2.5, `5 6` | Terminal bar and stem, as for `challenges` |
 | `relates` | `--muted` | 1.6, `2 5`, round caps | None |
 
 Each rendered edge receives a `userSpaceOnUse` SVG linear gradient from its
