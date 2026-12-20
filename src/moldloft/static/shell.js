@@ -43,7 +43,8 @@ export class Shell {
     });
     document.addEventListener('focusin', event => closeMenus(event.target.closest('.menu')));
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || event.isComposing || document.querySelector('dialog[open]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
+          document.querySelector('dialog[open]')) return;
       const menu = document.querySelector('.menu[open]');
       if (menu) {
         menu.open = false;

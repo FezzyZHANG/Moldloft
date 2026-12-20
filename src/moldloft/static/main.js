@@ -342,7 +342,15 @@ function renderCanvas(reason) {
   }
   byId('graph-stage').hidden = !show;
   byId('layers-menu').hidden = !show;
-  byId('clear-filters').hidden = !view.search && (knowledge || !view.status && !view.group);
+  const clear = byId('clear-filters');
+  clear.hidden = !view.search && (knowledge || !view.status && !view.group);
+  if (!clear.hidden) {
+    const filters = [view.search, !knowledge && view.group && sidebar.group.selectedOptions[0]?.text,
+      !knowledge && view.status && sidebar.status.selectedOptions[0]?.text].filter(Boolean);
+    clear.title = '清除筛选 · ' + filters.join(' / ');
+    clear.setAttribute('aria-label', clear.title);
+    clear.querySelector('span').textContent = filters.join(' · ') || '清除筛选';
+  }
   byId('canvas-tools').hidden = !show;
   byId('canvas-frame').hidden = !show;
   byId('list-view').hidden = show;
@@ -470,7 +478,8 @@ legend.addEventListener('change', () => store.updateView({
 byId('dismiss-notice').addEventListener('click', () => { byId('notice').hidden = true; });
 
 window.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && store.view.connect && !document.querySelector('dialog[open]')) {
+  if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing &&
+      store.view.connect && !document.querySelector('dialog[open]')) {
     store.updateView({connect: null});
   }
 });

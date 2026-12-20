@@ -1,10 +1,11 @@
 import {filterItems, groupKey, groupValue} from './layout.js';
 import {addNoteLink} from './knowledge.js';
 import {api, graphPath, targetName} from './store.js';
-import {bindForm, button, byId, element, kindNames, noteKinds, options, showDialog, stateNames, statuses} from './ui.js';
+import {bindForm, button, byId, element, kindNames, noteKinds, options, priorities, showDialog, stateNames, statuses} from './ui.js';
 
 const empty = text => element('p', {className: 'empty', text});
 const statusText = new Map(statuses);
+const priorityText = new Map(priorities);
 
 export class Sidebar {
   constructor(store, actions) {
@@ -149,7 +150,7 @@ export class Sidebar {
         className: 'item-button', 'aria-current': active ? 'true' : null, title: `${row.title} (${key})`,
         'data-item': `${type}:${row.id}`,
       });
-      node.prepend(element('span', {className: 'item-id', text: key}));
+      node.prepend(element('span', {className: 'item-id', text: key, title:key}));
       return node;
     }
     if (type === 'ticket') {
@@ -180,9 +181,21 @@ export class Sidebar {
     return node;
   }
 
+  renderProposals() {
+    const {proposals, selection} = this.store;
+    byId('proposal-list').replaceChildren(...(proposals.length ? proposals.map(proposal =>
+      button(proposal.summary, () => this.actions.run(() => this.actions.select({type: 'proposal', id: proposal.id})), {
+        className: 'item-button proposal-item', 'aria-current': selection?.id === proposal.id ? 'true' : null,
+        title: proposal.applicable ? '待审核' : '待审核 · 当前不可应用',
+        'data-item': `proposal:${proposal.id}`,
+      })) : [empty('没有待审提案')]));
+  }
+
   renderItems() {
-    const {graph, view, collapsed, proposals, selection} = this.store;
+    const {graph, view, collapsed} = this.store;
     if (!graph) return;
+    this.renderProposals();
+    if (view.mode === 'overview') return;
     const focus = document.activeElement;
     const focusRegion = focus?.closest('#navigator, #list-view');
     const focusKey = focus?.dataset.item;
@@ -204,10 +217,15 @@ export class Sidebar {
       if (!index.has(key)) index.set(key, []);
       index.get(key).push(row);
     }
-    const toggle = (key, label) => button(collapsed.has(key) ? '+' : '−', () => this.actions.collapse(key), {
-      className: 'tree-toggle', 'aria-expanded': !collapsed.has(key), 'aria-label': label,
-      'data-item': `toggle:${key}`,
-    });
+    const toggle = (key, label, group = false) => {
+      const sign = collapsed.has(key) ? '+' : '−';
+      const control = button(group ? null : sign, () => this.actions.collapse(key), {
+        className: group ? 'tree-group-name' : 'tree-toggle', 'aria-expanded': !collapsed.has(key),
+        'aria-label': label, 'data-item': `toggle:${key}`,
+      });
+      if (group) control.append(element('span', {className:'tree-toggle', text:sign}), label);
+      return control;
+    };
     const tree = rows => element('ul', {className: 'ticket-branches'}, ...rows.map(row => {
       const key = `t:${row.id}`;
       const branch = children.get(row.id);
@@ -222,7 +240,7 @@ export class Sidebar {
         const key = groupKey(name);
         const title = name || '未分组';
         return element('div', {className: 'tree-group'},
-          element('div', {className: 'tree-group-name'}, toggle(key, title), element('span', {text: title})),
+          toggle(key, title, true),
           ...(!collapsed.has(key) ? [tree(rows)] : []));
       }) : [empty('没有符合条件的工单')]));
     for (const [id, active] of [['note-list', true], ['reference-list', false]]) {
@@ -230,12 +248,6 @@ export class Sidebar {
       byId(id).replaceChildren(...(rows.length ? rows.map(row => this.itemButton('note', row)) :
         [empty('没有符合条件的笔记')]));
     }
-    byId('proposal-list').replaceChildren(...(proposals.length ? proposals.map(proposal =>
-      button(proposal.summary, () => this.actions.run(() => this.actions.select({type: 'proposal', id: proposal.id})), {
-        className: 'item-button proposal-item', 'aria-current': selection?.id === proposal.id ? 'true' : null,
-        title: proposal.applicable ? '待审核' : '待审核 · 当前不可应用',
-        'data-item': `proposal:${proposal.id}`,
-      })) : [empty('没有待审提案')]));
     if (view.mode === 'list') this.renderTable(matching, notes);
     if (focusKey && focusRegion && !focus.isConnected) {
       [...focusRegion.querySelectorAll('[data-item]')].find(node => node.dataset.item === focusKey)
@@ -246,7 +258,7 @@ export class Sidebar {
   renderTable(tickets, notes) {
     const list = byId('list-view');
     const rows = [
-      ...tickets.map(row => ['ticket', row, statusText.get(row.status), row.priority, row.group_name]),
+      ...tickets.map(row => ['ticket', row, statusText.get(row.status), priorityText.get(row.priority), row.group_name || '未分组']),
       ...notes.map(row => ['note', row, stateNames[row.state] || row.state, kindNames[row.kind],
         row.in_graph ? '图谱笔记' : '概览 / 参考']),
     ];
@@ -257,7 +269,10 @@ export class Sidebar {
     list.replaceChildren(element('table', {className: 'item-table'},
       element('thead', {}, element('tr', {}, ...['项目', '状态', '优先级 / 类型', '分组 / 位置']
         .map(text => element('th', {scope: 'col', text})))),
-      element('tbody', {}, ...rows.map(([type, row, ...columns]) => element('tr', {},
-        element('td', {}, this.itemButton(type, row, {table: true})), ...columns.map(text => element('td', {text})))))));
+      element('tbody', {}, ...rows.map(([type, row, status, detail, group]) => element('tr', {},
+        element('td', {}, this.itemButton(type, row, {table: true})),
+        element('td', {}, element('span', {className: type === 'ticket' ?
+          'item-status status-' + row.status : 'item-state state-' + row.state, text: status})),
+        element('td', {text: detail}), element('td', {text: group}))))));
   }
 }

@@ -185,7 +185,8 @@
 #layers-menu .menu-panel { min-width: 164px; }
 .legend { display:grid; gap: 0; }
 .legend label { padding: 7px 8px; cursor:pointer; font-size: 13px; gap: 10px; }
-#clear-filters { font-size:12px; color:var(--attn); }
+#clear-filters { display:flex; align-items:center; gap:5px; max-width:min(200px,100%); font-size:12px; color:var(--attn); }
+#clear-filters span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #clear-filters .icon { width:14px; }
 #canvas-tools {
   position:absolute;
@@ -256,8 +257,6 @@
   .masthead .menu-panel { right:10px; top:52px; }
   .mast-actions .menu > summary, #open-palette { padding:8px; }
   #create-menu > summary { margin-left:2px; padding-inline:8px; }
-  .item-table th, .item-table td { padding: 8px 4px; font-size:12px; }
-  .item-table th:first-child { width:50%; }
   .graph-stats { font-size:11px; }
 }
 @container (max-width:620px) {
@@ -275,7 +274,6 @@
   .local-tools:has(#local[data-active]) { flex-wrap:wrap; max-width:140px; justify-content:center; }
   #canvas-frame:has(+ #canvas-tools #local[data-active]) { --canvas-bottom:110px; }
   .perspectives button { min-width:40px; padding-inline:5px; }
-  .item-table { min-width: 360px; }
 }
 @media (prefers-reduced-motion:reduce) {
   .splitter { transition:none; }

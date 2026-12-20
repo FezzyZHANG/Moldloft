@@ -3,7 +3,6 @@ import {groupsFor, overviewItems, readBookmark, setBookmark} from './overview-mo
 import {findItem, targetName, targetParam} from './store.js';
 import {byId, button, element, kindNames, stateNames} from './ui.js';
 
-const PAGE = 8;
 const targetOf = row => ({type: typeof row.id === 'number' ? 'ticket' : 'note', id: row.id});
 const labelOf = row => targetName(targetOf(row).type, row.id);
 const span = (className, text) => element('span', {className, text});
@@ -13,12 +12,18 @@ export class Overview {
     this.store = store;
     this.actions = actions;
     this.root = byId('overview');
+    this.small = matchMedia('(max-width: 620px)');
+    this.small.onchange = () => {
+      if (this.groups?.length) this.renderGroups();
+    };
     this.atlas = new Atlas(byId('atlas'), key => {
       this.group = key === this.group ? null : key;
       this.atlas.select(this.group);
       this.renderReading();
-    });
+      if (this.small.matches && this.group) byId('reading').scrollIntoView({block:'start'});
+    }, group => this.previewGroup(group));
     this.expanded = new Set();
+    this.page = 0;
     byId('atlas-prev').onclick = () => this.turn(-1);
     byId('atlas-next').onclick = () => this.turn(1);
     byId('overview-all').onclick = () => {
@@ -36,6 +41,17 @@ export class Overview {
   }
 
   get current() { return this.groups?.find(g => g.key === this.group); }
+
+  previewGroup(group) {
+    const meta = byId('reading-meta');
+    if (!group || group.key === this.group) {
+      meta.textContent = this.description;
+      return;
+    }
+    const active = group.rows.find(row => row.status === 'in_progress');
+    const about = active ? '进行中 · ' + active.title : group.rows[0].title;
+    meta.textContent = group.label + '　/　' + about;
+  }
 
   syncBookmark() {
     const {graph, selection} = this.store;
@@ -63,12 +79,18 @@ export class Overview {
   }
 
   renderGroups() {
-    const start = this.page*PAGE, count = this.groups.length;
-    const visible = this.groups.slice(start, start+PAGE);
-    byId('atlas-pages').hidden = count <= PAGE;
+    const limit = this.small.matches ? 4 : 8;
+    const count = this.groups.length;
+    const index = this.groups.findIndex(g => g.key === this.group);
+    if (index < 0) this.group = null;
+    this.page = index >= 0 ? Math.floor(index/limit) :
+      Math.max(0,Math.min(this.page,Math.ceil(count/limit)-1));
+    const start = this.page*limit;
+    const visible = this.groups.slice(start,start+limit);
+    byId('atlas-pages').hidden = count <= limit;
     byId('atlas-prev').disabled = start === 0;
-    byId('atlas-next').disabled = start+PAGE >= count;
-    byId('atlas-page').textContent = (this.page+1) + ' / ' + Math.ceil(count/PAGE);
+    byId('atlas-next').disabled = start+limit >= count;
+    byId('atlas-page').textContent = (this.page+1) + ' / ' + Math.ceil(count/limit);
     this.atlas.show(visible, this.group);
     const max = Math.max(1,...this.atlas.lots.map(lot => lot.step));
     byId('unit-key').textContent = max === 1 ? '一格一项' : '每格最多 ' + max + ' 项';
@@ -88,10 +110,6 @@ export class Overview {
     const focus = document.activeElement;
     const key = this.root.contains(focus) ? focus?.dataset.key : null;
     this.groups = groupsFor(graph);
-    const index = this.groups.findIndex(g => g.key === this.group);
-    if (index === -1) this.group = null;
-    this.page = index >= 0 ? Math.floor(index/PAGE) :
-      Math.max(0,Math.min(this.page, Math.ceil(this.groups.length/PAGE)-1));
     const tickets = graph.tickets.length > 0;
     const empty = !this.groups.length;
     byId('overview-title').textContent = graph.name;
@@ -175,8 +193,9 @@ export class Overview {
     if (!sections.length) sections.push(this.section('closed','已关闭',tickets));
     byId('reading-columns').replaceChildren(...sections);
     byId('reading-title').textContent = group ? group.label : '全部方向';
-    byId('reading-meta').textContent = [tickets.length + ' 工单', notes.length +
-      (group && tickets.length ? ' 直接关联笔记' : ' 笔记')].join('  /  ');
+    this.description = group ? [tickets.length + ' 工单', notes.length +
+      (tickets.length ? ' 直接关联笔记' : ' 笔记')].join('  /  ') : '按最近更新排列';
+    this.previewGroup(null);
     byId('overview-all').hidden = !group;
     byId('explore').querySelector('span').textContent = !group ? '进入图谱' :
       this.store.graph.tickets.length ? '查看分组图谱' : '进入知识视图';

@@ -110,8 +110,9 @@ function draw(ctx, w, h, {lots, cols, hover, selected, colors}, dx, dy) {
       for (let j=0; j<size; j++) {
         const state = cells[i*size+j-start];
         const cx = x+(j-i)*cell, cz = z+(size-i-j-1)*cell;
-        if (!state || state === 'closed') {
-          face(tile(cx,cz,cell*.89,floor),null,state ? colors.done : colors.lines);
+        if (!state) continue;
+        if (state === 'closed') {
+          face(tile(cx,cz,cell*.89,floor),null,colors.done);
           continue;
         }
         const rise = state === 'active' ? 46 : state === 'done' ? 23 : 10;
@@ -123,9 +124,10 @@ function draw(ctx, w, h, {lots, cols, hover, selected, colors}, dx, dy) {
 }
 
 export class Atlas {
-  constructor(root, choose) {
+  constructor(root, choose, preview) {
     this.root = root;
     this.choose = choose;
+    this.preview = preview;
     this.canvas = root.querySelector('canvas');
     this.ctx = this.canvas.getContext('2d');
     this.grid = root.querySelector('.atlas-grid');
@@ -145,7 +147,8 @@ export class Atlas {
     this.grid.replaceChildren(...this.lots.map(({key, label, rows, step}) => {
       const title = label + ' · ' + rows.length + (rows[0].status ? ' 工单' : ' 笔记');
       const node = button(null, () => this.choose(key), {
-        'aria-label': title, title: title + (step > 1 ? '，每格最多 ' + step + ' 项' : ''),
+        'aria-label': title, 'data-key': key, 'aria-controls': 'reading',
+        title: title + (step > 1 ? '，每格最多 ' + step + ' 项' : ''),
       });
       node.append(element('span', {className: 'lot-label'}, element('span', {text: label}),
         element('b', {text: rows.length})));
@@ -166,17 +169,18 @@ export class Atlas {
   highlight(key) {
     if (this.hover === key) return;
     this.hover = key;
+    this.preview(this.lots.find(lot => lot.key === key));
     this.paint();
   }
 
   resize() {
     if (!this.root.clientWidth || !this.lots.length) return;
     const w = this.root.clientWidth;
-    this.cols = Math.min(w < 540 ? 2 : 4, Math.ceil(this.lots.length/2) || 1);
-    if (this.lots.length <= 3) this.cols = Math.min(3,this.lots.length,w < 540 ? 2 : 3);
+    const maxCols = w < 530 ? 2 : 4;
+    this.cols = Math.min(maxCols, this.lots.length > 4 ? Math.ceil(this.lots.length/2) : this.lots.length);
     this.grid.style.setProperty('--cols', this.cols);
     const h = this.root.clientHeight;
-    const dpr = Math.min(devicePixelRatio, 2);
+    const dpr = Math.min(Math.max(1.5,devicePixelRatio),2);
     this.canvas.width = Math.round(w*dpr);
     this.canvas.height = Math.round(h*dpr);
     this.ctx.setTransform(dpr,0,0,dpr,0,0);
