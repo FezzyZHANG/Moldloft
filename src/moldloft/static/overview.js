@@ -40,6 +40,7 @@ export class Overview {
       const same = targetParam(this.mark) === targetParam(selection);
       setBookmark(graph, same ? null : selection);
       this.syncBookmark();
+      actions.cue(same ? 'close' : 'pin');
     });
   }
 
@@ -142,7 +143,7 @@ export class Overview {
     const target = targetOf(row);
     const note = target.type === 'note';
     const node = button(null, () => this.actions.run(() => this.actions.select(target)), {
-      className, title: row.title, 'data-key': targetParam(target),
+      className, title: row.title, 'data-key': targetParam(target), 'data-item': `${target.type}:${target.id}`,
     });
     if (className === 'entry') {
       const meta = span('entry-meta');

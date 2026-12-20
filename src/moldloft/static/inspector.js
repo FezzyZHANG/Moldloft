@@ -152,6 +152,7 @@ export class Inspector {
       }
       try {
         const result = await api(path, 'PATCH', payload);
+        if (isTicket && fields.status === 'done' && base.status !== 'done') this.actions.cue('complete');
         const version = result.versions[`${target.type}:${target.id}`] ?? base.version;
         if (version > base.version) this.ownSaves.set(base.version, version);
         await this.store.refresh(graphId).catch(this.actions.report);

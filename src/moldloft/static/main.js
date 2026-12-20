@@ -8,6 +8,7 @@ import {Overview} from './overview.js';
 import {readMode, Shell} from './shell.js';
 import {Review} from './review.js';
 import {Sidebar} from './sidebar.js';
+import {Sound} from './sound.js';
 import {findItem, localCenter, readTarget, targetName, targetParam, WorkbenchStore} from './store.js';
 import {ThemeManager, THEMES} from './theme.js';
 import {button, byId, kindNames, options} from './ui.js';
@@ -23,8 +24,10 @@ const run = async action => {
 };
 
 const store = new WorkbenchStore(report);
+const sound = new Sound();
 const actions = {
   report, run,
+  cue: name => sound.play(name),
   guard: action => inspector.beforeAction(action),
   create: (...args) => sidebar.create(...args),
   mode: changeMode,

@@ -200,6 +200,7 @@ export class Review {
     try {
       const payload = method === 'apply' ? {edits: this.edits(), note} : {reason: note};
       await api(`${proposalPath(id)}/${method}`, 'POST', payload);
+      this.actions.cue(method === 'apply' ? 'complete' : 'close');
     } catch (error) {
       if (this.id === id && this.graphId === graph) this.message.textContent = error.message;
       this.actions.report(error);

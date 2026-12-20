@@ -324,7 +324,7 @@ export class Canvas {
       const ticket = typeof item.id === 'number';
       const role = key === focus ? '中心' : key === this.selected ? '选中' : '进行中';
       const label = button(null, () => this.actions.pickNode(ticket ? 'ticket' : 'note', item.id), {
-        className: 'graph-landmark', title: item.title,
+        className: 'graph-landmark', title: item.title, 'data-item': `${ticket ? 'ticket' : 'note'}:${item.id}`,
       });
       label.style.cssText = `left:${x}px; top:${y}px; width:${width}px; height:${height}px`;
       label.append(element('span', {text: `${role}　${ticket ? '#' + item.id : kindNames[item.kind]}`}),
