@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Knowledge ranges isolate arguments, decisions with sources and open
+  questions. Engineering focuses on work by default, with all attached notes
+  and tickets alone available on demand. The URL retains the range and
+  local graph settings.
+
 - Empty, ticket-only and note-only graphs now survive a Git checkout.
   Exports keep the required empty directories with zero-byte `.gitkeep` files.
 - Local publishers serialize by directory before reading a snapshot. Mirror

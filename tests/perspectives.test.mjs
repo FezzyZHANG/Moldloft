@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs} from '../src/moldloft/static/knowledge.js';
-import {edgeTypes, filterItems, previewOverlay, project} from '../src/moldloft/static/layout.js';
+import {edgeTypes, filterItems, previewOverlay, project, readNeighborhood, readScope,
+  writeNeighborhood} from '../src/moldloft/static/layout.js';
 import {noteStates} from '../src/moldloft/static/ui.js';
 import {animateView, startPose, viewPath} from '../src/moldloft/static/view-transition.js';
 
@@ -165,6 +166,68 @@ test('a pending support has its own cue without becoming a new graph relation', 
     assert.ok(result.height >= 87);
   }
   assert.deepEqual(graph, before);
+});
+
+test('engineering keeps actionable notes and can restore background links or show only work', () => {
+  const graph = fixture();
+  function add(id, kind, state, relation = 'relates') {
+    graph.notes.push({id, title: id, kind, state, in_graph: true});
+    graph.note_links.push({source_note_id: id, relation, target_type: 'ticket', target_id: 2});
+  }
+  add('n-why', 'question', 'resolved');
+  add('n-ask', 'question', 'open');
+  add('n-plan', 'decision', 'accepted');
+  add('n-old', 'decision', 'superseded');
+  add('n-document', 'note', 'active');
+  add('n-trial', 'claim', 'proposed', 'tested_by');
+  const saved = structuredClone(graph);
+  const items = engineeringScope => {
+    const view = {perspective: 'engineering', engineeringScope};
+    const canvas = visible(project(graph, new Set(), view));
+    const {matching, notes} = filterItems(graph, view);
+    assert.deepEqual(canvas, [...matching.map(t => 't:' + t.id), ...notes.map(n => 'n:' + n.id)].sort());
+    return canvas;
+  };
+  assert.deepEqual(items('work'), ['n:n-a', 'n:n-ask', 'n:n-plan', 'n:n-result', 'n:n-trial', 't:1', 't:2']);
+  assert.equal(items('linked').length, 10);
+  assert.deepEqual(items('tickets'), ['t:1', 't:2']);
+  assert.equal(visible(project(graph)).length, 12);
+  assert.deepEqual(graph, saved);
+});
+
+test('knowledge lenses use real inputs or one-hop references without inferring support', () => {
+  const graph = fixture();
+  const add = (source_note_id, relation, target_id) =>
+    graph.note_links.push({source_note_id, relation, target_id, target_type: 'note'});
+  graph.notes.push({id: 'n-d', title: 'Choice', kind: 'decision', state: 'accepted', in_graph: true},
+    {id: 'n-p', title: 'Premise', kind: 'assumption', state: 'adopted', in_graph: true});
+  add('n-p', 'assumes', 'n-step');
+  add('n-d', 'relates', 'n-extra');
+  add('n-d', 'relates', 'n-ref');
+  add('n-extra', 'relates', 'n-result');
+  const saved = structuredClone(graph);
+  const show = knowledgeScope => project(graph, new Set(), {perspective: 'knowledge', knowledgeScope});
+  assert.deepEqual(visible(show('arguments')), ['n:n-a', 'n:n-p', 'n:n-result', 'n:n-step']);
+  assert.deepEqual(types(show('arguments')), ['assumes', 'supports', 'supports']);
+  assert.deepEqual(visible(show('decisions')), ['n:n-d', 'n:n-extra']);
+  assert.deepEqual(types(show('decisions')), ['relates']);
+  assert.deepEqual(visible(show('open')), ['n:n-d', 'n:n-extra', 'n:n-result']);
+  assert.equal(visible(show('all')).length, 6);
+  assert.deepEqual(graph, saved);
+});
+
+test('scope and local links reject invalid input and round trip without touching other parameters', () => {
+  assert.equal(readScope('all', 'linked'), undefined);
+  assert.equal(readScope('knowledge', 'linked'), 'all');
+  assert.equal(readScope('engineering', 'arguments'), 'work');
+  assert.equal(readScope('engineering', 'tickets'), 'tickets');
+  const query = new URLSearchParams('graph=default&item=4&direction=sideways&depth=200&local=no');
+  assert.deepEqual(readNeighborhood(query), {local: false, depth: 1, direction: 'both'});
+  const state = {local: true, depth: 2, direction: 'upstream'};
+  writeNeighborhood(query, state);
+  assert.deepEqual(readNeighborhood(query), state);
+  writeNeighborhood(query, {...state, local: false});
+  assert.equal(String(query), 'graph=default&item=4');
 });
 
 test('both directions go through the full layout exactly once, except for reduced motion', () => {

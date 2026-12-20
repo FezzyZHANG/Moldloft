@@ -716,6 +716,13 @@ body.resizing {
   grid-template-columns: repeat(3, minmax(60px, 1fr));
 }
 
+#view-scope {
+  margin-right: auto;
+  min-width: 8em;
+  color: var(--ink);
+  font-size: 13px;
+}
+
 .perspectives button {
   font-weight: 600;
   color: var(--ink2);

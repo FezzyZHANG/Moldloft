@@ -87,7 +87,8 @@ export class Canvas {
     for (const [type, d] of Object.entries(markerShapes)) {
       for (const tone of EDGE_TONES) {
         const marker = svg('marker', {id: `arrow-${type}-${tone}`, viewBox: '0 0 10 10', refX: 9, refY: 5,
-          markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse'});
+          markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse',
+          ...(type === 'supports' ? {markerUnits: 'userSpaceOnUse', markerWidth: 15, markerHeight: 15} : {})});
         marker.append(svg('path', {d, class: `arrow ${type} tone-${tone}`}));
         defs.append(marker);
       }
@@ -506,8 +507,9 @@ export class Canvas {
       card.append(svg('text', {x: 14, y: 19, class: 'node-meta'}, label));
     }
     this.context.font = '600 14px system-ui, sans-serif';
+    const maxLines = data.face?.lines || (item ? 2 : 1);
     const lines = wrapText(caption, width - (hasChildren ? 60 : 29),
-      text => this.context.measureText(text).width, item ? 2 : 1);
+      text => this.context.measureText(text).width, maxLines);
     lines.forEach((line, i) => card.append(svg('text', {
       class: 'node-title', x: item ? 14 : 12, y: (item ? 41 : 25) + 17 * i,
     }, line)));
@@ -516,7 +518,7 @@ export class Canvas {
     const challenge = note?.open_challenges?.length;
     const pending = note?.pending_supports?.length;
     const compact = premise && challenge && pending;
-    this.badges(card, data.face ? 65 : 67, [
+    this.badges(card, data.face ? 65 + (maxLines - 2) * 17 : 67, [
       [count ? 'blocked' : 'ready', count ? `${count} 项阻塞` : ticket?.ready ? '可执行' : ''],
       ['premise', premise ? compact ? '待复核' : '依据待复核' : ''],
       ['challenged', challenge ? compact ? '有反证' : '反证待评估' : ''],

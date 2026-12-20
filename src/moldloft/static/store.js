@@ -66,7 +66,8 @@ export class WorkbenchStore {
   mirror = null;
   collapsed = new Set();
   view = {mode: 'graph', perspective: 'all', search: '', status: '', group: '', local: false, direction: 'both', depth: 1,
-    showNotes: true, types: new Set(edgeTypes), connect: null};
+    showNotes: true, types: new Set(edgeTypes), connect: null,
+    knowledgeScope: 'all', engineeringScope: 'work'};
   listeners = new Set();
   opening = 0;
   graphEpoch = 0;

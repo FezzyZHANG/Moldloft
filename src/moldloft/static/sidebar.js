@@ -196,7 +196,7 @@ export class Sidebar {
     this.status.value = view.status;
     this.group.value = view.group;
     const knowledge = view.perspective === 'knowledge';
-    this.status.disabled = this.group.disabled = knowledge;
+    this.status.closest('.nav-filters').hidden = knowledge;
     byId('ticket-section').hidden = knowledge;
     byId('reference-list').closest('section').hidden = view.perspective === 'engineering';
     byId('graph-mode').setAttribute('aria-pressed', view.mode === 'graph');

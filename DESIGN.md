@@ -18,7 +18,24 @@ provides the starting point for finding its visible neighbors.
 | --- | --- | --- |
 | 全量 | default | Tickets, containment, dependencies, notes and note links, with the existing filters. |
 | 知识 | `?view=knowledge` | On-graph notes and their links. Ticket status, group and the show-notes toggle are set aside. |
-| 工程 | `?view=engineering` | Tickets and their directly attached graph notes. A claim's verification tickets have a separate edge style. |
+| 工程 | `?view=engineering` | Tickets and notes directly relevant to execution. A claim's verification tickets have a separate edge style. |
+
+The range selector applies to both canvas and table. **知识** starts with
+all notes. **命题与论证** (`scope=arguments`) follows the formal inputs of
+claims and inferences. **决策与出处** (`scope=decisions`) and **未解问题**
+(`scope=open`) include their immediate note neighbors. Such a reference
+retains its original relation and never implies support.
+
+**工程** starts with ticket links other than `relates`, plus linked accepted
+decisions, open questions and both endpoints of folded arguments.
+**全部关联** (`scope=linked`) includes all directly attached graph notes.
+**仅工单** (`scope=tickets`) hides notes for this perspective. The full
+graph's show-notes preference is independent. An omitted selection can open
+its related tickets from the selection banner.
+
+Local graph URLs carry `item`, `local=1`, and optionally `depth=2` or
+`depth=3` and `direction=upstream` or `direction=downstream`. Canvas counts
+reflect the visible cards and edges after filtering and collapsing.
 
 Reference notes stay off the canvas. In the engineering view, two directly
 attached notes may share a path through a hidden inference. A dashed
@@ -86,7 +103,9 @@ evidence and general notes `--info`, and decisions `--struct`.
 Claims use a structure accent, inferences an attention accent and dashed
 outline. Graphs containing either kind on the canvas use a compact top-down
 layout for all three views. Their item faces measure 202 × 66 units plus
-21 units per visible badge row.
+21 units per visible badge row. Local diagrams and the argument range use
+248 × 83 faces with a third title line. Support arrowheads use a fixed
+15-unit marker so the double stroke remains visible between adjacent cards.
 See the [SVG drawing code](src/moldloft/static/canvas.js).
 
 Badges rank by urgency. Information (`--info`) marks ready work and pending
