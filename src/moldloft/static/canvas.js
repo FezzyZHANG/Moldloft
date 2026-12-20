@@ -1,8 +1,8 @@
 import {computeLayout} from './compact-layered.js';
-import {CameraMotion} from './camera.js';
+import {CameraMotion, detailAt, fitCamera, viewport} from './camera.js';
 import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
-import {byId, kindNames, relationLabels, stateNames} from './ui.js';
+import {byId, kindNames, relationLabels, stateNames, statuses} from './ui.js';
 import {viaLabels} from './layout.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
@@ -14,13 +14,15 @@ const svg = (tag, attributes = {}, text) => {
   return node;
 };
 
+const statusNames = Object.fromEntries(statuses);
+
 function noteAccentDashes(height) {
-  const group = svg('g', {class: 'node-accent note-accent-dashes'});
+  let d = '';
   const w = 5, dash = 7, step = 12;
   for (let y = 2; y + dash + w <= height - 2; y += step) {
-    group.append(svg('polygon', {points: `0,${y + w} ${w},${y} ${w},${y + dash} 0,${y + dash + w}`}));
+    d += `M0 ${y + w}l${w} -${w}v${dash}l-${w} ${w}z`;
   }
-  return group;
+  return svg('path', {class: 'node-accent note-accent-dashes', d});
 }
 
 export const EDGE_TONES = Object.freeze(['info', 'info-soft', 'attn', 'danger', 'struct', 'muted', 'neutral']);
@@ -64,7 +66,13 @@ export class Canvas {
     this.actions = actions;
     this.svg = byId('dag');
     this.frame = byId('canvas-frame');
+    this.tools = byId('canvas-tools');
     this.empty = byId('canvas-empty');
+    this.peek = document.createElement('div');
+    this.peek.className = 'canvas-peek';
+    this.peek.setAttribute('aria-hidden', 'true');
+    this.peek.hidden = true;
+    this.frame.append(this.peek);
     this.layer = svg('g');
     this.layouts = new Map();
     this.paintId = 0;
@@ -101,6 +109,7 @@ export class Canvas {
     this.cards = new Map();
     this.routes = new Map();
     this.inputMode = 'auto';
+    this.motionEnabled = true;
     this.selected = null;
     this.gestures = new PointerGestures({
       pan: (dx, dy) => this.pan(dx, dy),
@@ -117,6 +126,11 @@ export class Canvas {
   setInputMode(mode) {
     this.inputMode = mode;
     this.highlight(this.pinned());
+  }
+
+  setMotionEnabled(enabled) {
+    this.motionEnabled = enabled;
+    if (!enabled) this.motion?.finish();
   }
 
   // Touch and pen drive the gesture recognizer unless the server runs with `--input mouse`.
@@ -137,6 +151,7 @@ export class Canvas {
   }
 
   beginPan() {
+    this.peek.hidden = true;
     this.movement.begin(this.camera);
     this.frame.classList.add('panning');
   }
@@ -155,18 +170,33 @@ export class Canvas {
   }
 
   bind() {
-    new ResizeObserver(() => {
+    const resize = new ResizeObserver(() => {
       const {clientWidth: w, clientHeight: h} = this.frame;
-      if (!w || !h) return;
-      this.size = {w, h};
+      if (!w || !h) {
+        this.size = null;
+        return;
+      }
+      const style = getComputedStyle(this.frame);
+      const inset = side => parseFloat(style.getPropertyValue('--canvas-' + side));
+      const previous = this.size;
+      this.size = viewport(w, h, inset('top'), inset('bottom'));
+      if (previous?.w === w && previous.h === h && previous.top === this.size.top &&
+          previous.bottom === this.size.bottom) return;
       this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
       if (this.fitPending || !this.manualCamera) this.fit();
-    }).observe(this.frame);
+      // Keep the same world point centered when opening or resizing a pane.
+      else if (previous) this.pan(this.size.cx - previous.cx, this.size.cy - previous.cy, false);
+      if (this.drawn && !this.working) this.revealSelected();
+    });
+    resize.observe(this.frame);
+    // In narrow panes, local controls wrap without changing the frame size.
+    if (this.tools) resize.observe(this.tools);
 
     this.frame.addEventListener('wheel', event => {
       event.preventDefault();
       this.motion?.finish();
       if (!this.size) return;
+      this.peek.hidden = true;
       const rect = this.wheelOrigin ??= this.frame.getBoundingClientRect();
       this.movement.begin(this.camera);
       clearTimeout(this.wheelTimer);
@@ -234,6 +264,7 @@ export class Canvas {
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) this.frame.addEventListener(type, release);
     this.frame.addEventListener('keydown', event => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === 'Escape') this.peek.hidden = true;
       if (event.key === '+' || event.key === '=') { event.preventDefault(); this.zoom(1.2); return; }
       if (event.key === '-') { event.preventDefault(); this.zoom(1 / 1.2); return; }
       if (event.key === '0') { event.preventDefault(); this.fit(); return; }
@@ -253,6 +284,10 @@ export class Canvas {
 
   transform() {
     const {x, y, k} = this.camera;
+    const detail = detailAt(k, this.svg.dataset.detail);
+    if (detail !== this.svg.dataset.detail) this.svg.dataset.detail = detail;
+    if (detail !== 'text') this.svg.style.setProperty('--landmark-size', Math.min(70, Math.round(11 / k)) + 'px');
+    this.peek.hidden = true;
     this.layer.setAttribute('transform', `translate(${x} ${y}) scale(${k})`);
   }
 
@@ -263,7 +298,7 @@ export class Canvas {
     this.movement.update(this.camera);
   }
 
-  zoom(factor, x = this.size?.w / 2, y = this.size?.h / 2) {
+  zoom(factor, x = this.size?.cx, y = this.size?.cy) {
     if (!this.size) return;
     this.manualCamera = true;
     const {k} = this.camera;
@@ -276,21 +311,18 @@ export class Canvas {
 
   fit() {
     this.movement.finish();
-    if (!this.size || !this.frame.clientWidth || !this.layout) {
+    if (!this.size || !this.layout) {
       this.fitPending = true;
       return;
     }
     this.fitPending = false;
     this.manualCamera = false;
-    const {w, h} = this.size;
-    const {width, height} = this.layout;
-    const k = Math.min(1.12, Math.max(1, w - 48) / Math.max(1, width),
-      Math.max(1, h - 48) / Math.max(1, height));
-    this.camera = {x: (w - width * k) / 2, y: (h - height * k) / 2, k};
+    this.camera = fitCamera(this.size, this.layout);
     this.transform();
   }
 
   suspend() {
+    this.peek.hidden = true;
     this.endWheel();
     this.movement.finish();
     this.motion?.finish();
@@ -318,22 +350,23 @@ export class Canvas {
 
   revealSelected() {
     const bounds = this.positions.get(this.revealKey);
-    if (!bounds || !this.size || !this.frame.clientWidth) return;
+    if (!bounds || !this.size) return;
     this.revealKey = null;
-    const cx = bounds.x + Math.min(bounds.width, 244) / 2;
-    const cy = bounds.y + Math.min(bounds.height, 114) / 2;
-    if (this.camera.k < 0.55) {
+    const cx = bounds.x + bounds.width / 2;
+    const cy = bounds.y + bounds.height / 2;
+    const {w, h, cx: centerX, cy: centerY, top, bottom} = this.size;
+    if (this.svg.dataset.detail !== 'text') {
       this.manualCamera = true;
       const nextK = 0.85;
-      this.camera = {x: this.size.w / 2 - cx * nextK, y: this.size.h / 2 - cy * nextK, k: nextK};
+      this.camera = {x: centerX - cx * nextK, y: centerY - cy * nextK, k: nextK};
       this.transform();
       return;
     }
     const {x, y, k} = this.camera;
     const px = x + cx * k;
     const py = y + cy * k;
-    if (px < 24 || py < 24 || px > this.size.w - 24 || py > this.size.h - 24) {
-      this.pan(this.size.w / 2 - px, this.size.h / 2 - py);
+    if (px < 24 || py < top || px > w - 24 || py > h - bottom) {
+      this.pan(centerX - px, centerY - py);
     }
   }
 
@@ -348,9 +381,13 @@ export class Canvas {
         this.drawn.focus === request.focus &&
         this.drawn.graph === request.graph && this.drawn.perspective === perspective &&
         this.drawn.connect === request.connect) {
-      this.cards.get(this.selected)?.classList.remove('selected');
+      const old = this.cards.get(this.selected);
+      old?.classList.remove('selected');
+      old?.removeAttribute('aria-current');
       this.selected = selected;
-      this.cards.get(selected)?.classList.add('selected');
+      const current = this.cards.get(selected);
+      current?.classList.add('selected');
+      current?.setAttribute('aria-current', 'true');
       this.highlight(this.pinned());
       return;
     }
@@ -399,7 +436,7 @@ export class Canvas {
     while (this.request) {
       const request = this.request;
       try {
-        const reduced = !this.layer.animate || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const reduced = !this.motionEnabled || !this.layer.animate || document.hidden;
         const path = viewPath(this.perspective, request.perspective, reduced);
         this.svg.setAttribute('aria-busy', 'true');
         // Compute the destination during the first leg of a two-leg transition.
@@ -416,8 +453,10 @@ export class Canvas {
           // vector scene underneath an active drag.
           if (this.movement.base) await this.movement.settled;
           if (this.request !== request) break;
+          const allowMotion = !reduced && this.motionEnabled && !document.hidden;
+          if (intermediate && !allowMotion) continue;
           const changed = this.perspective && view !== this.perspective;
-          const animate = changed && !reduced && this.size && this.frame.clientWidth;
+          const animate = changed && allowMotion && this.size;
           const before = animate ? this.previousScene() : null;
           this.perspective = view;
           this.svg.dataset.view = view;
@@ -456,6 +495,7 @@ export class Canvas {
   }
 
   paint(layout, {projection, selected, connect, focus: center, key}, changed, intermediate) {
+    this.peek.hidden = true;
     const old = this.positions.get(selected);
     const geometryChanged = this.layout !== layout;
     const metadata = new Map(projection.edges.map(edge => [edge.id, edge.data]));
@@ -481,9 +521,13 @@ export class Canvas {
     this.paintId++;
 
     const visit = (node, x, y) => {
-      const bounds = {x: x + node.x, y: y + node.y, width: node.width, height: node.height};
-      this.positions.set(node.id, bounds);
       const data = metadata.get(node.id);
+      // Reveal the card face, even when its layout box contains a large subtree.
+      const item = data.ticket || data.note;
+      const bounds = {x: x + node.x, y: y + node.y,
+        width: data.face?.width ?? (item ? Math.min(244, node.width) : node.width),
+        height: data.face?.height ?? (item ? 114 : data.collapsed ? 60 : 42)};
+      this.positions.set(node.id, bounds);
       if (node.children?.length) {
         containers.append(svg('rect', {x: bounds.x, y: bounds.y, width: node.width, height: node.height,
           class: 'compound-frame'}));
@@ -562,8 +606,8 @@ export class Canvas {
     if (restore && restore.key === key && restore.size && this.size) {
       // Restore the same world point even if a side pane was resized while exploring.
       this.camera = {...restore.camera};
-      this.camera.x += (this.size.w - restore.size.w) / 2;
-      this.camera.y += (this.size.h - restore.size.h) / 2;
+      this.camera.x += this.size.cx - restore.size.cx;
+      this.camera.y += this.size.cy - restore.size.cy;
       this.manualCamera = restore.manual;
       this.fitPending = false;
       this.transform();
@@ -577,12 +621,14 @@ export class Canvas {
     }
   }
 
-  card(node, {x, y}, data, selected, connect, center) {
+  card(node, {x, y, width, height}, data, selected, connect, center) {
     const {ticket, note, hasChildren, collapsed, drift} = data;
     const item = ticket || note;
-    const width = data.face?.width ?? (item ? Math.min(244, node.width) : node.width);
-    const height = data.face?.height ?? (item ? 114 : collapsed ? 60 : 42);
     const caption = item?.title ?? data.label;
+    const isNew = ticket && typeof ticket.id === 'string' && ticket.id.startsWith('new:');
+    const index = isNew ? '新增' : ticket ? `#${ticket.id}` : kindNames[note?.kind] ?? '分组';
+    const state = ticket ? statusNames[ticket.status] : stateNames[note?.state];
+    const meta = [center && '中心', index, state].filter(Boolean).join(' · ');
     const classes = [
       'graph-node', ticket ? 'ticket' : note ? 'note' : 'group', item?._proposal,
       collapsed ? 'is-collapsed' : '',
@@ -591,24 +637,32 @@ export class Canvas {
       ticket && ['done', 'closed'].includes(ticket.status) ? 'is-terminal' : '',
       note ? `kind-${note.kind}` : '', note ? `state-${note.state}` : '',
       selected === node.id ? 'selected' : '', connect?.key === node.id ? 'connect-source' : '',
-      center ? 'local-center' : '',
+      center ? 'local-center' : '', isNew ? 'preview-item' : '',
     ].filter(Boolean);
     const card = svg('g', {class: classes.join(' '), transform: `translate(${x} ${y})`,
-      'data-node': node.id, tabindex: 0, role: 'button', 'aria-label': center ? '局部中心 · ' + caption : caption});
+      'data-node': node.id, tabindex: 0, role: 'button'});
+    if (node.id === selected) card.setAttribute('aria-current', 'true');
     const toggle = () => this.actions.collapse(node.id);
     const activate = () => item ? this.actions.pickNode(ticket ? 'ticket' : 'note', item.id) : toggle();
-    card.append(svg('title', {}, caption), svg('rect', {class: 'node-surface', width, height}));
+    card.append(svg('rect', {class: 'node-surface', width, height}));
     if (item) {
       card.append(note ? noteAccentDashes(height) : svg('rect', {class: 'node-accent', x: 0, y: 0, width: 4, height}));
-      if (typeof item.id !== 'number' && ticket && item.id.startsWith('new:')) card.classList.add('preview-item');
-      const label = ticket ? `#${item.id}  /  ${item.status}` :
-        `${kindNames[note.kind]} · ${note.kind}  /  ${stateNames[note.state] || note.state}`;
-      card.append(svg('text', {x: 14, y: 19, class: 'node-meta'}, center ? '中心 · ' + label : label));
+      const shortLabel = center ? '中心 ' + index : index;
+      const available = width - (hasChildren ? 60 : 30);
+      card.append(svg('text', {x: 14, y: 19, class: 'node-meta'}, meta),
+        svg('text', {x: 22, y: 46, class: 'node-index', 'aria-hidden': 'true',
+          'font-size': Math.min(36, Math.floor(available / shortLabel.length))}, shortLabel));
     }
     this.context.font = '600 14px system-ui, sans-serif';
     const maxLines = data.face?.lines || (item ? 2 : 1);
     const lines = wrapText(caption, width - (hasChildren ? 60 : 29),
       text => this.context.measureText(text).width, maxLines);
+    // Only a handful of group names remain on a fitted map. Their larger
+    // type must still fit between the left inset and the collapse control.
+    if (!item) {
+      const measured = Math.max(1, this.context.measureText(lines[0]).width);
+      card.style.setProperty('--label-limit', Math.floor(14 * (width - 60) / measured) + 'px');
+    }
     lines.forEach((line, i) => card.append(svg('text', {
       class: 'node-title', x: item ? 14 : 12, y: (item ? 41 : 25) + 17 * i,
     }, line)));
@@ -617,16 +671,17 @@ export class Canvas {
     const challenge = note?.open_challenges?.length;
     const pending = note?.pending_supports?.length;
     const compact = premise && challenge && pending;
-    this.badges(card, data.face ? 65 + (maxLines - 2) * 17 : 67, [
+    const hints = this.badges(card, data.face ? 65 + (maxLines - 2) * 17 : 67, [
       [count ? 'blocked' : 'ready', count ? `${count} 项阻塞` : ticket?.ready ? '可执行' : ''],
       ['premise', premise ? compact ? '待复核' : '依据待复核' : ''],
       ['challenged', challenge ? compact ? '有反证' : '反证待评估' : ''],
       ['pending', pending ? compact ? '待纳入' : '待纳入依据' : ''],
     ]);
-    this.badges(card, data.face ? height - 22 : item ? 88 : 37, [
+    const code = this.badges(card, data.face ? height - 22 : item ? 88 : 37, [
       ['drifted', drift?.drifted ? `代码已漂移 ${drift.drifted}` : ''],
       ['missing', drift?.missing ? `锚点缺失 ${drift.missing}` : ''],
     ]);
+    card.setAttribute('aria-label', [meta, ...hints, ...code, caption].join(' · '));
     if (hasChildren) {
       const control = svg('g', {class: 'node-toggle', transform: `translate(${width - 29} 8)`,
         tabindex: 0, role: 'button', 'aria-label': collapsed ? '展开' : '折叠', 'aria-expanded': !collapsed});
@@ -651,24 +706,41 @@ export class Canvas {
         activate();
       }
     });
+    const preview = (keyboard = false) => {
+      this.highlight(node.id);
+      if (!this.size) return;
+      if (!keyboard && this.svg.dataset.detail === 'text' && !lines.at(-1)?.endsWith('…')) return;
+      this.peek.textContent = card.getAttribute('aria-label');
+      this.peek.classList.toggle('above', this.camera.y + y * this.camera.k > this.size.cy);
+      this.peek.hidden = false;
+    };
+    const leave = () => {
+      this.peek.hidden = true;
+      this.highlight(this.pinned());
+    };
     // Touch fires enter/leave around every tap; only hovering pointers preview neighbors.
     const hovering = event => !this.movement.base && (this.inputMode === 'mouse' || event.pointerType !== 'touch');
-    card.addEventListener('pointerenter', event => { if (hovering(event)) this.highlight(node.id); });
-    card.addEventListener('pointerleave', event => { if (hovering(event)) this.highlight(this.pinned()); });
+    card.addEventListener('pointerenter', event => { if (hovering(event)) preview(); });
+    card.addEventListener('pointerleave', event => { if (hovering(event)) leave(); });
+    card.addEventListener('focus', () => { if (card.matches(':focus-visible')) preview(true); });
+    card.addEventListener('blur', leave);
     return card;
   }
 
   badges(card, y, values) {
-    this.context.font = '11px system-ui, sans-serif';
+    this.context.font = '600 11px system-ui, sans-serif';
     let x = 14;
+    const labels = [];
     for (const [style, label] of values) {
       if (!label) continue;
+      labels.push(label);
       const width = Math.ceil(this.context.measureText(label).width) + 10;
       const badge = svg('g', {class: `node-badge ${style}`, transform: `translate(${x} ${y})`});
       badge.append(svg('rect', {width, height: 16}), svg('text', {x: 5, y: 12}, label));
       card.append(badge);
       x += width + 5;
     }
+    return labels;
   }
 
   highlight(id) {

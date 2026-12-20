@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash, webcrypto} from 'node:crypto';
 import test from 'node:test';
-import {cameraDelta, CameraMotion} from '../src/moldloft/static/camera.js';
+import {cameraDelta, CameraMotion, detailAt, fitCamera, viewport} from '../src/moldloft/static/camera.js';
 import {Canvas} from '../src/moldloft/static/canvas.js';
 import {cachedLayout, geometryKey, packGeometry, unpackGeometry} from '../src/moldloft/static/layout-cache.js';
 import {pendingSignature} from '../src/moldloft/static/store.js';
@@ -21,6 +21,84 @@ test('pan and pinch compose from the committed camera and land at the same scree
     assert.equal((from.x + x * from.k) * d.scale + d.x, to.x + x * to.k);
     assert.equal((from.y + y * from.k) * d.scale + d.y, to.y + y * to.k);
   }
+});
+
+test('fit and toolbar zoom use the center between floating controls', () => {
+  const size = viewport(960, 660, 40, 80);
+  const camera = fitCamera(size, {width: 1000, height: 1000});
+  assert.deepEqual(camera, {x: 210, y: 40, k: .54});
+  const canvas = {camera, size, movement: {update() {}}};
+  Canvas.prototype.zoom.call(canvas, 1.2);
+  assert.equal(camera.x + camera.k * 500, size.cx);
+  assert.equal(camera.y + camera.k * 500, size.cy);
+  assert.deepEqual(viewport(600, 400, NaN, NaN), viewport(600, 400, 24, 24));
+});
+
+test('resizing panes and wrapping controls preserve the world point at the visible center', t => {
+  const observed = [];
+  let resize, bottom = 70;
+  globals(t, {
+    ResizeObserver: class {
+      constructor(callback) { resize = callback; }
+      observe(node) { observed.push(node); }
+    },
+    getComputedStyle: () => ({getPropertyValue: name => name === '--canvas-top' ? '30px' : bottom + 'px'}),
+  });
+  const canvas = Object.assign(Object.create(Canvas.prototype), {
+    frame: Object.assign(new EventTarget(), {clientWidth: 830, clientHeight: 744}), tools: {},
+    svg: {setAttribute() {}}, size: viewport(1190, 744),
+    manualCamera: true, movement: {update() {}}, camera: {x: 35, y: 9, k: .85},
+  });
+  const center = () => [(canvas.size.cx - canvas.camera.x) / canvas.camera.k,
+    (canvas.size.cy - canvas.camera.y) / canvas.camera.k];
+  canvas.bind();
+  assert.deepEqual(observed, [canvas.frame, canvas.tools]);
+  const before = center();
+  resize();
+  assert.deepEqual(center(), before);
+  assert.equal(canvas.size.cy, 352);
+  bottom = 110;
+  resize();
+  assert.deepEqual(center(), before);
+  assert.equal(canvas.size.cy, 332);
+});
+
+test('detail changes once near each threshold and leaves tiny nodes readable on reveal', () => {
+  assert.equal(detailAt(.1), 'map');
+  assert.equal(detailAt(.23, 'map'), 'map');
+  assert.equal(detailAt(.25, 'map'), 'index');
+  assert.equal(detailAt(.23, 'index'), 'index');
+  assert.equal(detailAt(.56, 'index'), 'index');
+  assert.equal(detailAt(.59, 'index'), 'text');
+  assert.equal(detailAt(.56, 'text'), 'text');
+  const size = viewport(640, 540, 20, 60);
+  const canvas = {
+    size, positions: new Map([['t:1', {x: 100, y: 20, width: 200, height: 80}]]),
+    revealKey: 't:1', camera: {x: 0, y: 0, k: .56}, svg: {dataset: {detail: 'index'}}, transform() {},
+  };
+  Canvas.prototype.revealSelected.call(canvas);
+  assert.equal(canvas.revealKey, null);
+  assert.equal(canvas.camera.k, .85);
+  assert.equal(canvas.camera.x + canvas.camera.k * 200, size.cx);
+  assert.equal(canvas.camera.y + canvas.camera.k * 60, size.cy);
+});
+
+test('disabling transitions during layout skips the pending intermediate scene', async t => {
+  globals(t, {document: {hidden: false}});
+  const calls = [];
+  const canvas = Object.assign(Object.create(Canvas.prototype), {
+    perspective: 'knowledge', size: viewport(640, 540), motionEnabled: true,
+    layer: {animate() {}}, movement: {}, svg: {setAttribute() {}, dataset: {}},
+    request: {perspective: 'engineering', projectView: view => view, projection: 'engineering'},
+    layoutFor: view => Promise.resolve({view, children: []}),
+    paint: layout => calls.push(layout.view), message() {},
+    motion: {finish: () => calls.push('finish')},
+  });
+  const work = canvas.renderLatest();
+  canvas.setMotionEnabled(false);
+  await work;
+  assert.deepEqual(calls, ['finish', 'engineering']);
+  assert.equal(canvas.perspective, 'engineering');
 });
 
 test('the first background drag focuses the fixed viewport and keeps arrow navigation there', t => {
