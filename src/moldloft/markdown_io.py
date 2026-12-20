@@ -349,9 +349,23 @@ def _publish(root, folders, files):
     root.mkdir(parents=True, exist_ok=True)
     manifest = root / "manifest.yaml"
     previous, to_remove, encoded = _archive_changes(root, files)
-    for folder in folders:
+    # Import requires both directories, but Git drops empty ones. Publish
+    # zero-byte markers with the documents and leave user content alone.
+    folders = set(folders)
+    populated = {path.parent for path in files if path.suffix == ".md"}
+    for folder in sorted(folders.union(previous)):
         for table in ("tickets", "notes"):
-            _safe(root, folder / table).mkdir(parents=True, exist_ok=True)
+            directory = _safe(root, folder / table)
+            if folder in folders:
+                directory.mkdir(parents=True, exist_ok=True)
+            marker = directory / ".gitkeep"
+            if marker.is_symlink():
+                continue
+            if folder in folders and directory not in populated:
+                if not marker.exists():
+                    encoded[marker] = b""
+            elif marker.is_file() and marker.stat().st_size == 0:
+                to_remove.append(marker)
     if to_remove or encoded:
         with tempfile.TemporaryDirectory(dir=root) as temp, ExitStack() as rollback:
             # Publish the manifest last in one rename. Moving it aside for a
@@ -375,7 +389,7 @@ def _publish(root, folders, files):
                 staged.write_bytes(encoded[manifest])
                 staged.replace(_safe(root, manifest))
             rollback.pop_all()
-    for folder in set(previous) - set(folders):
+    for folder in set(previous) - folders:
         for directory in (folder / "tickets", folder / "notes", folder):
             if directory.is_dir() and not any(directory.iterdir()):
                 directory.rmdir()

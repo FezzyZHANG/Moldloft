@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Empty, ticket-only and note-only graphs now survive a Git checkout.
+  Exports keep the required empty directories with zero-byte `.gitkeep` files.
 - A running workbench now follows CLI exports to the same mirror. A later
   save no longer reports a false divergence. Independent archives that reach
   the same revision during a write or retry keep their contents.

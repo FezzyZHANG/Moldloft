@@ -267,7 +267,9 @@ moldloft --db ./restored.db import ./archive
 
 Export includes every graph by default. Use `moldloft --graph ID export DIR`
 for one graph. Adding `--all-graphs` overrides that selection. The archive
-contains UTF-8 Markdown, YAML relationships and a manifest. Publishing skips
+contains UTF-8 Markdown, YAML relationships and a manifest. Export places
+an empty `.gitkeep` in each empty `tickets/` or `notes/` directory so a Git
+checkout retains the directories required for import. Publishing skips
 unchanged files and replaces `manifest.yaml` last. Pass `--mirror DIR` (or set
 `MOLDLOFT_MIRROR`) on `serve`, `mcp`, `new`, `done`, `edit`, `anchor`, `apply`
 or `graph new` to keep

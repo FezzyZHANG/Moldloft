@@ -135,6 +135,42 @@ class MarkdownTests(StoreCase):
         import_workspace(restored_path, first, replace=True)
         self.assertEqual(restored.snapshot(), self.store.snapshot())
 
+    def test_git_checkout_preserves_empty_and_single_kind_graphs(self):
+        self.checkout()
+        self.store.create_graph("Knowledge", "knowledge")
+        self.store.create_graph("Engineering", "engineering")
+        self.store.mutate([dict(op="note_create", id="n-study", fields=dict(title="Study", kind="claim"))],
+                          graph_id="knowledge")
+        self.store.mutate([dict(op="ticket_create", temp_id="new:test", fields=dict(title="Test"))],
+                          graph_id="engineering")
+        folder = self.repo / "mirror"
+        export_workspace(self.store, folder)
+        self.commit("Archive")
+        checkout = self.root / "clone"
+        self.git("clone", "--quiet", "--local", str(self.repo), str(checkout))
+        target = self.root / "restored.db"
+        import_workspace(target, checkout / "mirror")
+        restored = Store(target)
+        for graph in ("default", "knowledge", "engineering"):
+            self.assertEqual(restored.snapshot(graph), self.store.snapshot(graph))
+
+    def test_empty_directory_markers_follow_items_and_preserve_user_content(self):
+        folder = self.root / "mirror"
+        tickets = folder / "graphs/default/tickets"
+        marker = tickets / ".gitkeep"
+        export_workspace(self.store, folder)
+        self.assertEqual(marker.read_bytes(), b"")
+        ticket = self.ticket("Test")
+        export_workspace(self.store, folder)
+        self.assertFalse(marker.exists())
+        marker.write_bytes(b"Owned by the checkout")
+        self.store.mutate([dict(op="ticket_delete", ticket_id=ticket)])
+        export_workspace(self.store, folder)
+        self.assertEqual(marker.read_bytes(), b"Owned by the checkout")
+        self.ticket("One more")
+        export_workspace(self.store, folder)
+        self.assertEqual(marker.read_bytes(), b"Owned by the checkout")
+
     def test_invalid_archive_does_not_replace_database(self):
         tid = self.ticket("Keep")
         folder = self.root / "out"
