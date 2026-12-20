@@ -245,6 +245,9 @@ when saving fails.
 
 `GET /api/graphs/{graph_id}/events` emits a `revision` event with `revision`
 and `pending_sig` (a digest of sorted pending proposal IDs). Either can trigger
-a snapshot refresh. The browser polls every five seconds while the event
-stream is disconnected. Drafts survive snapshot refreshes. For controls, visual
-encodings and save behavior, see [Workbench design](DESIGN.md).
+a snapshot refresh. The browser tracks the latest event separately from the
+displayed snapshot. If the pending set changes and returns to its original
+state during a read, the intervening response cannot repopulate the queue.
+The browser polls every five seconds while the event stream is disconnected.
+Drafts survive snapshot refreshes. For controls, visual encodings and save
+behavior, see [Workbench design](DESIGN.md).
