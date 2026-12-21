@@ -872,7 +872,7 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
 }
 
 .compound-frame {
-  fill: var(--group-bg);
+  fill: none;
   stroke: var(--group-border);
   stroke-width: 1.3;
   stroke-dasharray: 5 3;

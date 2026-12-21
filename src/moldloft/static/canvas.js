@@ -2,17 +2,11 @@ import {computeLayout} from './compact-layered.js';
 import {CameraMotion, detailAt, fitCamera, mapLabels, viewport} from './camera.js';
 import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
-import {button, byId, element, kindNames, relationLabels, stateNames, statuses} from './ui.js';
+import {button, byId, element, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
+import {cardElevation, CardRelief} from './relief.js';
 import {ticketKey, viaLabels} from './layout.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
-
-const svg = (tag, attributes = {}, text) => {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
 
 const statusNames = Object.fromEntries(statuses);
 
@@ -72,7 +66,7 @@ export class Canvas {
     this.actions = actions;
     this.svg = byId('dag');
     this.relief = byId('graph-relief');
-    this.plates = byId('card-backs');
+    this.plates = new CardRelief(this.relief);
     this.zoomLevel = byId('zoom-level');
     this.frame = byId('canvas-frame');
     this.tools = byId('canvas-tools');
@@ -311,8 +305,7 @@ export class Canvas {
     this.peek.hidden = true;
     const pose = `translate(${x} ${y}) scale(${k})`;
     this.layer.setAttribute('transform', pose);
-    this.relief.querySelector('g').setAttribute('transform', pose);
-    this.relief.style.setProperty('--depth-scale', k);
+    this.plates.layer.setAttribute('transform', pose);
     this.zoomLevel.textContent = (k * 100).toFixed(k < .1 ? 1 : 0) + '%';
     this.renderLandmarks();
   }
@@ -392,7 +385,7 @@ export class Canvas {
     this.layouts.clear();
     this.layout = null;
     this.positions.clear();
-    this.plates.removeAttribute('d');
+    this.plates.layout(this.positions);
     this.edgeDefs.replaceChildren();
     this.layer.replaceChildren();
     this.fitPending = true;
@@ -447,6 +440,7 @@ export class Canvas {
       const current = this.cards.get(selected);
       current?.classList.add('selected');
       current?.setAttribute('aria-current', 'true');
+      this.plates.select(this.positions.get(selected));
       this.highlight(this.pinned());
       this.renderLandmarks();
       return;
@@ -595,11 +589,9 @@ export class Canvas {
     const focus = document.activeElement;
     const focused = focus?.closest('[data-node]')?.getAttribute('data-node');
     const containers = svg('g');
+    const floor = [];
     const edges = svg('g');
     const cards = svg('g');
-    // One silhouette for the entire layout. Pointer movement only transforms
-    // its surface and never walks, measures or redraws individual nodes.
-    const plates = [];
     this.cards.clear();
     this.routes = new Map();
     this.highlighted = null;
@@ -616,11 +608,12 @@ export class Canvas {
       // Reveal the card face, even when its layout box contains a large subtree.
       const item = data.ticket || data.note;
       const bounds = {x: x + node.x, y: y + node.y, item,
+        elevation: cardElevation(data, node.id === center || node.id === connect?.key),
         width: data.face?.width ?? (item ? Math.min(244, node.width) : node.width),
         height: data.face?.height ?? (item ? 114 : data.collapsed ? 60 : 42)};
       this.positions.set(node.id, bounds);
-      if (item) plates.push(`M${bounds.x} ${bounds.y}h${bounds.width}v${bounds.height}h-${bounds.width}Z`);
       if (node.children?.length) {
+        floor.push(`M${bounds.x} ${bounds.y}h${node.width}v${node.height}h-${node.width}Z`);
         containers.append(svg('rect', {x: bounds.x, y: bounds.y, width: node.width, height: node.height,
           class: 'compound-frame'}));
       }
@@ -691,7 +684,7 @@ export class Canvas {
     }
     this.edgeDefs.replaceChildren(...gradients);
     this.layer.replaceChildren(containers, edges, cards);
-    this.plates.setAttribute('d', plates.join(''));
+    this.plates.layout(this.positions, selected, floor.join(''));
     this.highlight(this.pinned());
     const next = this.positions.get(selected);
     if (intermediate || !this.restoreCamera(request)) {

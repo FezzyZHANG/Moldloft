@@ -23,13 +23,19 @@
   height:100%;
   overflow:visible;
   z-index:-1;
-  transform: translate(calc(var(--plate-x, 3px) * var(--depth-scale, 1)),
-    calc(var(--plate-y, 3.84px) * var(--depth-scale, 1)));
+}
+.card-depth {
+  transform:translate(calc(var(--rise) * var(--slope-x, .3px)), calc(var(--rise) * var(--slope-y, .384px)));
 }
 html[data-motion="on"] :is(#graph-grid, #graph-marks, #graph-relief) { will-change:transform; }
-.card-plate { fill:color-mix(in srgb,var(--node-border) 76%,var(--canvas-bg)); }
-.card-shadow { fill:#0005; }
-.compound-frame { fill-opacity:.55; }
+.card-plate, .raised-plate {
+  fill:color-mix(in srgb,var(--node-border) 78%,var(--canvas-bg));
+  stroke:var(--canvas-bg);
+  stroke-width:.8;
+}
+.raised-plate { fill:color-mix(in srgb,var(--attn) 55%,var(--canvas-bg)); }
+.card-shadow { fill:black; opacity:.42; }
+.group-floor { fill:var(--group-bg); fill-opacity:.55; }
 .node-sights { display:none; fill:none; stroke:var(--attn); stroke-width:2; pointer-events:none; }
 .graph-node:is(.selected, :focus-visible, .connect-source) .node-sights { display:block; }
 #dag[data-detail="map"] .node-sights { display:none; }
