@@ -43,15 +43,16 @@ preference. Switching it on or off saves an independent choice for this browser
 uses the current system preference. Dragging and zooming remain available
 with motion disabled.
 
-The graph keeps the text, edges and hit regions on one fixed front plane.
-The [oblique projection](src/moldloft/static/camera.js) assigns depth to
-the backs, emblem and grid. One mouse sample and one clock drive all three.
-The light stays above the upper left of the graph. Turning motion off keeps
-the static relief, grid scaling and all direct manipulation.
+The graph uses a [finite-distance camera](src/moldloft/static/camera.js)
+with a frame parallel to the grid. Each card floats above the grid as a
+single face. Its title, controls and hit region move and scale with it.
+The same pointer sample drives the camera, the projected point light and
+the emblem. Turning motion off leaves a static view of the same materials
+and preserves pan, zoom and direct manipulation.
 
 ### Reading graph height
 
-The [card layers](src/moldloft/static/relief.js) express what deserves a
+The [card heights](src/moldloft/static/relief.js) express what deserves a
 closer look. The highest applicable tier wins. A mark changes neither the
 underlying item nor its layout. Only `done` satisfies a dependency.
 
@@ -63,11 +64,39 @@ underlying item nor its layout. Only `done` satisfies a dependency.
 | 6 px | Other unfinished work, reference material and collapsed groups |
 | 2 px | Done or closed work, resolved and retired material |
 
-Each tier combines the participating card outlines once per layout. A
-selection change replaces one shared outline. Group fills sit behind the
-layers, with borders and routes in front. Perspective transitions hide
-the backing until the new cards have landed. On a fitted map the floating
-labels keep a 6 px depth, rising to 10 px for the selected item.
+Each plane has a magnification of `1 / (1 − z/D)` where z is the height
+in screen pixels and D is the camera distance. As D tends to infinity
+the magnification tends to one, leaving a parallel projection along the
+same viewing direction. Selection interpolates height for 160 ms on the
+pointer clock. Reversing a selection starts from the current height.
+On a fitted map the floating labels sit 6 px above the grid, rising to
+10 px for the selected item. Each leader follows the projected card center.
+
+[Connectors](src/moldloft/static/connectors.js) interpolate height along
+the route length. An endpoint on the far side of a compound work item
+continues through the margin to its visible card. The stroke, arrow,
+secondary line and click path share the resulting geometry. The stored
+ELK layout remains unchanged.
+
+During pan and zoom, each height can reuse its projected geometry while
+the remaining perspective correction stays below half a CSS pixel
+on both axes across the viewport. A change at either end updates the
+whole route. Changing the viewpoint, lifting a card or ending the gesture
+produces a fresh projection. The viewport clips all arrows together.
+
+### Glass, shadows and light
+
+The SVG draws a translucent face with a stable tint. A
+[lighting pass](src/moldloft/static/glass.js) projects the mirror image
+of the light onto the face, lights the nearest rim and reflects a smaller
+highlight in the opposite bevel. Light falls off separately for each
+card. The status strip and selection corners emit their own color even
+when the pointer is far away. They have no idle animation.
+
+Ambient occlusion stays under each card. The cast shadow moves away
+from the pointer along the light ray to the grid. Both soften with
+height. Shadow textures and glows are reused. The surfaces that draw
+the light and shadows cannot take focus or pointer input.
 
 ### Grid and emblem
 
@@ -157,7 +186,8 @@ never writes these shortcuts back into the graph.
 
 Knowledge and engineering transitions pass through the full layout. The
 intermediate scene never changes the URL, selection or filters. Cards travel
-by stable item ID between fitted cameras, while route layers fade. The canvas
+by stable item ID between fitted cameras. The old routes disappear and
+the incoming paths follow the moving faces as they fade in. The canvas
 caches up to eight layouts in memory and reads fresh item metadata on every
 paint. A direct transition lasts 200 ms. A knowledge/engineering switch
 uses two 150 ms legs, with the target layout requested alongside the full
@@ -258,7 +288,9 @@ accent tone. Filled arrowheads and open markers share the line's gradient throug
 SVG `context-stroke`. Browsers without context paint use the target accent for the
 marker. Hover turns the line and marker to `--attn`. Removed edges keep `--danger`
 on hover.
-Markers use a 10 × 10 viewBox, a 7 × 7 marker size and reference point (9, 5).
+Markers use a 10 × 10 viewBox and reference point (9, 5). Most markers
+measure 7 × 7 stroke widths. Support arrows use 15 × 15 graph units
+so the two rails can change width independently of the arrowhead.
 They appear on terminal route sections. Open markers use a 1.85-unit stroke
 with round caps and joins. A transparent 12-unit stroke (24 with touch
 targets) gives every edge a continuous click target. Clicking a dependency selects its

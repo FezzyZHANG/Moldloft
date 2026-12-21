@@ -11,9 +11,10 @@
   action away. Parallax and animated perspective changes follow the OS
   reduced-motion setting by default. The workbench switch can override it
   locally or return to following the system.
-- Graph cards show five heights for attention, from settled work to the
-  current selection. The grid subdivides continuously as you zoom. The
-  Moldloft emblem turns with the pointer while text and hit areas stay aligned.
+- Graph cards float at five heights under a perspective camera. Connectors
+  follow both endpoints. A pointer light moves across glass faces and casts
+  soft shadows, while the status strips and selection corners emit a steady
+  glow. The grid subdivides as you zoom and the emblem turns with the pointer.
 - The index shows group completion and filtered section counts. The
   inspector links straight to subtasks, dependencies and incoming links.
 - **交互音效** adds local synthesized sounds for hover, selection, view

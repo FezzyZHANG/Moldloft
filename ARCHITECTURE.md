@@ -236,11 +236,14 @@ when saving fails.
 | `main.js`, `store.js` | Selection, URL navigation, API calls, graph snapshots and revision events |
 | `overview-model.js`, `overview.js`, `handoff.js` | Grouped reading, a browser-local bookmark and an editable excerpt of the current scope |
 | `atlas.js`, `motion.js`, `parallax.js` | Canvas group map, motion preference and optional pointer response |
+| `sound.js`, `cues.js` | Local audio preferences, interaction events and synthesized sounds |
 | `knowledge.js`, `view-transition.js` | Editing note links and animating projections through the full layout |
 | `sidebar.js`, `palette.js` | Graph navigation, lists, search and keyboard commands |
 | `shell.js`, `panes.js`, `theme.js` | Navigation and drawers, pane geometry and local theme preferences |
 | `layout.js`, `compact-layered.js`, `text-layout.js` | Graph projection, ELK layout and label wrapping |
-| `canvas.js`, `camera.js` | SVG cards and edges, zoom-dependent labels, pan, selection and reveal |
+| `canvas.js`, `camera.js` | Shared perspective, pan and zoom, selection, reveal and map labels |
+| `relief.js`, `connectors.js` | SVG card heights, projected routes and matching click targets |
+| `glass.js`, `graph-grid.js`, `emblem.js` | Reflections, emission, shadows, the zoomable grid and emblem |
 | `inspector.js`, `input-review.js`, `draft.js` | Versioned field edits, per-source review, IME-aware saves and visible conflict handling |
 | `anchors.js`, `review.js` | Pin inspection, suggestions, verification, proposal preview and decisions |
 | `markdown.js`, `ui.js` | DOM-only rich Markdown rendering and shared DOM helpers |
