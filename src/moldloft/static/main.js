@@ -67,6 +67,8 @@ function retint() {
   overview.atlas.retint();
   canvas.grid.retint();
   canvas.emblem.retint();
+  canvas.glass.retint();
+  canvas.project();
 }
 const theme = new ThemeManager(byId('theme-select'), {onChange: retint});
 overview.atlas.retint();

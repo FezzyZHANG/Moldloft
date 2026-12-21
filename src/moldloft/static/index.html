@@ -231,12 +231,21 @@
         <div id="canvas-frame" tabindex="0" role="group" aria-label="交互式图谱，使用方向键平移">
           <canvas id="graph-grid" aria-hidden="true"></canvas>
           <canvas id="graph-emblem" aria-hidden="true" width="332" height="300"></canvas>
+          <canvas id="graph-shadow" aria-hidden="true"></canvas>
           <div id="graph-surface">
-            <svg id="graph-relief" aria-hidden="true"></svg>
             <svg id="dag">
               <title>依赖图谱</title>
+              <defs>
+                <linearGradient id="glass-body" x1="0" y1="0" x2=".85" y2="1">
+                  <stop offset="0" class="glass-top"/>
+                  <stop offset=".42" class="glass-middle"/>
+                  <stop offset=".43" class="glass-base"/>
+                  <stop offset="1" class="glass-bottom"/>
+                </linearGradient>
+              </defs>
             </svg>
           </div>
+          <canvas id="graph-glass" aria-hidden="true"></canvas>
           <p id="canvas-empty" class="canvas-empty" role="status" hidden></p>
         </div>
         <div id="canvas-tools" class="canvas-tools">

@@ -1,24 +1,47 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {cardElevation, CardRelief} from '../src/moldloft/static/relief.js';
+import {cardElevation, FloatingGraph} from '../src/moldloft/static/relief.js';
 import {gridAxis, gridScale} from '../src/moldloft/static/graph-grid.js';
-import {graphPose, gridDepth, light} from '../src/moldloft/static/camera.js';
+import {castShadow, graphPose, projectPlane, projectPoint} from '../src/moldloft/static/camera.js';
+import {reflection} from '../src/moldloft/static/glass.js';
+import {routeGeometry, routePoint} from '../src/moldloft/static/connectors.js';
 import {projectEmblem} from '../src/moldloft/static/emblem.js';
 
-test('the emblem rotates as a solid and each corner casts along the same light onto the grid', () => {
-  const neutral = projectEmblem(graphPose(0, 0));
-  assert.equal(neutral.faces.length, 3);
+const size = {w:900,h:700};
+const close = (a,b) => assert.ok(Math.abs(a-b) < 1e-6, `${a} vs ${b}`);
+
+test('pointer, glass reflections and shadows obey the same perspective and light rays', () => {
+  for (const u of [-1,0,.75]) for (const v of [-1,0,1]) {
+    const pose = graphPose(u,v,size);
+    const {lightX,lightY,lightZ,lx,ly} = pose;
+    const lamp = projectPoint(pose,lightX,lightY,lightZ);
+    close(lamp[0],lx);
+    close(lamp[1],ly);
+    const point = [320,155];
+    for (const h of [2,11,20,60]) {
+      const shadow = castShadow(pose,...point,h);
+      for (const i of [0,1]) {
+        close(shadow[i] + ([lightX,lightY][i]-shadow[i])*h/lightZ,point[i]);
+      }
+      const [fx,fy] = projectPoint(pose,...point,h);
+      assert.ok((shadow[0]-fx)*(fx-lx)+(shadow[1]-fy)*(fy-ly) >= 0);
+      assert.deepEqual(reflection(pose,h), projectPoint(pose,lightX,lightY,2*h-lightZ));
+    }
+  }
+});
+
+test('all three blades rotate and their shadow stays on the other side of the lamp', () => {
+  const anchor = {x:80, y:74, ratio:1};
+  const neutral = projectEmblem(graphPose(0,0,size),anchor);
   assert.deepEqual(neutral.faces.map(face => face.length), [4,4,3]);
-  const edge = ([[x,y],[a,b]]) => [a-x,b-y];
   for (const u of [-1, -.4, .35, 1]) for (const v of [-1, -.25, .8, 1]) {
-    const pose = graphPose(u, v);
-    const {faces, sides, shadows} = projectEmblem(pose);
-    assert.notDeepEqual(edge(faces[0]), edge(neutral.faces[0]));
+    const pose = graphPose(u,v,size);
+    const {faces, sides, shadows} = projectEmblem(pose,anchor);
+    assert.notDeepEqual(faces[0], neutral.faces[0]);
     assert.ok(sides.length >= 3);
-    for (const [i, face] of faces.entries()) for (const [j, point] of face.entries()) {
-      const gap = point.map((p, axis) => (shadows[i][j][axis]-p) / (light[axis] + pose.slope[axis]));
-      assert.ok(Math.abs(gap[0]-gap[1]) < 1e-6);
-      assert.ok(gap[0] > 0 && gap[0] < gridDepth - 60);
+    for (const [i, face] of faces.entries()) for (const [j, [x,y]] of face.entries()) {
+      const [sx,sy] = shadows[i][j];
+      close((sx-x)*(y+anchor.y-pose.ly), (sy-y)*(x+anchor.x-pose.lx));
     }
   }
 });
@@ -76,38 +99,57 @@ test('attention comes from existing work, unresolved questions and review signal
   assert.equal(cardElevation({...done, drift:{missing:0,drifted:0}}), cardElevation(done));
 });
 
-test('height layers share the layout and changing selection only rewrites the focus outline', t => {
-  const old = globalThis.document;
-  class Shape {
-    children = [];
-    style = {};
-    append(...children) { this.children.push(...children); }
-    setAttribute(name, value) { this[name] = value; }
-  }
-  globalThis.document = {createElementNS: () => new Shape()};
-  t.after(() => old ? globalThis.document = old : delete globalThis.document);
-  const relief = new CardRelief(new Shape());
-  relief.look([.5, .25]);
-  assert.deepEqual(relief.bands.map(b => b.z), [20, 16, 11, 6, 2]);
-  for (const {z, back, shadow} of relief.bands) {
-    assert.equal(back.style.transform, `translate(${z/2}px, ${z/4}px)`);
-    assert.equal(shadow.style.transform, back.style.transform);
-  }
-  const place = (x, status) => {
-    const ticket = {status};
-    return {x,y:11,width:120,height:60,item:ticket,elevation:cardElevation({ticket})};
+test('selection lifts the actual face and its endpoints without modifying layout coordinates', () => {
+  const scene = new FloatingGraph();
+  const a = {x:130,y:225,item:{},elevation:2,width:120,height:70};
+  const b = {x:130,y:336,item:{},elevation:11,width:120,height:70};
+  const stub = () => ({setAttribute(name,value) { this[name] = value; }});
+  const from = stub(), to = stub(), hit = stub(), ink = stub(), core = stub();
+  const points = [{x:190,y:295,t:0},{x:190,y:336,t:1}];
+  const edges = [{from:a, to:b, origin:{x:0,y:0}, sections:[{points,paths:[hit,ink,core]}],labels:[]}];
+  scene.layout(new Map([['a',a],['b',b]]), new Map([['a',from],['b',to]]), edges, 'a');
+  const camera = {x:0,y:0,k:1};
+  const gap = u => {
+    scene.project(graphPose(u,.6,size),camera);
+    assert.equal(ink.d,hit.d);
+    assert.equal(core.d,hit.d);
+    const [ax,ay,bx,by] = ink.d.match(/-?[\d.]+/g).map(Number);
+    assert.ok(Math.abs(ax-a.drawn.x-60*a.drawn.k)<.001 && Math.abs(ay-a.drawn.y-70*a.drawn.k)<.001);
+    assert.ok(Math.abs(bx-b.drawn.x-60*b.drawn.k)<.001 && Math.abs(by-b.drawn.y)<.001);
+    return ax-bx;
   };
-  const boxes = new Map([['t:1',place(0,'done')],['t:2',place(150,'in_progress')]]);
-  relief.layout(boxes, 't:1');
-  assert.match(relief.selection.d, /^M0 11/);
-  const previous = relief.plates.map(layer => layer.d);
-  assert.ok(previous.filter(shape=>shape.includes('M150 11')).length >
-    previous.filter(shape=>shape.includes('M0 11')).length);
-  relief.select(boxes.get('t:2'));
-  assert.match(relief.selection.d, /^M150 11/);
-  assert.deepEqual(relief.plates.map(layer => layer.d), previous);
-  relief.select();
-  assert.equal(relief.selection.d,'');
-  relief.layout(new Map());
-  assert.ok(relief.plates.every(layer=>!layer.d));
+  assert.ok(Math.abs(gap(-1)-gap(1)) > 6);
+  assert.ok(a.drawn.k>b.drawn.k);
+  const old = from.transform;
+  scene.selected = 'b';
+  gap(1);
+  assert.ok(a.drawn.k<b.drawn.k);
+  assert.notEqual(from.transform, old);
+  assert.equal(a.x,130);
+  assert.equal(b.y,336);
+});
+
+test('reversed section order, nested origins and compound ports stay joined at every angle', () => {
+  const a = {x:120,y:230,width:190,height:70,outerWidth:380};
+  const b = {x:60,y:680,width:202,height:66,outerWidth:1300};
+  const origin = {x:40,y:180};
+  const sections = [
+    {startPoint:{x:290,y:260},bendPoints:[{x:770,y:260}],endPoint:{x:770,y:500}},
+    {startPoint:{x:180,y:210},bendPoints:[{x:180,y:260}],endPoint:{x:290,y:260}},
+  ];
+  const original = structuredClone(sections);
+  const [end, start] = routeGeometry(sections, origin, a, b);
+  assert.deepEqual(sections,original);
+  assert.equal(start[0].y,a.y+a.height);
+  assert.ok(end.at(-1).x >= b.x && end.at(-1).x <= b.x+b.width);
+  assert.equal(end.at(-1).y,b.y);
+  const camera = {x:-400,y:-300,k:1.5};
+  for (const u of [-1,.3,1]) {
+    const pose = graphPose(u,-u,size);
+    const pa = projectPlane(pose,camera,2), pb = projectPlane(pose,camera,20);
+    const pin = p => routePoint(p,pa,pb,origin);
+    assert.deepEqual(pin(start.at(-1)),pin(end[0]));
+    close(pin(start[0]).y + origin.y, (a.y+a.height)*pa.scale + pa.y);
+    close(pin(end.at(-1)).y + origin.y, b.y*pb.scale + pb.y);
+  }
 });

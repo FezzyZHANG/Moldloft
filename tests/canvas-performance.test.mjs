@@ -46,7 +46,7 @@ test('resizing panes and wrapping controls preserve the world point at the visib
   });
   const canvas = Object.assign(Object.create(Canvas.prototype), {
     frame: Object.assign(new EventTarget(), {clientWidth: 830, clientHeight: 744}), tools: {},
-    svg: {setAttribute() {}}, relief: {setAttribute() {}}, grid: {resize() {}}, size: viewport(1190, 744),
+    svg: {setAttribute() {}}, emblem:{resize() {}}, glass:{resize() {}}, look() {}, grid: {resize() {}}, size: viewport(1190, 744),
     manualCamera: true, movement: {update() {}}, camera: {x: 35, y: 9, k: .85},
   });
   const center = () => [(canvas.size.cx - canvas.camera.x) / canvas.camera.k,

@@ -1,9 +1,9 @@
 /*
- * 虚拟镜头信息 · 图谱操作平面。背板及工作台纵深见下方 graphPose。
- * 正投影，左上为原点，+x 向右，+y 向下。节点、边、标签和命中区同在 z=0。
+ * 虚拟镜头信息 · 图谱地面相机，悬浮投影见下方 graphPose。
+ * 正投影，左上为原点，+x 向右，+y 向下。布局、网格和平移锚点以 z=0 为基准。
  * 屏幕坐标（CSS px）= 相机平移 + 图坐标 × k。适配时留出工具栏，最大 1.12 倍。
  * 滚轮围绕指针、双指围绕中点直接缩放，按钮围绕可视区中心。手动缩放上限 3，
- * 下限 0.025（适配到更小的全图时沿用该比例）。操作平面无惯性、无视差、无自动回正。
+ * 下限 0.025（适配到更小的全图时沿用该比例）。手势不加惯性或自动回正。
  * 关闭动效时仍保留直接操作。手势期间对共享表面应用相对变换，结束时提交给 SVG。
  */
 export function viewport(w, h, top = 24, bottom = 24) {
@@ -15,21 +15,47 @@ export function viewport(w, h, top = 24, bottom = 24) {
 }
 
 /*
- * 虚拟镜头信息 · 图谱统一斜投影。原点在画布左上，x 右、y 下、z 入屏，单位 CSS px。
- * 从右下前方无穷远看向画布中心，不旋转画布。每深入 1 px，向右下偏 slope。
- * 正面 z=0，卡背 z=k×{2,6,11,16,20} ≤ 60。标志中心 z=102，网格与十字标 z=144，
- * 后两者的静态偏移已计入自身原点。左上平行光每深入 1 px 向右下偏 (.22,.28)。
- * parallax.js 将鼠标映射到 u,v ∈ [-1,1]，各层共享 75 ms 指数跟随，离开回中。
- * 按下后交给平移，失焦、隐藏或关闭动效时立即回到 (0,0)。没有独立的灯光动画。
+ * 虚拟镜头信息 · 图谱。屏幕左上为原点，x 向右、y 向下，单位 CSS px。
+ * 以网格为 z=0，z 朝向观察者。相机位于 (C + D·s, D)，C 是视口中心，
+ * D 默认 max(1100,1.65×视口长边)，s 是视点相对中心的偏移除以 D。镜头平移，
+ * 画框不旋转。离轴透视 P = C + (B − C − z·s)/(1 − z/D)，B 为地面上的点。
+ * 固定观察方向让 D 趋向无穷，1/D 自然归零，得到同方向的平行投影。
+ * 鼠标 u,v ∈ [-1,1] 共用 parallax.js 的 75 ms 指数跟随。视线绕近地面支点移动，
+ * 网格最多平移 (2,1.5) px。卡片 z = k × 高度，最大 60 px。位于指针投影处的光源
+ * 高于所有卡片，影子沿真实光线与地面求交，镜面反射取光源关于卡面的镜像投影。
+ * 离开平滑回中，失焦、隐藏、关闭动效后取中性视点和光源。关闭时保留手动缩放。
  */
-export const light = [.22, .28];
-export const restingSlope = [.38, .48];
-export const markDepth = 102, gridDepth = 144;
+export function graphPose(u, v, {w, h}, distance = Math.max(1100, 1.65 * Math.max(w, h))) {
+  const cx = w / 2, cy = h / 2;
+  const inv = 1 / distance;
+  const sx = .39*u, sy = .14 + .30*v;
+  const lx = cx * (1 + u), ly = cy * (1 + v);
+  const lightZ = Math.max(300, .34 * Math.hypot(w, h));
+  // Unproject the on-screen cursor to the lamp plane.
+  const lightX = lx + lightZ * (sx + (cx - lx)*inv);
+  const lightY = ly + lightZ * (sy + (cy - ly)*inv);
+  return {u, v, cx, cy, inv, sx, sy, lx, ly, lightX, lightY, lightZ, grid:[2*u, 1.5*v]};
+}
 
-export function graphPose(u, v) {
-  const dx = .1 * u, dy = .075 * v;
-  return {u, v, slope:[restingSlope[0] + dx, restingSlope[1] + dy],
-    grid:[gridDepth*dx, gridDepth*dy], mark:[markDepth*dx, markDepth*dy]};
+export function projectPoint(pose, x, y, z) {
+  const {cx, cy, inv, sx, sy} = pose;
+  const m = 1 / (1 - z*inv);
+  return [cx + (x - cx - sx*z)*m, cy + (y - cy - sy*z)*m];
+}
+
+export function castShadow({lightX, lightY, lightZ}, x, y, z) {
+  const s = z / (lightZ - z);
+  return [x + (x - lightX)*s, y + (y - lightY)*s];
+}
+
+// Return a transform in ELK coordinates. The parent SVG and gesture surface
+// still own the pan and zoom, so painted and clickable shapes stay together.
+export function projectPlane(pose, camera, height) {
+  const {x, y, k} = camera;
+  const z = height*k;
+  const scale = 1 / (1 - z*pose.inv);
+  const [px, py] = projectPoint(pose, x + pose.grid[0], y + pose.grid[1], z);
+  return {scale, x:(px - x)/k, y:(py - y)/k};
 }
 
 export function fitCamera({w, h, top, bottom, cx, cy}, {width, height}) {

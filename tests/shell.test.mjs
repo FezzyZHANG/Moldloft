@@ -5,7 +5,7 @@ import {groupProgress, Sidebar} from '../src/moldloft/static/sidebar.js';
 import {columns} from '../src/moldloft/static/atlas.js';
 import {Motion} from '../src/moldloft/static/motion.js';
 import {followPointer} from '../src/moldloft/static/parallax.js';
-import {graphPose, gridDepth, markDepth} from '../src/moldloft/static/camera.js';
+import {graphPose, projectPlane, projectPoint} from '../src/moldloft/static/camera.js';
 
 test('a new visit opens the panorama, legacy deep links open the graph', () => {
   const read = search => readMode(new URLSearchParams(search));
@@ -148,17 +148,23 @@ test('motion follows the system by default and a reversible local override takes
   check(true, false);
 });
 
-test('one oblique projection displaces all graph planes in proportion to depth', () => {
-  const center = graphPose(0, 0);
-  assert.deepEqual(center, {u:0,v:0,grid:[0,0],mark:[0,0],slope:[.38,.48]});
-  for (const u of [-1, 0, .5, 1]) for (const v of [-1, .2, 1]) {
-    const {grid, mark, slope} = graphPose(u, v);
-    for (const i of [0, 1]) {
-      assert.ok(Math.abs((slope[i] - center.slope[i]) - grid[i] / gridDepth) < 1e-6);
-      assert.ok(Math.abs(mark[i]/markDepth - grid[i]/gridDepth) < 1e-6);
-      assert.ok(slope[i] > 0 && slope[i] < .6);
-    }
+test('finite perspective magnifies lifted faces and tends to parallel projection at infinity', () => {
+  const size = {w:900,h:600}, camera = {x:-35, y:220, k:.85};
+  const near = graphPose(.85,.4,size);
+  const far = graphPose(.85,.4,size,1e12);
+  const parallel = graphPose(.85,.4,size,Infinity);
+  const low = projectPlane(near,camera,2), high = projectPlane(near,camera,20);
+  assert.ok(high.scale > low.scale && low.scale > 1);
+  assert.equal(projectPlane(near,camera,0).scale,1);
+  assert.equal(projectPlane(parallel,camera,20).scale,1);
+  for (const pose of [near,far,parallel]) {
+    const face = projectPlane(pose,camera,20);
+    const [x,y] = projectPoint(pose,camera.x+360*camera.k+pose.grid[0],camera.y+100*camera.k+pose.grid[1],20*camera.k);
+    assert.ok(Math.abs(x - (camera.x + (360*face.scale + face.x)*camera.k)) < 1e-8);
+    assert.ok(Math.abs(y - (camera.y + (100*face.scale + face.y)*camera.k)) < 1e-8);
   }
+  const a = projectPoint(far,300,600,20), b = projectPoint(parallel,300,600,20);
+  assert.ok(Math.hypot(a[0]-b[0],a[1]-b[1]) < 1e-7);
 });
 
 test('the scene coalesces input, handles first-load races and releases all pending work', async t => {

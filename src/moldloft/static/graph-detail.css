@@ -1,5 +1,5 @@
 /* The grid, emblem and card relief share the projection in camera.js. */
-#graph-grid, #graph-emblem, #graph-relief {
+#graph-grid, #graph-emblem, #graph-shadow, #graph-glass {
   position:absolute;
   pointer-events:none;
   user-select:none;
@@ -24,25 +24,21 @@
       color-mix(in srgb,var(--ink2) 3%,transparent) 80%),
     radial-gradient(ellipse at 16% 10%,color-mix(in srgb,var(--info) 6%,transparent),transparent 62%);
 }
-#graph-relief {
+#graph-shadow, #graph-glass {
   inset:0;
   width:100%;
   height:100%;
-  overflow:visible;
-  z-index:-1;
 }
-.graph-landmark::before {
-  transform:translate(calc(var(--rise) * var(--slope-x)), calc(var(--rise) * var(--slope-y)));
+@media (prefers-color-scheme:light) {
+  [data-theme="loft"] #graph-glass { --light-panel:1; }
 }
-html[data-motion="on"] :is(#graph-grid, #graph-emblem, .card-depth) { will-change:transform; }
-.card-plate, .raised-plate {
-  fill:color-mix(in srgb,var(--node-border) 78%,var(--canvas-bg));
-  stroke:var(--canvas-bg);
-  stroke-width:.8;
-}
-.raised-plate { fill:color-mix(in srgb,var(--attn) 55%,var(--canvas-bg)); }
-.card-shadow { fill:black; opacity:.42; }
-.group-floor { fill:var(--group-bg); fill-opacity:.55; }
+html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-glass) { will-change:transform; }
+.group-floor { fill:var(--group-bg); fill-opacity:.27; }
+.glass-top { stop-color:color-mix(in srgb,var(--info) 19%,var(--node-bg)); stop-opacity:.9; }
+.glass-middle { stop-color:color-mix(in srgb,var(--ink) 6%,var(--node-bg)); stop-opacity:.89; }
+.glass-base { stop-color:var(--node-bg); stop-opacity:.87; }
+.glass-bottom { stop-color:color-mix(in srgb,var(--info) 8%,var(--node-bg)); stop-opacity:.83; }
+#dag:not([data-detail="map"]) .graph-node:not(.group) > .node-surface { fill:url(#glass-body); }
 .node-sights { display:none; fill:none; stroke:var(--attn); stroke-width:2; pointer-events:none; }
 .graph-node:is(.selected, :focus-visible, .connect-source) .node-sights { display:block; }
 #dag[data-detail="map"] .node-sights { display:none; }
@@ -117,7 +113,7 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, .card-depth) { will-chang
 .graph-landmarks circle { fill: var(--attn); stroke: var(--canvas-bg); }
 
 .graph-landmark {
-  --rise:6;
+  transform-origin:0 0;
   position: absolute;
   display: flex;
   flex-direction: column;
@@ -134,18 +130,7 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, .card-depth) { will-chang
   cursor: pointer;
 }
 
-/* 虚拟镜头信息 · 远景标签采用 camera.js 的 graphPose，尺寸固定为屏幕像素。
-   普通标牌 z=6，选中标牌 z=10，最大侧边小于定位预留的 6 px。 */
-.graph-landmark::before {
-  content:"";
-  position:absolute;
-  inset:-1px -1px -1px -3px;
-  z-index:-1;
-  background:var(--node-border);
-  pointer-events:none;
-}
-.graph-landmark[aria-current] { --rise:10; }
-.graph-landmark[aria-current]::before { background:color-mix(in srgb,var(--attn) 55%,var(--canvas-bg)); }
+.graph-landmark[aria-current] { border-color:var(--attn); }
 
 .graph-landmark span {
   color: var(--attn);

@@ -1,11 +1,13 @@
 import {computeLayout} from './compact-layered.js';
-import {CameraMotion, detailAt, fitCamera, graphPose, mapLabels, viewport} from './camera.js';
+import {CameraMotion, detailAt, fitCamera, graphPose, mapLabels, projectPoint, viewport} from './camera.js';
 import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
 import {button, byId, element, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
-import {cardElevation, CardRelief} from './relief.js';
+import {cardElevation, FloatingGraph} from './relief.js';
+import {routeGeometry} from './connectors.js';
 import {GraphGrid} from './graph-grid.js';
 import {Emblem} from './emblem.js';
+import {Glass} from './glass.js';
 import {ticketKey, viaLabels} from './layout.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
@@ -67,8 +69,8 @@ export class Canvas {
   constructor(actions) {
     this.actions = actions;
     this.svg = byId('dag');
-    this.relief = byId('graph-relief');
-    this.plates = new CardRelief(this.relief);
+    this.floating = new FloatingGraph();
+    this.glass = new Glass(byId('graph-shadow'), byId('graph-glass'));
     this.grid = new GraphGrid(byId('graph-grid'));
     this.emblem = new Emblem(byId('graph-emblem'));
     this.zoomLevel = byId('zoom-level');
@@ -108,6 +110,7 @@ export class Canvas {
     this.camera = {x: 0, y: 0, k: 1};
     this.movement = new CameraMotion(byId('graph-surface'), () => this.transform(), pose => this.drawGuides(pose));
     this.landmarks = element('div', {className: 'graph-landmarks'});
+    this.pins = [];
     this.movement.surface.prepend(this.landmarks);
     this.look(0, 0);
     this.positions = new Map();
@@ -129,14 +132,22 @@ export class Canvas {
   }
 
   look(u, v) {
-    const pose = graphPose(u, v);
-    const {grid:[x,y], slope:[sx,sy]} = pose;
+    this.u = u;
+    this.v = v;
+    if (!this.size || this.motion) return;
+    const pose = this.pose = graphPose(u, v, this.size);
+    const [x,y] = pose.grid;
     const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
     this.grid.canvas.style.transform = shift;
-    this.plates.look(pose.slope);
-    this.landmarks.style.setProperty('--slope-x', sx + 'px');
-    this.landmarks.style.setProperty('--slope-y', sy + 'px');
     this.emblem.paint(pose, shift);
+    this.project();
+  }
+
+  project() {
+    if (!this.pose || this.motion) return;
+    this.floating.project(this.pose, this.camera);
+    this.glass.paint(this.pose, this.camera, this.positions);
+    this.placePins();
   }
 
   setInputMode(mode) {
@@ -200,8 +211,10 @@ export class Canvas {
           previous.bottom === this.size.bottom) return;
       const viewBox = `0 0 ${w} ${h}`;
       this.svg.setAttribute('viewBox', viewBox);
-      this.relief.setAttribute('viewBox', viewBox);
+      this.glass.resize(w, h);
       this.grid.resize(w, h);
+      this.emblem.resize();
+      this.look(this.u, this.v);
       if (this.fitPending || !this.manualCamera) this.fit();
       // Keep the same world point centered when opening or resizing a pane.
       else if (previous) this.pan(this.size.cx - previous.cx, this.size.cy - previous.cy, false);
@@ -313,6 +326,7 @@ export class Canvas {
   }
 
   drawGuides(camera) {
+    if (this.movement?.base) this.project();
     this.grid.paint(camera);
     const percent = (camera.k * 100).toFixed(camera.k < .1 ? 1 : 0) + '%';
     if (this.zoomLevel.textContent !== percent) this.zoomLevel.textContent = percent;
@@ -328,13 +342,14 @@ export class Canvas {
     this.peek.hidden = true;
     const pose = `translate(${x} ${y}) scale(${k})`;
     this.layer.setAttribute('transform', pose);
-    this.plates.layer.setAttribute('transform', pose);
+    this.project();
     this.drawGuides(this.camera);
     this.renderLandmarks();
   }
 
   renderLandmarks() {
     this.landmarks.replaceChildren();
+    this.pins = [];
     if (this.working || !this.size || this.svg.dataset.detail !== 'map' ||
         !this.drawn || this.drawn.connect) return;
     const {focus, graph} = this.drawn;
@@ -344,7 +359,7 @@ export class Canvas {
     }
     if (!keys.size) return;
     const lines = svg('svg', {'aria-hidden': 'true', width: '100%', height: '100%'});
-    for (const {key, x, y, width, height, cx, cy} of mapLabels(this.positions, keys, this.camera, this.size)) {
+    for (const {key, x, y, width, height} of mapLabels(this.positions, keys, this.camera, this.size)) {
       const item = this.positions.get(key).item;
       const ticket = typeof item.id === 'number';
       const role = key === focus ? '中心' : key === this.selected ? '选中' : '进行中';
@@ -355,11 +370,35 @@ export class Canvas {
       label.style.cssText = `left:${x}px; top:${y}px; width:${width}px; height:${height}px`;
       label.append(element('span', {text: `${role}　${ticket ? '#' + item.id : kindNames[item.kind]}`}),
         element('strong', {text: item.title}));
-      lines.append(svg('line', {x1: cx, y1: cy, x2: x + width / 2, y2: y + height / 2}),
-        svg('circle', {cx, cy, r: 3}));
+      const line = svg('line'), dot = svg('circle', {r:3});
+      this.pins.push({key, x, y, width, height, label, line, dot});
+      lines.append(line, dot);
       this.landmarks.append(label);
     }
     this.landmarks.prepend(lines);
+    this.placePins();
+  }
+
+  // 虚拟镜头信息 · 远景标牌使用 graphPose 的相机，视口高度 6 / 10 px。
+  // 引线起点取投影后的卡片中心，标牌和引线在手势期间仍共用父表面。
+  placePins() {
+    const camera = this.movement.base || this.camera;
+    for (const {key, x, y, width, height, label, line, dot} of this.pins) {
+      const p = this.positions.get(key);
+      if (!p?.drawn) continue;
+      const cx = camera.x + camera.k * (p.drawn.x + p.width*p.drawn.k/2);
+      const cy = camera.y + camera.k * (p.drawn.y + p.height*p.drawn.k/2);
+      const z = key === this.selected ? 10 : 6;
+      const scale = 1 / (1 - z*this.pose.inv);
+      const [tx, ty] = projectPoint(this.pose, x + this.pose.grid[0], y + this.pose.grid[1], z);
+      label.style.transform = `translate(${tx-x}px,${ty-y}px) scale(${scale})`;
+      line.setAttribute('x1',cx);
+      line.setAttribute('y1',cy);
+      line.setAttribute('x2',tx + width*scale/2);
+      line.setAttribute('y2',ty + height*scale/2);
+      dot.setAttribute('cx',cx);
+      dot.setAttribute('cy',cy);
+    }
   }
 
   pan(x, y, manual = true) {
@@ -398,6 +437,7 @@ export class Canvas {
     this.movement.finish();
     this.motion?.finish();
     this.landmarks.replaceChildren();
+    this.pins = [];
     this.drawn = null;
     this.request = null;
     this.perspective = null;
@@ -409,7 +449,8 @@ export class Canvas {
     this.layouts.clear();
     this.layout = null;
     this.positions.clear();
-    this.plates.layout(this.positions);
+    this.floating.layout(this.positions, this.cards, []);
+    this.glass.clear();
     this.edgeDefs.replaceChildren();
     this.layer.replaceChildren();
     this.fitPending = true;
@@ -464,7 +505,8 @@ export class Canvas {
       const current = this.cards.get(selected);
       current?.classList.add('selected');
       current?.setAttribute('aria-current', 'true');
-      this.plates.select(this.positions.get(selected));
+      this.floating.selected = selected;
+      this.project();
       this.highlight(this.pinned());
       this.renderLandmarks();
       return;
@@ -547,10 +589,10 @@ export class Canvas {
           this.message(intermediate || layout.children.length ? '' : '没有符合条件的图谱节点');
           if (before) {
             this.motion = animateView(before, this, path.length === 2 ? 150 : 200);
-            this.relief.style.visibility = 'hidden';
+            this.glass.clear();
             await this.motion.done;
-            this.relief.style.visibility = '';
             this.motion = null;
+            this.look(this.u, this.v);
             if (this.request !== request) break;
           }
         }
@@ -632,6 +674,7 @@ export class Canvas {
       // Reveal the card face, even when its layout box contains a large subtree.
       const item = data.ticket || data.note;
       const bounds = {x: x + node.x, y: y + node.y, item,
+        outerWidth:node.width,
         elevation: cardElevation(data, node.id === center || node.id === connect?.key),
         width: data.face?.width ?? (item ? Math.min(244, node.width) : node.width),
         height: data.face?.height ?? (item ? 114 : data.collapsed ? 60 : 42)};
@@ -648,7 +691,7 @@ export class Canvas {
     };
     layout.children.forEach(node => visit(node, 0, 0));
 
-    const gradients = [];
+    const gradients = [], bindings = [];
     for (const [edgeIndex, edge] of layout.edges.entries()) {
       const {type, change, pending, edges: items} = metadata.get(edge.id);
       const origin = this.positions.get(edge.container) || {x: 0, y: 0};
@@ -656,6 +699,12 @@ export class Canvas {
       const targetTone = nodeTone(metadata.get(edge.targets[0]));
       const markerTone = change === 'removed' ? 'danger' : targetTone;
       const group = svg('g', {class: `edge ${type} ${change}`, transform: `translate(${origin.x} ${origin.y})`});
+      const source = edge.sources[0], target = edge.targets[0];
+      const from = this.positions.get(source), to = this.positions.get(target);
+      const binding = {origin, from, to, sections:[], labels:[]};
+      bindings.push(binding);
+      group.dataset.from = source;
+      group.dataset.to = target;
       const gradId = `edge-grad-${this.paintId}-${edgeIndex}`;
       const gradient = change === 'removed' ? null : edgeGradient(gradId, edge.sections, sourceTone, targetTone);
       if (gradient) {
@@ -669,14 +718,15 @@ export class Canvas {
         : `${row.source_note_id} → ${row.target_type === 'ticket' ? `#${row.target_id}` : row.target_id}`);
       if (desc.length) group.append(svg('title', {}, `${label}\n${desc.join('\n')}`));
       const outgoing = type === 'relates' ? {} : {'marker-end': `url(#arrow-${type}-${markerTone})`};
-      for (const section of edge.sections || []) {
-        const points = [section.startPoint, ...(section.bendPoints || []), section.endPoint];
-        const d = points.map(({x, y}, i) => `${i ? 'L' : 'M'}${x},${y}`).join(' ');
-        group.append(
-          svg('path', {d, class: 'edge-hit'}),
-          svg('path', {d, class: 'edge-main', ...(!section.outgoingSections?.length ? outgoing : {})}),
-          ...(type === 'supports' ? [svg('path', {d, class: 'edge-core'})] : []),
-        );
+      const geometry = routeGeometry(edge.sections || [], origin, from, to);
+      for (const [i, points] of geometry.entries()) {
+        const paths = [
+          svg('path', {class:'edge-hit'}),
+          svg('path', {class:'edge-main', ...(!edge.sections[i].outgoingSections?.length ? outgoing : {})}),
+          ...(type === 'supports' ? [svg('path', {class:'edge-core'})] : []),
+        ];
+        binding.sections.push({points, paths});
+        group.append(...paths);
       }
       const follow = event => {
         event.stopPropagation();
@@ -696,10 +746,10 @@ export class Canvas {
         });
       }
       for (const label of edge.labels || []) {
-        group.append(svg('text', {x: label.x + label.width / 2, y: label.y + 12,
-          'text-anchor': 'middle'}, label.text));
+        const node = svg('text', {'text-anchor':'middle'}, label.text);
+        binding.labels.push({node, center:{x:origin.x + label.x + label.width / 2, y:origin.y + label.y + 12, t:.5}});
+        group.append(node);
       }
-      const source = edge.sources[0], target = edge.targets[0];
       for (const [id, other] of [[source, target], [target, source]]) {
         if (!this.routes.has(id)) this.routes.set(id, []);
         this.routes.get(id).push({group, other});
@@ -708,7 +758,9 @@ export class Canvas {
     }
     this.edgeDefs.replaceChildren(...gradients);
     this.layer.replaceChildren(containers, edges, cards);
-    this.plates.layout(this.positions, selected, floor.join(''));
+    containers.prepend(svg('path', {class:'group-floor', d:floor.join(''), 'pointer-events':'none'}));
+    this.floating.layout(this.positions, this.cards, bindings, selected, containers);
+    this.project();
     this.highlight(this.pinned());
     const next = this.positions.get(selected);
     if (intermediate || !this.restoreCamera(request)) {
