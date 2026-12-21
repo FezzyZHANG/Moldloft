@@ -1,4 +1,3 @@
-import {svg} from './ui.js';
 import {gridDepth, markDepth, light, restingSlope} from './camera.js';
 
 // 虚拟镜头信息 · 图谱中的 Moldloft 标志。复用 camera.js 的 graphPose、光源和时钟。
@@ -48,26 +47,55 @@ export function projectEmblem({u, v, slope:[sx, sy], mark, grid}) {
   return {faces, sides, shadows, sheen: 46*syaw + 28*sp};
 }
 
-function path(polygons) {
-  return polygons.map(points => 'M' + points.map(([x,y]) => x.toFixed(2) + ' ' + y.toFixed(2)).join('L') + 'Z').join('');
+function fill(ctx, polygons, color) {
+  ctx.beginPath();
+  for (const [start, ...rest] of polygons) {
+    ctx.moveTo(...start);
+    for (const p of rest) ctx.lineTo(...p);
+    ctx.closePath();
+  }
+  ctx.fillStyle = color;
+  ctx.fill();
 }
 
+// Keep the changing geometry on a small 2× surface. The rest of the
+// graph never needs layout or a new vector path for a turn of the logo.
 export class Emblem {
-  constructor(root) {
-    this.root = root;
-    this.metal = root.querySelector('#emblem-metal');
-    this.shadow = svg('path', {class:'emblem-shadow'});
-    this.sides = svg('path', {class:'emblem-sides'});
-    this.face = svg('path', {class:'emblem-face'});
-    root.append(this.shadow, this.sides, this.face);
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.ctx.setTransform(2, 0, 0, 2, 136, 122);
+    this.ctx.lineWidth = .75;
+    this.retint();
+  }
+
+  retint() {
+    const style = getComputedStyle(this.canvas);
+    const base = style.getPropertyValue('--canvas-bg');
+    const mix = (ink, pct) => `color-mix(in srgb, ${style.getPropertyValue(ink)} ${pct}%, ${base})`;
+    this.metal = [22,32,25,14].map(pct => mix('--ink2', pct));
+    this.side = mix('--node-border', 46);
+    this.ctx.strokeStyle = style.getPropertyValue('--ink2');
+    if (this.pose) this.draw();
   }
 
   paint(pose, shift) {
-    this.root.style.transform = shift;
-    const {faces, sides, shadows, sheen} = projectEmblem(pose);
-    this.metal.setAttribute('gradientTransform', `translate(${sheen} 0)`);
-    this.shadow.setAttribute('d', path(shadows));
-    this.sides.setAttribute('d', path(sides));
-    this.face.setAttribute('d', path(faces));
+    this.canvas.style.transform = shift;
+    this.pose = pose;
+    this.draw();
+  }
+
+  draw() {
+    const {ctx} = this;
+    const {faces, sides, shadows, sheen} = projectEmblem(this.pose);
+    const metal = ctx.createLinearGradient(-38 + sheen, -26, 34 + sheen, 32);
+    [0, .42, .46, 1].forEach((at, i) => metal.addColorStop(at, this.metal[i]));
+    ctx.clearRect(-68, -61, 166, 150);
+    fill(ctx, shadows, 'rgba(0,0,0,.115)');
+    fill(ctx, sides, this.side);
+    fill(ctx, faces, metal);
+    ctx.globalAlpha = .3;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
   }
 }

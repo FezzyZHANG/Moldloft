@@ -11,13 +11,6 @@
   height:150px;
   overflow:visible;
 }
-#emblem-metal stop { stop-color:color-mix(in srgb,var(--ink2) 22%,var(--canvas-bg)); }
-#emblem-metal stop:nth-child(2) { stop-color:color-mix(in srgb,var(--ink2) 32%,var(--canvas-bg)); }
-#emblem-metal stop:nth-child(3) { stop-color:color-mix(in srgb,var(--ink2) 25%,var(--canvas-bg)); }
-#emblem-metal stop:last-child { stop-color:color-mix(in srgb,var(--ink2) 14%,var(--canvas-bg)); }
-.emblem-face { fill:url(#emblem-metal); stroke:var(--ink2); stroke-opacity:.3; stroke-width:.75; }
-.emblem-sides { fill:color-mix(in srgb,var(--node-border) 46%,var(--canvas-bg)); }
-.emblem-shadow { fill:black; opacity:.115; }
 @container (max-width: 480px) {
   #graph-emblem { width:116px; height:105px; top:6px; }
 }
@@ -38,10 +31,10 @@
   overflow:visible;
   z-index:-1;
 }
-.card-depth {
+.graph-landmark::before {
   transform:translate(calc(var(--rise) * var(--slope-x)), calc(var(--rise) * var(--slope-y)));
 }
-html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-relief) { will-change:transform; }
+html[data-motion="on"] :is(#graph-grid, #graph-emblem, .card-depth) { will-change:transform; }
 .card-plate, .raised-plate {
   fill:color-mix(in srgb,var(--node-border) 78%,var(--canvas-bg));
   stroke:var(--canvas-bg);
@@ -116,6 +109,7 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-relief) { will-cha
 .graph-landmarks {
   position: absolute;
   inset: 0;
+  isolation:isolate;
   pointer-events: none;
 }
 
@@ -123,6 +117,7 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-relief) { will-cha
 .graph-landmarks circle { fill: var(--attn); stroke: var(--canvas-bg); }
 
 .graph-landmark {
+  --rise:6;
   position: absolute;
   display: flex;
   flex-direction: column;
@@ -138,6 +133,19 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-relief) { will-cha
   pointer-events: auto;
   cursor: pointer;
 }
+
+/* 虚拟镜头信息 · 远景标签采用 camera.js 的 graphPose，尺寸固定为屏幕像素。
+   普通标牌 z=6，选中标牌 z=10，最大侧边小于定位预留的 6 px。 */
+.graph-landmark::before {
+  content:"";
+  position:absolute;
+  inset:-1px -1px -1px -3px;
+  z-index:-1;
+  background:var(--node-border);
+  pointer-events:none;
+}
+.graph-landmark[aria-current] { --rise:10; }
+.graph-landmark[aria-current]::before { background:color-mix(in srgb,var(--attn) 55%,var(--canvas-bg)); }
 
 .graph-landmark span {
   color: var(--attn);

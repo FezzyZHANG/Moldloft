@@ -175,6 +175,21 @@ test('a burst of motion updates schedules one frame, with no vector commits unti
   assert.equal(surface.style.transform, '');
 });
 
+test('the scale readout uses the moving grid camera and does not repaint for a pan', () => {
+  const poses = [];
+  const canvas = {
+    grid:{paint: pose => poses.push(pose)},
+    zoomLevel:{textContent:'85%'},
+  };
+  const zoom = {k:1.62, x:-50, y:8};
+  Canvas.prototype.drawGuides.call(canvas, zoom);
+  assert.equal(canvas.zoomLevel.textContent, '162%');
+  const pan = {...zoom, x:-119};
+  Object.freeze(canvas.zoomLevel);
+  Canvas.prototype.drawGuides.call(canvas, pan);
+  assert.deepEqual(poses,[zoom,pan]);
+});
+
 test('highlighting touches adjacent cards and routes only', () => {
   const changes = [];
   const el = id => ({classList: {toggle: (name, value) => changes.push([id, name, value])}});

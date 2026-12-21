@@ -71,7 +71,6 @@ export class Canvas {
     this.plates = new CardRelief(this.relief);
     this.grid = new GraphGrid(byId('graph-grid'));
     this.emblem = new Emblem(byId('graph-emblem'));
-    this.look(0, 0);
     this.zoomLevel = byId('zoom-level');
     this.frame = byId('canvas-frame');
     this.tools = byId('canvas-tools');
@@ -107,9 +106,10 @@ export class Canvas {
     this.svg.append(defs, this.edgeDefs, this.layer);
     this.context = document.createElement('canvas').getContext('2d');
     this.camera = {x: 0, y: 0, k: 1};
-    this.movement = new CameraMotion(byId('graph-surface'), () => this.transform(), pose => this.grid.paint(pose));
+    this.movement = new CameraMotion(byId('graph-surface'), () => this.transform(), pose => this.drawGuides(pose));
     this.landmarks = element('div', {className: 'graph-landmarks'});
     this.movement.surface.prepend(this.landmarks);
+    this.look(0, 0);
     this.positions = new Map();
     this.cards = new Map();
     this.routes = new Map();
@@ -133,8 +133,9 @@ export class Canvas {
     const {grid:[x,y], slope:[sx,sy]} = pose;
     const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
     this.grid.canvas.style.transform = shift;
-    this.relief.style.setProperty('--slope-x', sx + 'px');
-    this.relief.style.setProperty('--slope-y', sy + 'px');
+    this.plates.look(pose.slope);
+    this.landmarks.style.setProperty('--slope-x', sx + 'px');
+    this.landmarks.style.setProperty('--slope-y', sy + 'px');
     this.emblem.paint(pose, shift);
   }
 
@@ -311,6 +312,12 @@ export class Canvas {
     this.empty.hidden = !text;
   }
 
+  drawGuides(camera) {
+    this.grid.paint(camera);
+    const percent = (camera.k * 100).toFixed(camera.k < .1 ? 1 : 0) + '%';
+    if (this.zoomLevel.textContent !== percent) this.zoomLevel.textContent = percent;
+  }
+
   transform() {
     const {x, y, k} = this.camera;
     const detail = detailAt(k, this.svg.dataset.detail);
@@ -322,8 +329,7 @@ export class Canvas {
     const pose = `translate(${x} ${y}) scale(${k})`;
     this.layer.setAttribute('transform', pose);
     this.plates.layer.setAttribute('transform', pose);
-    this.grid.paint(this.camera);
-    this.zoomLevel.textContent = (k * 100).toFixed(k < .1 ? 1 : 0) + '%';
+    this.drawGuides(this.camera);
     this.renderLandmarks();
   }
 
@@ -344,6 +350,7 @@ export class Canvas {
       const role = key === focus ? '中心' : key === this.selected ? '选中' : '进行中';
       const label = button(null, () => this.actions.pickNode(ticket ? 'ticket' : 'note', item.id), {
         className: 'graph-landmark', title: item.title, 'data-item': `${ticket ? 'ticket' : 'note'}:${item.id}`,
+        'aria-current': key === this.selected ? 'true' : null,
       });
       label.style.cssText = `left:${x}px; top:${y}px; width:${width}px; height:${height}px`;
       label.append(element('span', {text: `${role}　${ticket ? '#' + item.id : kindNames[item.kind]}`}),

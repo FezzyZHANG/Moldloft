@@ -38,13 +38,14 @@ export class CardRelief {
     this.selection = svg('path', {id:'raised-card'});
     defs.append(this.selection);
     this.layer = svg('g');
+    this.bands = [];
     this.floor = svg('path', {class:'group-floor'});
     const shade = svg('g', {class:'card-shadow'});
     this.layer.append(this.floor, shade);
     this.plates = levels.map(z => {
       const plate = svg('path', {id:'shelf-' + z});
       defs.append(plate);
-      const offset = {style:`--rise:${z}`, class:'card-depth'};
+      const offset = {class:'card-depth'};
       const back = svg('g', offset);
       const shadow = svg('g', offset);
       for (const shape of [plate, this.selection]) {
@@ -54,6 +55,7 @@ export class CardRelief {
       }
       shade.append(shadow);
       this.layer.append(back);
+      this.bands.push({z, back, shadow});
       return plate;
     });
     root.append(defs, this.layer);
@@ -76,5 +78,11 @@ export class CardRelief {
 
   select(bounds) {
     this.selection.setAttribute('d', bounds?.item ? outline(bounds) : '');
+  }
+
+  look([sx, sy]) {
+    for (const {z, back, shadow} of this.bands) {
+      back.style.transform = shadow.style.transform = `translate(${sx*z}px, ${sy*z}px)`;
+    }
   }
 }

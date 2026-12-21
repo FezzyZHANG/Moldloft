@@ -18,12 +18,16 @@ export function gridScale(k) {
 export function gridAxis(origin, end, scale) {
   const lines = [];
   const {step, alpha} = scale;
-  for (let i = Math.ceil(-origin / step); ; ++i) {
-    const p = origin + i * step;
-    if (p > end) return lines;
+  // Bound the loop by the viewport, even after a pan very far from the origin.
+  const first = Math.ceil(-origin / step);
+  const start = origin + first * step;
+  const count = Math.floor((end - start) / step);
+  for (let n = 0; n <= count; ++n) {
+    const i = first + n;
     const level = i % 2 ? 0 : i % 4 ? 1 : i % 8 ? 2 : 3;
-    lines.push({p, level, opacity:alpha[level]});
+    lines.push({p:start + n * step, level, opacity:alpha[level]});
   }
+  return lines;
 }
 
 // Only the visible span is sampled. Pointer parallax moves the completed

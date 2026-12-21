@@ -92,10 +92,10 @@ export function cameraDelta(from, to) {
 }
 
 export class CameraMotion {
-  constructor(surface, commit, drawGrid) {
+  constructor(surface, commit, drawGuides) {
     this.surface = surface;
     this.commit = commit;
-    this.drawGrid = drawGrid;
+    this.drawGuides = drawGuides;
     this.frame = null;
     this.base = null;
   }
@@ -115,7 +115,7 @@ export class CameraMotion {
       this.frame = null;
       const {x, y, scale} = cameraDelta(this.base, this.latest);
       this.surface.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
-      this.drawGrid(this.latest);
+      this.drawGuides(this.latest);
     });
   }
 

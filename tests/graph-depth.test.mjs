@@ -80,12 +80,19 @@ test('height layers share the layout and changing selection only rewrites the fo
   const old = globalThis.document;
   class Shape {
     children = [];
+    style = {};
     append(...children) { this.children.push(...children); }
     setAttribute(name, value) { this[name] = value; }
   }
   globalThis.document = {createElementNS: () => new Shape()};
   t.after(() => old ? globalThis.document = old : delete globalThis.document);
   const relief = new CardRelief(new Shape());
+  relief.look([.5, .25]);
+  assert.deepEqual(relief.bands.map(b => b.z), [20, 16, 11, 6, 2]);
+  for (const {z, back, shadow} of relief.bands) {
+    assert.equal(back.style.transform, `translate(${z/2}px, ${z/4}px)`);
+    assert.equal(shadow.style.transform, back.style.transform);
+  }
   const place = (x, status) => {
     const ticket = {status};
     return {x,y:11,width:120,height:60,item:ticket,elevation:cardElevation({ticket})};
