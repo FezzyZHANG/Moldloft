@@ -999,8 +999,8 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
 }
 
 .node-meta {
-  fill: var(--ink2);
-  font: 11px var(--mono);
+  fill: color-mix(in srgb,var(--ink) 65%,var(--ink2));
+  font: 550 11px var(--mono);
 }
 
 .node-badge { --hint: var(--info); }
@@ -1012,12 +1012,12 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
 .node-badge.missing { --hint: var(--danger); }
 
 .node-badge rect {
-  fill: color-mix(in srgb, var(--hint) 16%, var(--node-bg));
+  fill: color-mix(in srgb, var(--hint) 9%, var(--ground));
   stroke: color-mix(in srgb, var(--hint) 72%, var(--node-bg));
 }
 
 .node-badge text {
-  fill: var(--hint);
+  fill: color-mix(in srgb, var(--hint) 72%, var(--ink));
   font: 600 11px system-ui, sans-serif;
 }
 

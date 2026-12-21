@@ -61,10 +61,19 @@ export class Motion {
     this.detach = null;
     if (!active) return;
     const graph = active === 'graph';
-    const surface = graph ? this.canvas.frame : this.atlas.root;
-    const move = graph ? (x,y) => this.canvas.look(x,y) : (x,y) => this.atlas.paint(x,y);
+    // Floating zoom and neighborhood controls are inside the same scene.
+    const surface = graph ? this.canvas.stage : this.atlas.root;
+    const move = graph ? (x,y,t) => this.canvas.look(x,y,t) : (x,y) => this.atlas.paint(x,y);
+    const mount = initial => {
+      const clock = this.follow(surface, move, initial);
+      if (graph) this.canvas.requestPose = clock.wake;
+      this.detach = () => {
+        if (graph) this.canvas.requestPose = null;
+        clock.dispose();
+      };
+    };
     if (this.follow) {
-      this.detach = this.follow(surface, move);
+      mount();
       return;
     }
     // A pointer may already have come to rest by the time import resolves.
@@ -84,7 +93,7 @@ export class Motion {
       this.follow = followPointer;
       if (signal.aborted) return;
       pending.abort();
-      this.detach = followPointer(surface, move, pointer);
+      mount(pointer);
     }).catch(() => pending.abort()); // The static scene stays operable.
   }
 }

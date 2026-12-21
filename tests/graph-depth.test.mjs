@@ -3,7 +3,7 @@ import test from 'node:test';
 import {cardElevation, FloatingGraph} from '../src/moldloft/static/relief.js';
 import {gridAxis, gridScale} from '../src/moldloft/static/graph-grid.js';
 import {castShadow, graphPose, projectPlane, projectPoint} from '../src/moldloft/static/camera.js';
-import {reflection} from '../src/moldloft/static/glass.js';
+import {Glass, reflection} from '../src/moldloft/static/glass.js';
 import {routeGeometry, routePoint} from '../src/moldloft/static/connectors.js';
 import {projectEmblem} from '../src/moldloft/static/emblem.js';
 
@@ -152,4 +152,47 @@ test('reversed section order, nested origins and compound ports stay joined at e
     close(pin(start[0]).y + origin.y, (a.y+a.height)*pa.scale + pa.y);
     close(pin(end.at(-1)).y + origin.y, b.y*pb.scale + pb.y);
   }
+});
+
+test('a focus change can reverse in flight and settles without a background clock', () => {
+  const scene = new FloatingGraph();
+  const box = {x:80,y:70,width:200,height:76,item:{},elevation:2};
+  const entries = new Map([['a',box]]);
+  const camera = {x:5,y:4,k:1.32}, eye = graphPose(.86,.9,size);
+  scene.layout(entries, new Map([['a',{setAttribute() {}}]]), []);
+  scene.project(eye,camera);
+  assert.equal(box.lift,2);
+  scene.select('a', 500);
+  assert.equal(scene.project(eye,camera,580), true);
+  close(box.lift,11);
+  const midway = box.drawn;
+  scene.select(null,580);
+  scene.project(eye,camera,580);
+  assert.deepEqual(box.drawn,midway);
+  assert.equal(scene.project(eye,camera,740), false);
+  close(box.lift,2);
+  scene.select('a', 800);
+  assert.equal(scene.project(eye,camera), false);
+  close(box.lift,20);
+  assert.deepEqual([...entries.keys()], ['a']);
+});
+
+test('emitted light follows the status strip, its footprint and the four selection corners', () => {
+  const surface = [], ground = [];
+  const glass = Object.assign(Object.create(Glass.prototype), {
+    shadow:{drawImage:(...args)=>ground.push(args)}, surface:{drawImage:(...args)=>surface.push(args)},
+    glows:new Map([['danger','red'],['attn','yellow']]),
+  });
+  const p = {tone:'danger',lift:16};
+  glass.emit(p,true,30,50,202,87,1,44,60);
+  assert.equal(surface.filter(([color])=>color==='yellow').length,4);
+  assert.equal(surface[0][0], 'red');
+  assert.equal(ground[0][0], 'red');
+  const middle = ([,x,,width]) => x + width/2;
+  assert.equal(middle(surface[0]),32);
+  assert.equal(middle(ground[0]),44);
+  glass.emit(p,false,20,55,202,87,1,44,60);
+  assert.equal(surface.length,6);
+  assert.equal(middle(surface.at(-1)),22);
+  assert.equal(middle(ground.at(-1)),44);
 });

@@ -12,15 +12,14 @@ export function followPointer(surface, move, initial) {
     const k = 1 - Math.exp(-elapsed / 75);
     x += (tx - x) * k;
     y += (ty - y) * k;
-    if (Math.abs(tx - x) + Math.abs(ty - y) > .001) {
-      last = now;
-      wake();
-    } else {
+    const following = Math.abs(tx - x) + Math.abs(ty - y) > .001;
+    if (!following) {
       x = tx;
       y = ty;
-      last = 0;
     }
-    move(x, y);
+    const lifting = move(x, y, now);
+    last = following ? now : 0;
+    if (following || lifting === true) wake();
   }
   function aim(event) {
     if (event.pointerType !== 'mouse' || event.buttons) return;
@@ -51,6 +50,9 @@ export function followPointer(surface, move, initial) {
   resize.observe(surface);
   surface.addEventListener('pointerenter', invalidate, {signal});
   surface.addEventListener('pointermove', aim, {signal});
+  // A press lands where the user saw the surface, even during a fast sweep.
+  surface.addEventListener('pointerdown', () => { tx = x; ty = y; }, {signal});
+  surface.addEventListener('pointerup', aim, {signal});
   surface.addEventListener('pointerleave', leave, {signal});
   surface.addEventListener('pointercancel', leave, {signal});
   document.addEventListener('visibilitychange', stop, {signal});
@@ -58,9 +60,10 @@ export function followPointer(surface, move, initial) {
   window.addEventListener('resize', leave, {signal});
   window.addEventListener('scroll', invalidate, {signal, capture: true});
   if (initial && !document.hidden) aim(initial);
-  return () => {
+  function dispose() {
     events.abort();
     resize.disconnect();
     stop();
-  };
+  }
+  return {wake, dispose};
 }

@@ -190,7 +190,7 @@ test('the scene coalesces input, handles first-load races and releases all pendi
     reads++;
     return {left:0, top:0, width:200, height:100};
   };
-  const dispose = followPointer(surface,(x,y) => poses.push([x,y]));
+  const {dispose} = followPointer(surface,(x,y) => poses.push([x,y]));
   const aim = x => surface.dispatchEvent(Object.assign(new Event('pointermove'),
     {clientX:x, clientY:50, pointerType:'mouse'}));
   for (const pointer of [{pointerType:'mouse', buttons:1}, {pointerType:'touch'}, {pointerType:'pen'}]) {
@@ -218,7 +218,7 @@ test('the scene coalesces input, handles first-load races and releases all pendi
   assert.deepEqual(poses.at(-1),[0,0]);
 
   const motion = Object.assign(Object.create(Motion.prototype), {
-    checkbox:{checked:true}, canvas:{frame:surface, look:(x,y) => poses.push([x,y])},
+    checkbox:{checked:true}, canvas:{stage:surface, look:(x,y) => poses.push([x,y])},
   });
   motion.show('graph');
   aim(200);

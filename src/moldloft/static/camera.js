@@ -1,6 +1,6 @@
 /*
  * 虚拟镜头信息 · 图谱地面相机，悬浮投影见下方 graphPose。
- * 正投影，左上为原点，+x 向右，+y 向下。布局、网格和平移锚点以 z=0 为基准。
+ * 地面映射，左上为原点，+x 向右，+y 向下。布局、网格和平移锚点以 z=0 为基准。
  * 屏幕坐标（CSS px）= 相机平移 + 图坐标 × k。适配时留出工具栏，最大 1.12 倍。
  * 滚轮围绕指针、双指围绕中点直接缩放，按钮围绕可视区中心。手动缩放上限 3，
  * 下限 0.025（适配到更小的全图时沿用该比例）。手势不加惯性或自动回正。
@@ -20,17 +20,17 @@ export function viewport(w, h, top = 24, bottom = 24) {
  * D 默认 max(1100,1.65×视口长边)，s 是视点相对中心的偏移除以 D。镜头平移，
  * 画框不旋转。离轴透视 P = C + (B − C − z·s)/(1 − z/D)，B 为地面上的点。
  * 固定观察方向让 D 趋向无穷，1/D 自然归零，得到同方向的平行投影。
- * 鼠标 u,v ∈ [-1,1] 共用 parallax.js 的 75 ms 指数跟随。视线绕近地面支点移动，
+ * 鼠标 u,v ∈ [-1,1] 共用 parallax.js 的 75 ms 指数跟随，s=(.39u, .21+.30v)。
  * 网格最多平移 (2,1.5) px。卡片 z = k × 高度，最大 60 px。位于指针投影处的光源
- * 高于所有卡片，影子沿真实光线与地面求交，镜面反射取光源关于卡面的镜像投影。
+ * 高度为 max(290, 视口对角线×.285)，影子取光线与地面的交点，反射取光源关于卡面的镜像。
  * 离开平滑回中，失焦、隐藏、关闭动效后取中性视点和光源。关闭时保留手动缩放。
  */
 export function graphPose(u, v, {w, h}, distance = Math.max(1100, 1.65 * Math.max(w, h))) {
   const cx = w / 2, cy = h / 2;
   const inv = 1 / distance;
-  const sx = .39*u, sy = .14 + .30*v;
+  const sx = .39*u, sy = .21 + .30*v;
   const lx = cx * (1 + u), ly = cy * (1 + v);
-  const lightZ = Math.max(300, .34 * Math.hypot(w, h));
+  const lightZ = Math.max(290, .285 * Math.hypot(w, h));
   // Unproject the on-screen cursor to the lamp plane.
   const lightX = lx + lightZ * (sx + (cx - lx)*inv);
   const lightY = ly + lightZ * (sy + (cy - ly)*inv);

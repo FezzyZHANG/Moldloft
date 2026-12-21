@@ -5,7 +5,6 @@ import {routePath, routePoint} from './connectors.js';
 // ticket stays low without satisfying any dependency. Explicit review cues
 // remain visible even when the underlying work has finished.
 const settled = 2, reference = 6, available = 11, attention = 16, focus = 20;
-const levels = [focus, attention, available, reference, settled];
 
 export function cardElevation({ticket, note, drift, collapsed}, center = false) {
   const item = ticket || note;
@@ -23,8 +22,6 @@ export function cardElevation({ticket, note, drift, collapsed}, center = false) 
   return ['archived', 'superseded', 'resolved', 'retired', 'rejected', 'refuted'].includes(note.state)
     ? settled : reference;
 }
-
-
 const transform = (x, y, scale) => `translate(${x} ${y}) scale(${scale})`;
 
 // 虚拟镜头信息 · 复用 camera.js 的有限距离透视。卡片、文字及原生命中区
@@ -36,16 +33,28 @@ export class FloatingGraph {
     this.edges = edges;
     this.containers = containers;
     this.selected = selected;
+    this.liftStart = null;
   }
 
-  project(pose, camera) {
+  select(selected, time) {
+    this.selected = selected;
+    this.liftStart = time;
+    for (const p of this.positions.values()) p.initial = p.lift ?? p.elevation;
+  }
+
+  project(pose, camera, time) {
     if (!this.positions) return;
+    const t = time == null || this.liftStart == null ? 1 :
+      Math.min(1, Math.max(0, (time - this.liftStart) / 160));
+    if (t === 1) this.liftStart = null;
+    const ease = t*t*(3 - 2*t);
     const base = projectPlane(pose, camera, 0);
     const planes = new Map([[0, base]]);
     this.containers?.setAttribute('transform', transform(base.x, base.y, 1));
-    for (const h of levels) planes.set(h, projectPlane(pose, camera, h));
     for (const [id, p] of this.positions) {
-      p.lift = id === this.selected && p.item ? focus : p.elevation;
+      const target = id === this.selected && p.item ? focus : p.elevation;
+      p.lift = t === 1 ? target : p.initial + (target - p.initial)*ease;
+      if (!planes.has(p.lift)) planes.set(p.lift, projectPlane(pose, camera, p.lift));
       const plane = p.plane = planes.get(p.lift);
       const tx = plane.x + p.x*plane.scale, ty = plane.y + p.y*plane.scale;
       p.drawn = {x:tx, y:ty, k:plane.scale};
@@ -64,5 +73,6 @@ export class FloatingGraph {
         node.setAttribute('y',p.y);
       }
     }
+    return t !== 1;
   }
 }

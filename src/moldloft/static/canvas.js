@@ -74,6 +74,7 @@ export class Canvas {
     this.grid = new GraphGrid(byId('graph-grid'));
     this.emblem = new Emblem(byId('graph-emblem'));
     this.zoomLevel = byId('zoom-level');
+    this.stage = byId('graph-stage');
     this.frame = byId('canvas-frame');
     this.tools = byId('canvas-tools');
     this.empty = byId('canvas-empty');
@@ -131,7 +132,7 @@ export class Canvas {
     this.bind();
   }
 
-  look(u, v) {
+  look(u, v, time) {
     this.u = u;
     this.v = v;
     if (!this.size || this.motion) return;
@@ -140,14 +141,15 @@ export class Canvas {
     const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
     this.grid.canvas.style.transform = shift;
     this.emblem.paint(pose, shift);
-    this.project();
+    return this.project(time);
   }
 
-  project() {
+  project(time) {
     if (!this.pose || this.motion) return;
-    this.floating.project(this.pose, this.camera);
-    this.glass.paint(this.pose, this.camera, this.positions);
+    const lifting = this.floating.project(this.pose, this.camera, time);
+    this.glass.paint(this.pose, this.camera, this.positions, this.selected);
     this.placePins();
+    return lifting;
   }
 
   setInputMode(mode) {
@@ -505,8 +507,9 @@ export class Canvas {
       const current = this.cards.get(selected);
       current?.classList.add('selected');
       current?.setAttribute('aria-current', 'true');
-      this.floating.selected = selected;
-      this.project();
+      const time = this.requestPose && !document.hidden ? performance.now() : null;
+      this.floating.select(selected, time);
+      if (this.project(time)) this.requestPose();
       this.highlight(this.pinned());
       this.renderLandmarks();
       return;
@@ -674,7 +677,7 @@ export class Canvas {
       // Reveal the card face, even when its layout box contains a large subtree.
       const item = data.ticket || data.note;
       const bounds = {x: x + node.x, y: y + node.y, item,
-        outerWidth:node.width,
+        outerWidth:node.width, tone:nodeTone(data),
         elevation: cardElevation(data, node.id === center || node.id === connect?.key),
         width: data.face?.width ?? (item ? Math.min(244, node.width) : node.width),
         height: data.face?.height ?? (item ? 114 : data.collapsed ? 60 : 42)};

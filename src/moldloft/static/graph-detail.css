@@ -34,10 +34,10 @@
 }
 html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-glass) { will-change:transform; }
 .group-floor { fill:var(--group-bg); fill-opacity:.27; }
-.glass-top { stop-color:color-mix(in srgb,var(--info) 19%,var(--node-bg)); stop-opacity:.9; }
-.glass-middle { stop-color:color-mix(in srgb,var(--ink) 6%,var(--node-bg)); stop-opacity:.89; }
-.glass-base { stop-color:var(--node-bg); stop-opacity:.87; }
-.glass-bottom { stop-color:color-mix(in srgb,var(--info) 8%,var(--node-bg)); stop-opacity:.83; }
+.glass-top { stop-color:color-mix(in srgb,var(--info) 15%,var(--node-bg)); stop-opacity:.94; }
+.glass-middle { stop-color:color-mix(in srgb,var(--ink) 5%,var(--node-bg)); stop-opacity:.95; }
+.glass-base { stop-color:var(--node-bg); stop-opacity:.94; }
+.glass-bottom { stop-color:color-mix(in srgb,var(--info) 9%,var(--node-bg)); stop-opacity:.88; }
 #dag:not([data-detail="map"]) .graph-node:not(.group) > .node-surface { fill:url(#glass-body); }
 .node-sights { display:none; fill:none; stroke:var(--attn); stroke-width:2; pointer-events:none; }
 .graph-node:is(.selected, :focus-visible, .connect-source) .node-sights { display:block; }
