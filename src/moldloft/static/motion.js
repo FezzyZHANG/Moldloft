@@ -60,10 +60,31 @@ export class Motion {
     this.detach?.();
     this.detach = null;
     if (!active) return;
+    const graph = active === 'graph';
+    const surface = graph ? this.canvas.frame : this.atlas.root;
+    const move = graph ? (x,y) => this.canvas.look(x,y) : (x,y) => this.atlas.paint(x,y);
+    if (this.follow) {
+      this.detach = this.follow(surface, move);
+      return;
+    }
+    // A pointer may already have come to rest by the time import resolves.
+    // Remember only the latest sample, and discard it on a scene change.
+    const pending = new AbortController();
+    const {signal} = pending;
+    let pointer;
+    const clear = () => { pointer = null; };
+    surface.addEventListener('pointermove', event => { pointer = event; }, {signal});
+    for (const type of ['pointerleave', 'pointercancel', 'pointerdown']) {
+      surface.addEventListener(type, clear, {signal});
+    }
+    window.addEventListener('blur', clear, {signal});
+    document.addEventListener('visibilitychange', clear, {signal});
+    this.detach = () => pending.abort();
     import('./parallax.js').then(({followPointer}) => {
-      if (this.active !== active || this.detach) return;
-      this.detach = active === 'graph' ? followPointer(this.canvas.frame, (x,y) => this.canvas.look(x,y))
-        : followPointer(this.atlas.root, (x,y) => this.atlas.paint(x,y));
-    }).catch(() => { /* The static scene remains fully operable. */ });
+      this.follow = followPointer;
+      if (signal.aborted) return;
+      pending.abort();
+      this.detach = followPointer(surface, move, pointer);
+    }).catch(() => pending.abort()); // The static scene stays operable.
   }
 }

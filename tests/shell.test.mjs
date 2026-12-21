@@ -161,7 +161,7 @@ test('one oblique projection displaces all graph planes in proportion to depth',
   }
 });
 
-test('the scene coalesces pointer input and has no callbacks or residual pose after disposal', t => {
+test('the scene coalesces input, handles first-load races and releases all pending work', async t => {
   const globals = ['document','window','requestAnimationFrame','cancelAnimationFrame','ResizeObserver'];
   const original = globals.map(name => globalThis[name]);
   t.after(() => globals.forEach((key,i) => {
@@ -209,5 +209,29 @@ test('the scene coalesces pointer input and has no callbacks or residual pose af
   assert.equal(observing,false);
   aim(0);
   assert.equal(frames.size,0);
+  assert.deepEqual(poses.at(-1),[0,0]);
+
+  const motion = Object.assign(Object.create(Motion.prototype), {
+    checkbox:{checked:true}, canvas:{frame:surface, look:(x,y) => poses.push([x,y])},
+  });
+  motion.show('graph');
+  aim(200);
+  motion.show(null);
+  motion.show('graph');
+  aim(0);
+  await new Promise(setImmediate);
+  assert.equal(frames.size,1);
+  const first = frames.get(id);
+  frames.delete(id);
+  first(150);
+  assert.ok(poses.at(-1)[0] < 0, 'only the latest scene should replay the pending pointer');
+  motion.show(null);
+  assert.equal(frames.size,0);
+  motion.show('graph');
+  aim(200);
+  assert.equal(frames.size,1, 'a warm enable must not miss the first event');
+  motion.show(null);
+  assert.equal(frames.size,0);
+  assert.equal(observing,false);
   assert.deepEqual(poses.at(-1),[0,0]);
 });

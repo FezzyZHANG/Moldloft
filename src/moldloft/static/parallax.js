@@ -1,6 +1,6 @@
 // One input and one clock for every layer in a scene. The host can remove
 // the clock entirely without losing the diagram or any interactive targets.
-export function followPointer(surface, move) {
+export function followPointer(surface, move, initial) {
   let frame = null, last = 0, bounds;
   let x = 0, y = 0, tx = 0, ty = 0;
   function wake() {
@@ -57,6 +57,7 @@ export function followPointer(surface, move) {
   window.addEventListener('blur', stop, {signal});
   window.addEventListener('resize', leave, {signal});
   window.addEventListener('scroll', invalidate, {signal, capture: true});
+  if (initial && !document.hidden) aim(initial);
   return () => {
     events.abort();
     resize.disconnect();
