@@ -46,7 +46,7 @@ test('resizing panes and wrapping controls preserve the world point at the visib
   });
   const canvas = Object.assign(Object.create(Canvas.prototype), {
     frame: Object.assign(new EventTarget(), {clientWidth: 830, clientHeight: 744}), tools: {},
-    svg: {setAttribute() {}}, relief: {setAttribute() {}}, size: viewport(1190, 744),
+    svg: {setAttribute() {}}, relief: {setAttribute() {}}, grid: {resize() {}}, size: viewport(1190, 744),
     manualCamera: true, movement: {update() {}}, camera: {x: 35, y: 9, k: .85},
   });
   const center = () => [(canvas.size.cx - canvas.camera.x) / canvas.camera.k,
@@ -153,7 +153,8 @@ test('a burst of motion updates schedules one frame, with no vector commits unti
   });
   const surface = {style: {}, classList: {add() {}, remove() {}}};
   const camera = {x: 1, y: 4, k: 1};
-  const motion = new CameraMotion(surface, () => commits++);
+  const grids = [];
+  const motion = new CameraMotion(surface, () => commits++, pose => grids.push({...pose}));
   motion.begin(camera);
   for (let i = 0; i < 200; i++) {
     camera.x++;
@@ -164,6 +165,7 @@ test('a burst of motion updates schedules one frame, with no vector commits unti
   frames.get(0)();
   frames.clear();
   assert.equal(surface.style.transform, 'translate3d(200px, 0px, 0) scale(1)');
+  assert.deepEqual(grids, [{x:201,y:4,k:1}]);
   camera.y = 60;
   motion.update(camera);
   motion.finish();

@@ -1,22 +1,19 @@
-/* The work surface and its two registration planes share the projection in
-   parallax.js. Overscan exceeds the largest possible pointer displacement. */
-#graph-grid, #graph-marks, #graph-relief {
+/* The grid, registration marks and relief share the projection in parallax.js. */
+#graph-grid, #graph-relief {
   position:absolute;
-  inset:-28px;
-  width:calc(100% + 56px);
-  height:calc(100% + 56px);
   pointer-events:none;
   user-select:none;
 }
 #graph-grid {
+  inset:calc(-1 * var(--bleed));
+  width:calc(100% + 2 * var(--bleed));
+  height:calc(100% + 2 * var(--bleed));
+  color:var(--ink2);
   background:
-    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 28px 28px,
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 28px 28px,
     linear-gradient(124deg, color-mix(in srgb,var(--info) 4%,transparent) 16%,transparent 16% 80%,
       color-mix(in srgb,var(--ink2) 3%,transparent) 80%),
     radial-gradient(ellipse at 16% 10%,color-mix(in srgb,var(--info) 6%,transparent),transparent 62%);
 }
-#graph-marks path { stroke:var(--ink2); stroke-opacity:.37; }
 #graph-relief {
   inset:0;
   width:100%;
@@ -27,7 +24,7 @@
 .card-depth {
   transform:translate(calc(var(--rise) * var(--slope-x, .3px)), calc(var(--rise) * var(--slope-y, .384px)));
 }
-html[data-motion="on"] :is(#graph-grid, #graph-marks, #graph-relief) { will-change:transform; }
+html[data-motion="on"] :is(#graph-grid, #graph-relief) { will-change:transform; }
 .card-plate, .raised-plate {
   fill:color-mix(in srgb,var(--node-border) 78%,var(--canvas-bg));
   stroke:var(--canvas-bg);

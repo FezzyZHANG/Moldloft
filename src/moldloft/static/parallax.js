@@ -63,30 +63,28 @@ export function followPointer(surface, move) {
  * 虚拟镜头信息 · 图谱的斜投影纵深。正面复用 camera.js 的正投影，视点在左上方无穷远，
  * 始终看向画布中心。以左上为原点，x 向右、y 向下、z 向屏内，单位 CSS px，不旋转画布。
  * 每深入 1 px，投影向右下偏 (0.30 + 0.19u, 0.384 + 0.14v)。正面 z=0，文字、边和命中区不动。
- * 卡背按注意度分层，z=k×{2,6,11,16,20}，左上平行光的投影见 relief.js。标尺和底网固定在工作台，
- * z=32、64，静态偏移已计入图案原点。鼠标映射到 u,v ∈ [-1,1]，共享 75ms 指数跟随。
+ * 卡背按关注程度分层，z=k×{2,6,11,16,20}，左上平行光的投影见 relief.js。网格和十字标
+ * 同在 z=64，静态偏移已计入网格原点。鼠标映射到 u,v ∈ [-1,1]，共享 75ms 指数跟随。
  * 按下后交给平移，离开时回中，失焦、隐藏或关闭动效时立即回中。
  */
 export function graphPose(u, v) {
   const x = .19 * u, y = .14 * v;
-  return {grid: [64*x, 64*y], marks: [32*x, 32*y], slope: [.3+x, .384+y]};
+  return {grid: [64*x, 64*y], slope: [.3+x, .384+y]};
 }
 
 export function followGraph(canvas) {
   const grid = document.getElementById('graph-grid');
-  const marks = document.getElementById('graph-marks');
   const shift = ([x, y]) => `translate3d(${x}px, ${y}px, 0)`;
   const relief = canvas.relief.style;
   return followPointer(canvas.frame, (u, v) => {
     if (!u && !v) {
-      grid.style.transform = marks.style.transform = '';
+      grid.style.transform = '';
       relief.removeProperty('--slope-x');
       relief.removeProperty('--slope-y');
       return;
     }
-    const {grid: far, marks: middle, slope} = graphPose(u, v);
+    const {grid: far, slope} = graphPose(u, v);
     grid.style.transform = shift(far);
-    marks.style.transform = shift(middle);
     relief.setProperty('--slope-x', slope[0] + 'px');
     relief.setProperty('--slope-y', slope[1] + 'px');
   });

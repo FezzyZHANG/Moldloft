@@ -4,6 +4,7 @@ import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
 import {button, byId, element, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
 import {cardElevation, CardRelief} from './relief.js';
+import {GraphGrid} from './graph-grid.js';
 import {ticketKey, viaLabels} from './layout.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
@@ -67,6 +68,7 @@ export class Canvas {
     this.svg = byId('dag');
     this.relief = byId('graph-relief');
     this.plates = new CardRelief(this.relief);
+    this.grid = new GraphGrid(byId('graph-grid'));
     this.zoomLevel = byId('zoom-level');
     this.frame = byId('canvas-frame');
     this.tools = byId('canvas-tools');
@@ -102,7 +104,7 @@ export class Canvas {
     this.svg.append(defs, this.edgeDefs, this.layer);
     this.context = document.createElement('canvas').getContext('2d');
     this.camera = {x: 0, y: 0, k: 1};
-    this.movement = new CameraMotion(byId('graph-surface'), () => this.transform());
+    this.movement = new CameraMotion(byId('graph-surface'), () => this.transform(), pose => this.grid.paint(pose));
     this.landmarks = element('div', {className: 'graph-landmarks'});
     this.movement.surface.prepend(this.landmarks);
     this.positions = new Map();
@@ -185,6 +187,7 @@ export class Canvas {
       const viewBox = `0 0 ${w} ${h}`;
       this.svg.setAttribute('viewBox', viewBox);
       this.relief.setAttribute('viewBox', viewBox);
+      this.grid.resize(w, h);
       if (this.fitPending || !this.manualCamera) this.fit();
       // Keep the same world point centered when opening or resizing a pane.
       else if (previous) this.pan(this.size.cx - previous.cx, this.size.cy - previous.cy, false);
@@ -306,6 +309,7 @@ export class Canvas {
     const pose = `translate(${x} ${y}) scale(${k})`;
     this.layer.setAttribute('transform', pose);
     this.plates.layer.setAttribute('transform', pose);
+    this.grid.paint(this.camera);
     this.zoomLevel.textContent = (k * 100).toFixed(k < .1 ? 1 : 0) + '%';
     this.renderLandmarks();
   }

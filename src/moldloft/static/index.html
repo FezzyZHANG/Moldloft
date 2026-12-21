@@ -229,13 +229,7 @@
       <div id="outside-view" class="canvas-message" role="status" hidden></div>
       <div id="graph-stage">
         <div id="canvas-frame" tabindex="0" role="group" aria-label="交互式图谱，使用方向键平移">
-          <div id="graph-grid" aria-hidden="true"></div>
-          <svg id="graph-marks" aria-hidden="true">
-            <pattern id="registration" width="112" height="112" patternUnits="userSpaceOnUse">
-              <path d="M51 56.5h11 M56.5 51v11"/>
-            </pattern>
-            <rect width="100%" height="100%" fill="url(#registration)"/>
-          </svg>
+          <canvas id="graph-grid" aria-hidden="true"></canvas>
           <div id="graph-surface">
             <svg id="graph-relief" aria-hidden="true"></svg>
             <svg id="dag">

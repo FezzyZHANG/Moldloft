@@ -149,11 +149,10 @@ test('motion follows the system by default and a reversible local override takes
 
 test('one oblique projection displaces all graph planes in proportion to depth', () => {
   const center = graphPose(0, 0);
-  assert.deepEqual(center, {grid:[0,0], marks:[0,0], slope:[.3,.384]});
+  assert.deepEqual(center, {grid:[0,0], slope:[.3,.384]});
   for (const u of [-1, 0, .5, 1]) for (const v of [-1, .2, 1]) {
-    const {grid, marks, slope} = graphPose(u, v);
+    const {grid, slope} = graphPose(u, v);
     for (const i of [0, 1]) {
-      assert.equal(marks[i] * 2, grid[i]);
       assert.ok(Math.abs((slope[i] - center.slope[i]) - grid[i] / 64) < 1e-6);
       assert.ok(slope[i] > 0 && slope[i] < .6);
     }

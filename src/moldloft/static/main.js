@@ -63,9 +63,13 @@ const sidebar = new Sidebar(store, actions);
 const inspector = new Inspector(store, actions);
 const review = new Review(store, actions);
 const overview = new Overview(store,actions);
-const theme = new ThemeManager(byId('theme-select'), {onChange: () => overview.atlas.retint()});
+function retint() {
+  overview.atlas.retint();
+  canvas.grid.retint();
+}
+const theme = new ThemeManager(byId('theme-select'), {onChange: retint});
 overview.atlas.retint();
-matchMedia('(prefers-color-scheme: dark)').onchange = () => overview.atlas.retint();
+matchMedia('(prefers-color-scheme: dark)').onchange = retint;
 actions.themes = THEMES;
 actions.setTheme = id => theme.set(id);
 const canvas = new Canvas(actions);

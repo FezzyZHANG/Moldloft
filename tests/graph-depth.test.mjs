@@ -1,6 +1,38 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {cardElevation, CardRelief} from '../src/moldloft/static/relief.js';
+import {gridAxis, gridScale} from '../src/moldloft/static/graph-grid.js';
+
+test('the infinite grid retains every visible line and registration point at octave boundaries', () => {
+  const lines = k => {
+    const scale = gridScale(k);
+    assert.ok(scale.step >= 16 && scale.step < 32);
+    return gridAxis(-387.5, 1420, scale).filter(line => line.opacity > 1e-8)
+      .map(({p, opacity, level}) => [p.toFixed(4), opacity.toFixed(5), level === 3 || level === 2 && scale.blend > .999]);
+  };
+  for (const k of [1/64, 1/32, 1/16, .125, .25, .5, 1, 2]) {
+    assert.deepEqual(lines(k*(1-1e-10)), lines(k));
+    assert.deepEqual(lines(k*(1+1e-10)), lines(k));
+  }
+});
+
+test('grid phase stays anchored to graph coordinates through pan and cursor zoom', () => {
+  const count = 1080;
+  for (const k of [.001, .025, .08, .36, .85, 1, 1.9, 3]) {
+    const pitch = gridScale(k).step;
+    const origin = -8734.25;
+    const pivot = origin + Math.round((456 - origin) / (pitch*8)) * pitch*8;
+    for (const factor of [.7, 1, 1.04, 1.38, 2]) {
+      const scaled = gridScale(k * factor);
+      const next = pivot - (pivot - origin)*factor;
+      const axis = gridAxis(next, count, scaled);
+      assert.ok(axis.length <= 1 + count / 16);
+      assert.ok(axis.some(({p,opacity}) => Math.abs(p - pivot) < 1e-7 && opacity > 0));
+      const pan = gridAxis(next + 37, count, scaled);
+      assert.ok(pan.some(({p}) => Math.abs(p - pivot - 37) < 1e-7));
+    }
+  }
+});
 
 test('attention comes from existing work, unresolved questions and review signals', () => {
   const done = {ticket:{status:'done',priority:'high'}};
