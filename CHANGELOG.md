@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- MCP `get_proposal` now offers a compact summary and independent pages
+  of applied operations and changes. Even a single oversized entry can be
+  read in full. Existing calls without a section keep their response shape.
+  [Reading large receipts](MCP.md#reading-large-receipts)
 - **全景** opens a project overview with a group map, ongoing work, open
   questions, accepted decisions and outcomes. Pin an item locally or
   prepare a scoped handoff to review and copy. Existing deep links still

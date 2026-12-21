@@ -199,6 +199,133 @@ class ApiTests(StoreCase):
         self.assertEqual(self.tool("get_proposal", proposal_id=second)["decision_note"], "Duplicate")
         self.assertEqual(self.api("POST", self.graph + "/proposals/clear", {"statuses": ["rejected"]}), {"cleared": 1})
 
+    def proposal_rows(self, pid, section, **options):
+        rows, parts, cursors = [], [], set()
+        cursor = None
+        while True:
+            page = self.tool("get_proposal", proposal_id=pid, section=section, cursor=cursor, **options)
+            self.assertFalse(page["truncated"])
+            pretty = json.dumps(page, ensure_ascii=False, indent=2)
+            copies = sum(len(json.dumps(value, ensure_ascii=False).encode()) for value in (page, pretty))
+            self.assertLessEqual(copies + 256, MAX_BYTES)
+            self.assertEqual((page["proposal_id"], page["section"], page["offset"]), (pid, section, len(rows)))
+            if page["fragment"] is not None:
+                part = page["fragment"]
+                self.assertEqual(page["items"], [])
+                self.assertTrue(part["text"])
+                self.assertEqual(part["offset"], sum(map(len, parts)))
+                parts.append(part["text"])
+                if part["last"]:
+                    rows.append(json.loads("".join(parts)))
+                    parts.clear()
+            else:
+                self.assertFalse(parts)
+                self.assertLessEqual(len(page["items"]), options.get("limit", page["total"]))
+                rows.extend(page["items"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                self.assertFalse(parts)
+                self.assertEqual(len(rows), page["total"])
+                return rows, len(cursors) + 1
+            self.assertNotIn(cursor, cursors)
+            cursors.add(cursor)
+
+    def test_proposal_summary_and_pages_follow_the_reviewed_result(self):
+        submission = self.tool("propose_changes", operations=[
+            dict(op="ticket_create", temp_id="new:t", fields=dict(title="Draft")),
+            dict(op="ticket_create", temp_id="new:u", fields=dict(title="Second")),
+            dict(op="edge_add", blocker_id="new:t", blocked_id="new:u"),
+        ], base_revision=0, summary="Plan", rationale="Check blockers")
+        pid = submission["proposal_id"]
+        pending = self.tool("get_proposal", proposal_id=pid, section="summary")
+        self.assertEqual(pending["status"], "pending")
+        self.assertIsNone(pending["result"])
+        self.assertEqual(pending["counts"], {"operations": None, "changes": None})
+        self.assertTrue(self.rpc("tools/call", dict(name="get_proposal", arguments=dict(
+            proposal_id=pid, section="operations")))["isError"])
+        self.api("POST", f"/api/proposals/{pid}/apply",
+                 dict(note="Reviewed", edits=[dict(op_index=0, fields=dict(title="Final"))]))
+        stored = self.store.get_proposal(pid)["result"]
+        legacy = self.tool("get_proposal", proposal_id=pid)
+        self.assertEqual(legacy["result"], stored)
+        brief = self.tool("get_proposal", proposal_id=pid, section="summary")
+        self.assertFalse(brief["truncated"])
+        self.assertEqual(brief["decision_note"], "Reviewed")
+        self.assertEqual(brief["counts"], {"operations": 3, "changes": 3})
+        self.assertEqual(brief["result"], {k: v for k, v in stored.items() if k not in brief["counts"]})
+        self.assertEqual(stored["operations"][0]["fields"]["title"], "Final")
+        for section in ("operations", "changes"):
+            rows, pages = self.proposal_rows(pid, section, limit=1)
+            self.assertEqual((rows, pages), (stored[section], 3))
+
+    def test_large_cli_receipt_is_recoverable_in_independent_byte_bounded_pages(self):
+        ops = [dict(op="ticket_create", temp_id=f"new:t{i}", fields=dict(
+            title=f"Ticket {i}", description='图文 "字段"\\\n' * 90)) for i in range(53)]
+        pid = self.store.apply_batch(ops, base_revision=0, request_id="wide", summary="Batch")["proposal_id"]
+        before = self.store.snapshot()
+        stored = self.store.get_proposal(pid)["result"]
+        self.assertTrue(self.tool("get_proposal", proposal_id=pid)["truncated"])
+        brief = self.tool("get_proposal", proposal_id=pid, section="summary")
+        self.assertFalse(brief["truncated"])
+        self.assertEqual(brief["counts"], {"operations": 53, "changes": 53})
+        for section in ("operations", "changes"):
+            rows, pages = self.proposal_rows(pid, section, limit=1000)
+            self.assertGreater(pages, 1)
+            self.assertEqual(rows, stored[section])
+        self.assertEqual(self.store.snapshot(), before)
+
+    def test_proposal_pages_split_one_oversized_row_without_losing_unicode_or_neighbors(self):
+        body = '图🧭"\\\n' * 4000
+        ops = [dict(op="ticket_create", temp_id=f"new:t{i}", fields=dict(title=str(i), description=value))
+               for i, value in enumerate(("before", body, "after"))]
+        pid = self.store.apply_batch(ops, base_revision=0, request_id="long", summary="Long")["proposal_id"]
+        stored = self.store.get_proposal(pid)["result"]
+        for section in ("operations", "changes"):
+            rows, pages = self.proposal_rows(pid, section)
+            self.assertGreater(pages, len(ops))
+            self.assertEqual(rows, stored[section])
+
+    def test_proposal_pages_validate_continuations_and_handle_empty_diffs(self):
+        tid = self.ticket("Same")
+        op = dict(op="ticket_update", ticket_id=tid, fields=dict(title="Same"))
+        first, second = [self.store.apply_batch([op, op], base_revision=self.store.revision(),
+                         request_id=name, summary="Unchanged")["proposal_id"] for name in ("one", "two")]
+        self.assertEqual(self.proposal_rows(first, "changes"), ([], 1))
+        first_page = self.tool("get_proposal", proposal_id=first, section="operations", limit=1)
+        cursor = first_page["next_cursor"]
+        self.assertTrue(cursor)
+        for opts in (dict(cursor=cursor, section="changes"), dict(cursor=cursor, proposal_id=second),
+                     dict(cursor="bad"), dict(cursor=""), dict(section="unknown"), dict(limit=0),
+                     dict(limit=1001), dict(limit=True), dict(section="summary", cursor=cursor),
+                     dict(section=None, limit=1)):
+            args = dict(proposal_id=first, section="operations") | opts
+            with self.subTest(options=opts):
+                self.assertTrue(self.rpc("tools/call", dict(name="get_proposal", arguments=args))["isError"])
+
+    def test_receipt_cursor_survives_later_graph_edits_and_retries(self):
+        tid = self.ticket("First")
+        ops = [dict(op="ticket_update", ticket_id=tid, fields=dict(title="At application")),
+               dict(op="ticket_create", temp_id="new:t", fields=dict(title="Second"))]
+        pid = self.store.apply_batch(ops, base_revision=1, request_id="saved", summary="Create")["proposal_id"]
+        first = self.tool("get_proposal", proposal_id=pid, section="changes", limit=1)
+        args = dict(proposal_id=pid, section="changes", cursor=first["next_cursor"])
+        self.assertTrue(args["cursor"])
+        original = self.tool("get_proposal", **args)
+        self.store.mutate([dict(op="ticket_update", ticket_id=tid, fields=dict(title="Now"))])
+        self.assertEqual(self.tool("get_proposal", **args), original)
+        self.assertEqual(original["revision"], first["revision"])
+        self.assertLess(original["revision"], self.store.revision())
+        self.assertEqual(first["items"] + original["items"], self.store.get_proposal(pid)["result"]["changes"])
+
+    def test_long_summary_keeps_counts_and_status_without_truncating_detail_pages(self):
+        ops = [dict(op="ticket_create", temp_id="new:t", fields=dict(title="Created"))]
+        pid = self.store.apply_batch(ops, base_revision=0, request_id="brief", summary="图" * 30000)["proposal_id"]
+        brief = self.tool("get_proposal", proposal_id=pid, section="summary")
+        self.assertTrue(brief["truncated"])
+        self.assertEqual((brief["status"], brief["proposal_id"]), ("applied", pid))
+        self.assertEqual(brief["counts"], {"operations": 1, "changes": 1})
+        self.assertEqual(self.proposal_rows(pid, "operations"), (ops, 1))
+
     def test_claim_and_inference_proposal_preserves_distinct_verification(self):
         ops = [
             dict(op="ticket_create", temp_id="new:test", fields=dict(title="Test")),

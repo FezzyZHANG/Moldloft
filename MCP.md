@@ -44,7 +44,7 @@ proposal receipt has just the three keys listed below.
 | `search(query, graph_id="default", kind=null, limit=30)` | `results` |
 | `verify_ground_truth(graph_id="default", target=null)` | `summary` (counts by observed status), `results` |
 | `propose_changes(operations, base_revision, summary, rationale, graph_id="default", request_id=null)` | `proposal_id`, `graph_id`, `status` |
-| `get_proposal(proposal_id)` | `proposal_id`, `graph_id`, `status`, `created_at`, `decided_at`, `summary`, `rationale`, `decision_note`, `result` |
+| `get_proposal(proposal_id, section=null, cursor=null, limit=null)` | By default, `proposal_id`, `graph_id`, `status`, `created_at`, `decided_at`, `summary`, `rationale`, `decision_note`, `result`. See [Reading large receipts](#reading-large-receipts) for sections. |
 
 - **Graphs and ready work.** Graph rows contain `id`, `name`, `revision`,
   `ticket_count`, `note_count` and `pending_proposals`. Ready rows contain
@@ -65,13 +65,76 @@ proposal receipt has just the three keys listed below.
   below, plus `id`, `graph_id`, `target_type`, `target_id` and `created_at`.
 - **Search.** Use `kind` of `"ticket"`, `"note"` or `null`. ID, full-text prefix
   and literal substring matches return `item_type`, `item_id` (text), `title`
-  and `summary` (the description for tickets). Both tools with a `limit` accept
+  and `summary` (the description for tickets). All tools with a `limit` accept
   integers from 1 through 1,000.
 - **Git verification.** Omit `target` to check the whole graph. Each result
   has `anchor_id`, `target_type`, `target_id`, `repo`, `kind`, `status`,
   `head_sha`, `pinned_sha`, `current_range`, `diff`, `working_dirty`, `message`
   and `suggested_pin`. The optional `drift` in `get_item` is the same list for
   one item. For the five statuses, see the [Git workflow](README.md#verify-a-claim-against-git).
+
+## Reading large receipts
+
+Start with `get_proposal(proposal_id=pid, section="summary")` to read a decision
+or check a CLI batch. This keeps the receipt metadata, including the created ID
+map and revision, and replaces the two lists in `result` with top-level
+`counts.operations` and `counts.changes`. The response also echoes `section`.
+An unusually long brief or ID map can still set `truncated`.
+
+Until application, `result` and both counts are null. A null count also
+identifies a list missing from an older receipt. Requesting a missing list
+returns a tool error. A recorded empty list has count zero and an empty page.
+
+For details, call the same tool with `section="operations"` or
+`section="changes"`. The two sections have independent cursors. Pages contain
+the stored **applied** operations, including reviewer edits, or the resulting
+field changes with allocated IDs. Reading them never recomputes a preview.
+
+1. Omit `cursor` for the first page. An optional `limit` caps the number of
+   rows from 1 through 1,000. The byte budget can end a page sooner.
+2. Each page identifies `proposal_id`, `graph_id`, `status`, `revision`,
+   `section`, the full row count `total` and the zero-based row `offset`.
+   Append `items` in order. Normally `fragment` is null.
+3. For a single row larger than a page, `items` is empty. Concatenate
+   `fragment.text` at the same row offset until `fragment.last` is true,
+   then parse the joined JSON once. `fragment.offset` counts Unicode code
+   points in that row's JSON text.
+4. Pass the opaque `next_cursor` back as `cursor` with the same proposal ID
+   and section. Stop only at null. Complete pages have `truncated=false`
+   even when more pages follow. Replaying a cursor reads the same stored data
+   while the receipt exists.
+
+For example, this Python helper uses an initialized MCP `ClientSession` to
+read either list without assuming a page size.
+
+```python
+import json
+
+async def receipt_rows(session, pid, section):
+    cursor, parts = None, []
+    while True:
+        result = await session.call_tool("get_proposal", arguments={
+            "proposal_id": pid, "section": section, "cursor": cursor,
+        })
+        if result.isError:
+            raise RuntimeError(result.content[0].text)
+        page = json.loads(result.content[0].text)
+        for item in page["items"]:
+            yield item
+        if part := page["fragment"]:
+            parts.append(part["text"])
+            if part["last"]:
+                yield json.loads("".join(parts))
+                parts.clear()
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+```
+
+Omitting `section` preserves the original bounded response. If that response
+is truncated, start each detail section from the beginning. Only the two
+detail sections accept `cursor` and `limit`. After upgrading a running server,
+restart the HTTP or stdio process and refresh the client's tool list.
 
 ## Proposal operations
 
@@ -261,8 +324,9 @@ pinned claim. Verification leaves the binding unchanged.
    Git refs again. A validation failure rolls back the attempt. Success commits
    the graph edits and the `applied` decision in one SQLite transaction.
    `get_proposal.result` is null until applied. Its keys on success are
-   `graph_id`, `revision`, `created`, `versions`, `anchors_created` and `operations`
-   (including reviewer amendments).
+   `graph_id`, `revision`, `created`, `versions`, `anchors_created`, `operations`
+   (including reviewer amendments) and `changes`. Read the two lists separately
+   for [large receipts](#reading-large-receipts).
 
 For direct workbench item PATCH requests, `version` is a required top-level
 item precondition. Editing a ticket's `parent_id` or `group_name` also requires

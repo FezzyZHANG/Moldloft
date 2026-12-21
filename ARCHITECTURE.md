@@ -167,6 +167,12 @@ Approval checks preconditions, validates amendments, resolves pins again and
 commits the graph and decision together. For exact version checks, retries and
 result keys, see the [MCP reference](MCP.md#submission-review-and-conflicts).
 
+MCP receipt pages read the immutable application result. Each cursor belongs
+to one proposal and one list, independent of changes to the live graph.
+The response budget covers both serialized copies and the continuation.
+Oversized rows use [lossless JSON fragments](MCP.md#reading-large-receipts).
+Pagination needs no server session, schema migration or archive change.
+
 The CLI `apply` command is a trusted local write path, not an MCP tool.
 `Store.apply_batch` checks the request ID and graph revision, then commits the
 batch and an `applied` proposal row with source `cli` in one transaction. The

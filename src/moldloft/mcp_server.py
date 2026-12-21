@@ -3,18 +3,28 @@
 from collections import Counter
 import json
 import os
+from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import StrictInt
 
 from .config import resolve_allowed_hosts
+from .errors import DomainError
 from .store import Store, _limit
 
 MAX_BYTES = 60_000
+_PAYLOAD_BYTES = MAX_BYTES - 256  # Reserve the JSON-RPC envelope.
+_RECEIPT_LISTS = ("operations", "changes")
 
 
 def _size(value):
     return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def _encoded_size(result):
+    # Budget for both structuredContent and FastMCP's escaped, indented text copy.
+    return _size(result) + _size(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def _fit(value, budget):
@@ -56,18 +66,86 @@ def _fit(value, budget):
 
 
 def _bounded(**fields):
-    # FastMCP sends both structuredContent and an escaped, indented text copy.
-    # Reserve space for its JSON-RPC envelope, then check the encoded copies.
-    budget = MAX_BYTES - 256
+    budget = _PAYLOAD_BYTES
     size = _size(fields)
     while True:
         truncated = size > budget
         result = dict(_fit(fields, budget) if truncated else fields, truncated=truncated)
-        pretty = json.dumps(result, ensure_ascii=False, indent=2)
-        encoded = _size(pretty) + _size(result)
-        if encoded <= MAX_BYTES - 256:
+        encoded = _encoded_size(result)
+        if encoded <= _PAYLOAD_BYTES:
             return result
-        budget = min(budget - 1, int(min(size, budget) * (MAX_BYTES - 256) / encoded))
+        budget = min(budget - 1, int(min(size, budget) * _PAYLOAD_BYTES / encoded))
+
+
+def _page_prefix(count, build):
+    """Fit a prefix without clipping a row or the continuation needed to read the rest."""
+    best = None
+    low, high = 0, count
+    while low < high:
+        # Grow from one row to avoid serializing a large batch on every page.
+        size = min(max(1, 2 * low), (low + high + 1) // 2)
+        page = build(size)
+        if _encoded_size(page) <= _PAYLOAD_BYTES:
+            best, low = page, size
+        else:
+            high = size - 1
+    return best
+
+
+def _page_position(cursor, prefix, total):
+    if cursor is None:
+        return 0, 0
+    try:
+        index, offset = map(int, cursor.removeprefix(prefix).split(":", 2))
+    except ValueError:
+        raise DomainError("Invalid proposal cursor") from None
+    if cursor != f"{prefix}{index}:{offset}" or not 0 <= index < total or offset < 0:
+        raise DomainError("Invalid proposal cursor")
+    return index, offset
+
+
+def _proposal_page(proposal, section, cursor, limit):
+    result = proposal["result"]
+    rows = result.get(section) if result is not None else None
+    if not isinstance(rows, list):
+        raise DomainError(f"No applied {section} recorded for this proposal")
+    count = len(rows) if limit is None else _limit(limit)
+    prefix = f"{proposal['id']}:{section}:"
+    index, offset = _page_position(cursor, prefix, len(rows))
+
+    def page(items, end, position=0, fragment=None):
+        return dict(proposal_id=proposal["id"], graph_id=proposal["graph_id"], status=proposal["status"],
+                    revision=result.get("revision"), section=section, total=len(rows), offset=index,
+                    items=items, fragment=fragment, truncated=False,
+                    next_cursor=f"{prefix}{end}:{position}" if end < len(rows) else None)
+
+    if not rows:
+        empty = page([], 0)
+        if _encoded_size(empty) > _PAYLOAD_BYTES:
+            raise DomainError("Proposal page metadata exceeds the MCP response budget")
+        return empty
+    if not offset:
+        whole = _page_prefix(min(count, len(rows) - index),
+                             lambda n: page(rows[index:index + n], index + n))
+        if whole is not None:
+            return whole
+
+    # One operation or diff can exceed a complete reply. Split its JSON by
+    # Unicode character, and finish that row before returning any later ones.
+    text = json.dumps(rows[index], ensure_ascii=False, separators=(",", ":"))
+    if offset >= len(text):
+        raise DomainError("Invalid proposal cursor")
+
+    def part(n):
+        end = offset + n
+        last = end == len(text)
+        fragment = dict(offset=offset, text=text[offset:end], last=last)
+        return page([], index + 1 if last else index, 0 if last else end, fragment)
+
+    chunk = _page_prefix(len(text) - offset, part)
+    if chunk is None:
+        raise DomainError("Proposal page metadata exceeds the MCP response budget")
+    return chunk
 
 
 def create_mcp(store: Store, *, allowed_hosts: list[str] | None = None) -> FastMCP:
@@ -87,6 +165,7 @@ def create_mcp(store: Store, *, allowed_hosts: list[str] | None = None) -> FastM
                       "blockers rewritten since an item last took them into account. Check the item, revise it only "
                       "if the rewrite forces a change, and add upstream_ack for it to the same batch. "
                       "Verify pinned Git anchors for live drift. Submit proposals against a graph revision. "
+                      "Read get_proposal with section='summary' first, then page applied operations or changes. "
                       "Only a human can approve and apply them in the workbench."))
 
     @mcp.tool()
@@ -140,11 +219,33 @@ def create_mcp(store: Store, *, allowed_hosts: list[str] | None = None) -> FastM
         return dict(proposal_id=p["id"], graph_id=p["graph_id"], status=p["status"])
 
     @mcp.tool()
-    def get_proposal(proposal_id: str) -> dict:
-        """Read the stored proposal decision, timestamps and application result."""
+    def get_proposal(proposal_id: str, section: Literal["summary", "operations", "changes"] | None = None,
+                     cursor: str | None = None, limit: StrictInt | None = None) -> dict:
+        """Use section="summary" for the decision, receipt metadata and applied row counts.
+
+        Read applied "operations" and "changes" separately. Pass next_cursor back as cursor
+        with the same ID and section until null. Optional limit caps rows per page (1–1000).
+        If fragment is present, join successive fragment.text values through fragment.last
+        and parse the joined JSON as one row. Omitting section keeps the original bounded
+        result, which can be truncated.
+        """
         p = store.get_proposal(proposal_id)
-        return _bounded(proposal_id=p["id"], **{k: p[k] for k in (
-            "graph_id", "status", "created_at", "decided_at", "summary", "rationale", "decision_note", "result")})
+        if section in _RECEIPT_LISTS:
+            return _proposal_page(p, section, cursor, limit)
+        if cursor is not None or limit is not None:
+            raise DomainError("Specify operations or changes to use cursor or limit")
+        fields = {k: p[k] for k in (
+            "graph_id", "status", "created_at", "decided_at", "summary", "rationale", "decision_note", "result")}
+        if section is None:
+            return _bounded(proposal_id=p["id"], **fields)
+        result = p["result"]
+        counts = {}
+        for key in _RECEIPT_LISTS:
+            rows = result.get(key) if result is not None else None
+            counts[key] = len(rows) if isinstance(rows, list) else None
+        if result is not None:
+            fields["result"] = {key: value for key, value in result.items() if key not in counts}
+        return _bounded(proposal_id=p["id"], section=section, counts=counts, **fields)
 
     return mcp
 

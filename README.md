@@ -344,6 +344,10 @@ proposal against a graph revision. Open **待审提案** in the workbench, then
 select a proposal to inspect its preview, amend proposed text, apply the batch
 or reject it. See the [tool and proposal reference](MCP.md).
 
+For a proposal or CLI batch, use `get_proposal` with `section="summary"`
+to check the decision and counts. Read applied `operations` and `changes`
+in [separate pages](MCP.md#reading-large-receipts) when you need the details.
+
 ## Migrate a legacy tickets workspace
 
 Stop legacy writers so the catalog, per-Drydock databases and Markdown files
