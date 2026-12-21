@@ -73,7 +73,10 @@ export class Glass {
 
   clear() {
     this.shadow.clearRect(0, 0, this.w, this.h);
-    this.surface.clearRect(0, 0, this.w, this.h);
+    // A fitted map can go many frames without any foreground highlights.
+    // Clear the last one on exit, then leave the high-DPI surface alone.
+    if (this.lit) this.surface.clearRect(0, 0, this.w, this.h);
+    this.lit = false;
   }
 
   cast(x, y, width, height, blur, opacity) {
@@ -136,6 +139,8 @@ export class Glass {
       const blur = Math.round(p.lift);
       if (width >= 38) this.cast(footX, footY, k*p.width, k*p.height, blur+6, this.pale ? .17 : .57);
       this.cast(left, top, spread*p.width, spread*p.height, blur, this.pale ? .26 : .8);
+      if (width < 38 && id !== selected) continue;
+      this.lit = true;
       this.emit(p, id === selected, x, y, width, height, k*p.drawn.k, footX, footY);
       if (width < 38 || height < 16) continue;
 

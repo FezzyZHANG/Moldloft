@@ -259,3 +259,26 @@ test('emitted light follows the status strip, its footprint and the four selecti
   assert.equal(middle(surface.at(-1)),22);
   assert.equal(middle(ground.at(-1)),44);
 });
+
+test('a fitted map clears the last glow exactly once and keeps casting shadows', () => {
+  let clears = 0, shadows = 0, glows = 0;
+  const gradient = () => ({addColorStop() {}});
+  const glass = Object.assign(Object.create(Glass.prototype), size, {
+    surface:{clearRect() { clears++; }, createRadialGradient:gradient, drawImage() { glows++; }},
+    shadow:{clearRect() {}, createRadialGradient:gradient, fillRect() {}},
+    cast() { shadows++; }, glows:new Map([['attn','yellow']]),
+  });
+  const item = {x:20,y:15,drawn:{x:20,y:15,k:1},width:200,height:90,item:{},lift:20,tone:'attn'};
+  const cards = new Map([['a',item]]);
+  const paint = id => glass.paint(graphPose(.6,.1,size),{x:0,y:0,k:.14},cards,id);
+  paint('a');
+  assert.equal(glows,4);
+  paint(null);
+  paint(null);
+  assert.equal(clears,1);
+  assert.equal(shadows,3);
+  paint('a');
+  assert.equal(glows,8);
+  glass.clear();
+  assert.equal(clears,2);
+});

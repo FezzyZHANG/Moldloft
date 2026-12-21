@@ -32,7 +32,15 @@
 @media (prefers-color-scheme:light) {
   [data-theme="loft"] #graph-glass { --light-panel:1; }
 }
-html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-glass) { will-change:transform; }
+/* Direct manipulation still moves the graph when pointer effects are off.
+   Keep the grid and light passes separate until that gesture ends. */
+html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-glass),
+#canvas-frame:has(> #graph-surface.moving) > :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-glass) {
+  will-change:transform;
+}
+/* A fitted map is already small and contains nearly every route. Reuse
+   that surface instead of rasterizing all its fine strokes on each zoom. */
+#graph-surface:has(> #dag[data-detail="map"]) { will-change:transform; }
 .group-floor { fill:var(--group-bg); fill-opacity:.27; }
 .glass-top { stop-color:color-mix(in srgb,var(--info) 15%,var(--node-bg)); stop-opacity:.94; }
 .glass-middle { stop-color:color-mix(in srgb,var(--ink) 5%,var(--node-bg)); stop-opacity:.95; }

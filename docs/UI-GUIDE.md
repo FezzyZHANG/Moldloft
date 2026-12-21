@@ -285,7 +285,8 @@
 
 - [相机](../src/moldloft/static/camera.js)在同一帧合并平移和缩放，共用一张可移动表面。[悬浮投影](../src/moldloft/static/relief.js)逐层比较视口左上角和右下角的修正量。手势中某一层沿两轴的修正都小于 0.5 CSS px 时，该层复用上次投影。任一端变化，就同步更新整条连线和点击路径。换视点、升降、结束手势时精确投影。画布统一裁剪，避免每个箭头单独建立旋转裁剪区。
 - [图谱](../src/moldloft/static/canvas.js)已索引相邻边。悬停只更新相邻关系的高亮。移动视点只使用已有几何，避免重新布局、读取同步尺寸或刷新检查器。
-- [光影画布](../src/moldloft/static/glass.js)复用阴影和发光纹理，只为屏幕附近的卡片绘制光照。[视角切换](../src/moldloft/static/view-transition.js)按稳定标识匹配卡片。分别关闭光影、渐变和逐卡过渡做对照，确认瓶颈再改。不要给每个节点永久加 `will-change`。[动画性能](https://web.dev/articles/animations-guide) · [避免同步布局](https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing)
+- [光影画布](../src/moldloft/static/glass.js)复用阴影和发光纹理，只为屏幕附近的卡片绘制光照。缩到全图后，所有细线共用一个可移动表面。高光层已经空白时跳过清屏，仍然保留阴影和选中项的光晕。关闭实时动效后，只有直接平移、缩放期间才提示浏览器分层合成网格和光影。不要给每个节点永久加 `will-change`。
+- [视角切换](../src/moldloft/static/view-transition.js)按稳定标识匹配卡片。过渡中暂时隐去光影，卡面落定后在新位置重画。排查卡顿时，分别关闭光影、渐变和逐卡过渡做对照，确认瓶颈再改。[动画性能](https://web.dev/articles/animations-guide) · [避免同步布局](https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing)
 - 画布像素数随 DPR 平方增长。1440 × 900、DPR 2 的单张 RGBA8 缓冲约 19.8 MiB，还未计入额外表面。优先限制效果区域和分辨率，避免整屏动态模糊。降级只降低装饰层采样率或分辨率，保持文字和输入清晰。
 
 ## 重构与验收
