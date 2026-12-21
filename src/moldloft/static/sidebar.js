@@ -1,10 +1,24 @@
 import {filterItems, groupKey, groupValue} from './layout.js';
 import {addNoteLink} from './knowledge.js';
 import {api, graphPath, targetName} from './store.js';
-import {bindForm, button, byId, element, kindNames, noteKinds, options, showDialog, stateNames, statuses} from './ui.js';
+import {bindForm, button, byId, element, kindNames, noteKinds, options, priorities, showDialog, stateNames, statuses} from './ui.js';
 
 const empty = text => element('p', {className: 'empty', text});
 const statusText = new Map(statuses);
+const priorityText = new Map(priorities);
+
+// Group achievement refers to all work in that group, independent of
+// search, folded branches and surrounding context brought in by a match.
+export function groupProgress(tickets) {
+  const progress = new Map();
+  for (const {group_name, status} of tickets) {
+    if (!progress.has(group_name)) progress.set(group_name, {done:0, total:0});
+    const count = progress.get(group_name);
+    count.total++;
+    if (status === 'done') count.done++;
+  }
+  return progress;
+}
 
 export class Sidebar {
   constructor(store, actions) {
@@ -14,12 +28,20 @@ export class Sidebar {
     this.status = byId('status-filter');
     this.group = byId('group-filter');
     this.search = byId('search');
+    this.jumps = document.querySelectorAll('.nav-jumps button');
     this.bind();
   }
 
   bind() {
     const {store, actions} = this;
     const run = actions.run;
+    for (const jump of this.jumps) {
+      jump.onclick = () => {
+        const heading = byId(jump.getAttribute('aria-controls')).querySelector('h2');
+        heading.focus({preventScroll: true});
+        heading.scrollIntoView({block:'start'});
+      };
+    }
     const graphDialog = byId('graph-dialog');
     const graphControls = bindForm(graphDialog, async form => {
       const name = form.elements.namedItem('name').value.trim();
@@ -95,12 +117,6 @@ export class Sidebar {
     this.status.addEventListener('change', () => store.updateView({status: this.status.value}));
     this.group.addEventListener('change', () => store.updateView({group: this.group.value}));
     this.search.addEventListener('input', () => store.updateView({search: this.search.value}));
-    byId('graph-mode').addEventListener('click', () => store.updateView({mode: 'graph'}));
-    byId('list-mode').addEventListener('click', () => store.updateView({mode: 'list'}));
-    byId('pending-button').addEventListener('click', () => {
-      byId('pending-section').focus({preventScroll: true});
-      byId('pending-section').scrollIntoView({block: 'nearest'});
-    });
     byId('clear-proposals').addEventListener('click', () => run(() => actions.guard(async () => {
       if (!confirm('清除当前图谱中已应用、已拒绝和已过期的提案？')) return;
       const {graph, inspection} = store;
@@ -147,21 +163,19 @@ export class Sidebar {
   }
 
   itemButton(type, row, {table = false} = {}) {
-    const {selection} = this.store;
     const key = targetName(type, row.id);
-    const active = selection?.id === row.id && selection.type === type;
     if (table) {
       const node = button(row.title, () => this.actions.pickNode(type, row.id), {
-        className: 'item-button', 'aria-current': active ? 'true' : null, title: `${row.title} (${key})`,
+        className: 'item-button', title: `${row.title} (${key})`,
         'data-item': `${type}:${row.id}`,
       });
-      node.prepend(element('span', {className: 'item-id', text: key}));
+      node.prepend(element('span', {className: 'item-id', text: key, title:key}));
       return node;
     }
     if (type === 'ticket') {
       const status = statusText.get(row.status) || row.status;
       const node = button(null, () => this.actions.pickNode(type, row.id), {
-        className: 'item-button ticket-item', 'aria-current': active ? 'true' : null,
+        className: 'item-button ticket-item',
         title: `${row.title} (${key} · ${status})`, 'data-item': `${type}:${row.id}`,
       });
       node.append(
@@ -173,7 +187,7 @@ export class Sidebar {
       return node;
     }
     const node = button(null, () => this.actions.pickNode(type, row.id), {
-      className: 'item-button note-item', 'aria-current': active ? 'true' : null,
+      className: 'item-button note-item',
       title: `${row.title} (${key})`, 'data-item': `${type}:${row.id}`,
     });
     node.append(
@@ -186,9 +200,47 @@ export class Sidebar {
     return node;
   }
 
-  renderItems() {
-    const {graph, view, collapsed, proposals, selection} = this.store;
+  renderProposals() {
+    const {proposals, selection} = this.store;
+    byId('proposal-list').replaceChildren(...(proposals.length ? proposals.map(proposal =>
+      button(proposal.summary, () => this.actions.run(() => this.actions.select({type: 'proposal', id: proposal.id})), {
+        className: 'item-button proposal-item', 'aria-current': selection?.id === proposal.id ? 'true' : null,
+        title: proposal.applicable ? '待审核' : '待审核 · 当前不可应用',
+        'data-item': `proposal:${proposal.id}`,
+      })) : [empty('没有待审提案')]));
+  }
+
+  renderItems(reason) {
+    const {graph, view, collapsed, selection} = this.store;
     if (!graph) return;
+    this.renderProposals();
+    const entering = this.mode !== view.mode;
+    this.mode = view.mode;
+    if (view.mode === 'overview') return;
+    // Following a reference can change filters or unfold ancestors. Otherwise
+    // keep the rows under the pointer and move only the two selection marks.
+    const key = JSON.stringify([graph.id, graph.revision, view, [...view.types], [...collapsed]]);
+    if (reason !== 'selection' || key !== this.indexKey) {
+      this.renderIndex(graph, view, collapsed);
+      this.indexKey = key;
+    }
+    const item = selection && CSS.escape(`${selection.type}:${selection.id}`);
+    const regions = view.mode === 'list' ? '.nav-scroll, #list-view' : '.nav-scroll';
+    for (const region of document.querySelectorAll(regions)) {
+      const current = region.querySelector('[aria-current="true"]');
+      const next = item && region.querySelector(`[data-item="${item}"]`);
+      if (current !== next) {
+        current?.removeAttribute('aria-current');
+        next?.setAttribute('aria-current', 'true');
+      }
+      // Background refreshes must not interrupt someone reading elsewhere.
+      if (entering || reason === 'open' || reason === 'selection') {
+        next?.scrollIntoView({block:entering || reason === 'open' ? 'center' : 'nearest'});
+      }
+    }
+  }
+
+  renderIndex(graph, view, collapsed) {
     const focus = document.activeElement;
     const focusRegion = focus?.closest('#navigator, #list-view');
     const focusKey = focus?.dataset.item;
@@ -198,11 +250,10 @@ export class Sidebar {
     const knowledge = view.perspective === 'knowledge';
     this.status.closest('.nav-filters').hidden = knowledge;
     byId('ticket-section').hidden = knowledge;
-    byId('reference-list').closest('section').hidden = view.perspective === 'engineering';
-    byId('graph-mode').setAttribute('aria-pressed', view.mode === 'graph');
-    byId('list-mode').setAttribute('aria-pressed', view.mode === 'list');
+    byId('reference-section').hidden = view.perspective === 'engineering';
 
     const {matching, included: shown, notes} = filterItems(graph, view);
+    const progress = groupProgress(graph.tickets);
     const groups = new Map();
     const children = new Map();
     for (const row of graph.tickets) {
@@ -212,10 +263,24 @@ export class Sidebar {
       if (!index.has(key)) index.set(key, []);
       index.get(key).push(row);
     }
-    const toggle = (key, label) => button(collapsed.has(key) ? '+' : '−', () => this.actions.collapse(key), {
-      className: 'tree-toggle', 'aria-expanded': !collapsed.has(key), 'aria-label': label,
-      'data-item': `toggle:${key}`,
-    });
+    const toggle = (key, label, group) => {
+      const sign = collapsed.has(key) ? '+' : '−';
+      const control = button(group ? null : sign, () => this.actions.collapse(key), {
+        className: group ? 'tree-group-name' : 'tree-toggle', 'aria-expanded': !collapsed.has(key),
+        'aria-label': label, 'data-item': `toggle:${key}`,
+      });
+      if (group) {
+        const {done, total} = group;
+        const hint = `全组完成 ${done} / ${total}`;
+        control.title = label + ' · ' + hint;
+        control.setAttribute('aria-label', control.title);
+        const meter = element('span', {className:'group-progress', text:`${done}/${total}`});
+        meter.style.setProperty('--done', 100 * done / total + '%');
+        control.append(element('span', {className:'tree-toggle', text:sign}),
+          element('span', {text:label}), meter);
+      }
+      return control;
+    };
     const tree = rows => element('ul', {className: 'ticket-branches'}, ...rows.map(row => {
       const key = `t:${row.id}`;
       const branch = children.get(row.id);
@@ -230,20 +295,22 @@ export class Sidebar {
         const key = groupKey(name);
         const title = name || '未分组';
         return element('div', {className: 'tree-group'},
-          element('div', {className: 'tree-group-name'}, toggle(key, title), element('span', {text: title})),
+          toggle(key, title, progress.get(name)),
           ...(!collapsed.has(key) ? [tree(rows)] : []));
       }) : [empty('没有符合条件的工单')]));
-    for (const [id, active] of [['note-list', true], ['reference-list', false]]) {
+    const counts = {'ticket-section': matching.length};
+    for (const [name, active] of [['note', true], ['reference', false]]) {
       const rows = notes.filter(row => row.in_graph === active);
+      counts[name + '-section'] = rows.length;
+      const id = name + '-list';
       byId(id).replaceChildren(...(rows.length ? rows.map(row => this.itemButton('note', row)) :
         [empty('没有符合条件的笔记')]));
     }
-    byId('proposal-list').replaceChildren(...(proposals.length ? proposals.map(proposal =>
-      button(proposal.summary, () => this.actions.run(() => this.actions.select({type: 'proposal', id: proposal.id})), {
-        className: 'item-button proposal-item', 'aria-current': selection?.id === proposal.id ? 'true' : null,
-        title: proposal.applicable ? '待审核' : '待审核 · 当前不可应用',
-        'data-item': `proposal:${proposal.id}`,
-      })) : [empty('没有待审提案')]));
+    for (const jump of this.jumps) {
+      const id = jump.getAttribute('aria-controls');
+      jump.hidden = byId(id).hidden;
+      jump.querySelector('b').textContent = counts[id];
+    }
     if (view.mode === 'list') this.renderTable(matching, notes);
     if (focusKey && focusRegion && !focus.isConnected) {
       [...focusRegion.querySelectorAll('[data-item]')].find(node => node.dataset.item === focusKey)
@@ -254,7 +321,7 @@ export class Sidebar {
   renderTable(tickets, notes) {
     const list = byId('list-view');
     const rows = [
-      ...tickets.map(row => ['ticket', row, statusText.get(row.status), row.priority, row.group_name]),
+      ...tickets.map(row => ['ticket', row, statusText.get(row.status), priorityText.get(row.priority), row.group_name || '未分组']),
       ...notes.map(row => ['note', row, stateNames[row.state] || row.state, kindNames[row.kind],
         row.in_graph ? '图谱笔记' : '概览 / 参考']),
     ];
@@ -265,7 +332,10 @@ export class Sidebar {
     list.replaceChildren(element('table', {className: 'item-table'},
       element('thead', {}, element('tr', {}, ...['项目', '状态', '优先级 / 类型', '分组 / 位置']
         .map(text => element('th', {scope: 'col', text})))),
-      element('tbody', {}, ...rows.map(([type, row, ...columns]) => element('tr', {},
-        element('td', {}, this.itemButton(type, row, {table: true})), ...columns.map(text => element('td', {text})))))));
+      element('tbody', {}, ...rows.map(([type, row, status, detail, group]) => element('tr', {},
+        element('td', {}, this.itemButton(type, row, {table: true})),
+        element('td', {}, element('span', {className: type === 'ticket' ?
+          'item-status status-' + row.status : 'item-state state-' + row.state, text: status})),
+        element('td', {text: detail}), element('td', {text: group}))))));
   }
 }

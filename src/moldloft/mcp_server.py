@@ -128,7 +128,13 @@ def create_mcp(store: Store, *, allowed_hosts: list[str] | None = None) -> FastM
     @mcp.tool()
     def propose_changes(operations: list[dict], base_revision: int, summary: str, rationale: str,
                         graph_id: str = "default", request_id: str | None = None) -> dict:
-        """Queue an atomic batch for human review. Reuse request_id to retry the same submission."""
+        """Queue an atomic batch for human review. Write a short diff brief for the reviewer.
+
+        In summary, name the affected items and what would change. In rationale, explain why,
+        the impact, and any risks or unverified assumptions. Distinguish proposed changes from
+        verified facts. Leave raw patches in Git or your harness. Reuse request_id to retry the
+        same submission.
+        """
         p = store.submit_proposal(operations, base_revision=base_revision, summary=summary, rationale=rationale,
                                   graph_id=graph_id, request_id=request_id)
         return dict(proposal_id=p["id"], graph_id=p["graph_id"], status=p["status"])

@@ -217,6 +217,16 @@ anchors. They perform an `anchor_update` directly.
 
 ## Submission, review and conflicts
 
+Give the reviewer a short diff brief in the existing proposal fields. Use
+`summary` for the affected items and proposed change. Use `rationale` for
+the reason, impact and any uncertainty. For example, “Add a retry case to #24”
+and “A lost response could create a duplicate. We still need to test a retry
+after a restart.” Leave raw patches in Git or the agent harness.
+
+For anchor maintenance, `verify_ground_truth` and `get_item(include_drift=true)`
+still return a bounded diff for a drifted file span. Use it to assess the
+pinned claim. Verification leaves the binding unchanged.
+
 1. **Submit against the graph revision.** A new submission requires the current
    integer `base_revision`, even for a single text edit. Proposal `summary` and
    `rationale` must be nonblank. The server checks the graph and Git pins, then

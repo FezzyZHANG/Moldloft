@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash, webcrypto} from 'node:crypto';
 import test from 'node:test';
-import {cameraDelta, CameraMotion} from '../src/moldloft/static/camera.js';
+import {cameraDelta, CameraMotion, detailAt, fitCamera, mapLabels, viewport} from '../src/moldloft/static/camera.js';
 import {Canvas} from '../src/moldloft/static/canvas.js';
 import {cachedLayout, geometryKey, packGeometry, unpackGeometry} from '../src/moldloft/static/layout-cache.js';
 import {pendingSignature, WorkbenchStore} from '../src/moldloft/static/store.js';
@@ -21,6 +21,112 @@ test('pan and pinch compose from the committed camera and land at the same scree
     assert.equal((from.x + x * from.k) * d.scale + d.x, to.x + x * to.k);
     assert.equal((from.y + y * from.k) * d.scale + d.y, to.y + y * to.k);
   }
+});
+
+test('fit and toolbar zoom use the center between floating controls', () => {
+  const size = viewport(960, 660, 40, 80);
+  const camera = fitCamera(size, {width: 1000, height: 1000});
+  assert.deepEqual(camera, {x: 210, y: 40, k: .54});
+  const canvas = {camera, size, movement: {update() {}}};
+  Canvas.prototype.zoom.call(canvas, 1.2);
+  assert.equal(camera.x + camera.k * 500, size.cx);
+  assert.equal(camera.y + camera.k * 500, size.cy);
+  assert.deepEqual(viewport(600, 400, NaN, NaN), viewport(600, 400, 24, 24));
+});
+
+test('resizing panes and wrapping controls preserve the world point at the visible center', t => {
+  const observed = [];
+  let resize, bottom = 70;
+  globals(t, {
+    ResizeObserver: class {
+      constructor(callback) { resize = callback; }
+      observe(node) { observed.push(node); }
+    },
+    getComputedStyle: () => ({getPropertyValue: name => name === '--canvas-top' ? '30px' : bottom + 'px'}),
+  });
+  const canvas = Object.assign(Object.create(Canvas.prototype), {
+    frame: Object.assign(new EventTarget(), {getBoundingClientRect: () => ({width:830.5,height:744.5})}), tools: {},
+    svg: {setAttribute() {}}, emblem:{resize() {}}, glass:{resize() {}}, look() {}, grid: {resize() {}}, size: viewport(1190, 744),
+    manualCamera: true, movement: {update() {}}, camera: {x: 35, y: 9, k: .85},
+  });
+  const center = () => [(canvas.size.cx - canvas.camera.x) / canvas.camera.k,
+    (canvas.size.cy - canvas.camera.y) / canvas.camera.k];
+  canvas.bind();
+  assert.deepEqual(observed, [canvas.frame, canvas.tools]);
+  const before = center();
+  resize();
+  assert.deepEqual(center(), before);
+  assert.equal(canvas.size.cx, 415.25);
+  assert.equal(canvas.size.cy, 352.25);
+  bottom = 110;
+  resize();
+  assert.deepEqual(center(), before);
+  assert.equal(canvas.size.cy, 332.25);
+});
+
+test('detail changes once near each threshold and leaves tiny nodes readable on reveal', () => {
+  assert.equal(detailAt(.1), 'map');
+  assert.equal(detailAt(.23, 'map'), 'map');
+  assert.equal(detailAt(.25, 'map'), 'index');
+  assert.equal(detailAt(.23, 'index'), 'index');
+  assert.equal(detailAt(.56, 'index'), 'index');
+  assert.equal(detailAt(.59, 'index'), 'text');
+  assert.equal(detailAt(.56, 'text'), 'text');
+  const size = viewport(640, 540, 20, 60);
+  const canvas = {
+    size, positions: new Map([['t:1', {x: 100, y: 20, width: 200, height: 80}]]),
+    revealKey: 't:1', camera: {x: 0, y: 0, k: .56}, svg: {dataset: {detail: 'index'}}, transform() {},
+  };
+  Canvas.prototype.revealSelected.call(canvas);
+  assert.equal(canvas.revealKey, null);
+  assert.equal(canvas.camera.k, .85);
+  assert.equal(canvas.camera.x + canvas.camera.k * 200, size.cx);
+  assert.equal(canvas.camera.y + canvas.camera.k * 60, size.cy);
+});
+
+test('map labels use projected coordinates, respect priority and leave cards and tools clear', () => {
+  const size = viewport(640, 540, 20, 80);
+  const box = (x, y) => ({x, y, width: 200, height: 80});
+  const positions = new Map([
+    ['first', box(100, 2200)], ['second', box(3200, 2400)], ['selected', box(5750, 700)],
+    ['center', box(3000, 2100)], ['other', box(2900, 1100)], ['offscreen', box(-2000, 1000)],
+  ]);
+  const keys = ['offscreen', 'missing', 'selected', 'center', 'first', 'second'];
+  const labels = mapLabels(positions, keys, {x: 30, y: -10, k: .1}, size);
+  assert.deepEqual(labels.map(row => row.key), ['selected', 'center', 'first']);
+  assert.equal(labels[0].cx, 615);
+  assert.equal(labels[0].cy, 64);
+  const occupied = [...positions.values()].map(p =>
+    ({x: 30 + p.x * .1, y: -10 + p.y * .1, width: 20, height: 8}));
+  for (const label of labels) {
+    const {x, y, width, height} = label;
+    assert.ok(x >= 0 && x + width <= size.w);
+    assert.ok(y >= size.top && y + height <= size.h - size.bottom);
+    for (const b of occupied) {
+      assert.ok(x >= b.x + b.width || x + width <= b.x || y >= b.y + b.height || y + height <= b.y);
+    }
+    occupied.push(label);
+  }
+  const crowded = new Map([['target', box(0, 180)]]);
+  assert.deepEqual(mapLabels(crowded, ['target'], {x: 0, y: 0, k: .2}, viewport(200, 140)), []);
+});
+
+test('disabling transitions during layout skips the pending intermediate scene', async t => {
+  globals(t, {document: {hidden: false}});
+  const calls = [];
+  const canvas = Object.assign(Object.create(Canvas.prototype), {
+    perspective: 'knowledge', size: viewport(640, 540), motionEnabled: true,
+    layer: {animate() {}}, movement: {}, svg: {setAttribute() {}, dataset: {}}, landmarks: {replaceChildren() {}},
+    request: {perspective: 'engineering', projectView: view => view, projection: 'engineering'},
+    layoutFor: view => Promise.resolve({view, children: []}),
+    paint: layout => calls.push(layout.view), message() {},
+    motion: {finish: () => calls.push('finish')},
+  });
+  const work = canvas.renderLatest();
+  canvas.setMotionEnabled(false);
+  await work;
+  assert.deepEqual(calls, ['finish', 'engineering']);
+  assert.equal(canvas.perspective, 'engineering');
 });
 
 test('the first background drag focuses the fixed viewport and keeps arrow navigation there', t => {
@@ -48,7 +154,8 @@ test('a burst of motion updates schedules one frame, with no vector commits unti
   });
   const surface = {style: {}, classList: {add() {}, remove() {}}};
   const camera = {x: 1, y: 4, k: 1};
-  const motion = new CameraMotion(surface, () => commits++);
+  const grids = [];
+  const motion = new CameraMotion(surface, () => commits++, pose => grids.push({...pose}));
   motion.begin(camera);
   for (let i = 0; i < 200; i++) {
     camera.x++;
@@ -59,6 +166,7 @@ test('a burst of motion updates schedules one frame, with no vector commits unti
   frames.get(0)();
   frames.clear();
   assert.equal(surface.style.transform, 'translate3d(200px, 0px, 0) scale(1)');
+  assert.deepEqual(grids, [{x:201,y:4,k:1}]);
   camera.y = 60;
   motion.update(camera);
   motion.finish();
@@ -66,6 +174,21 @@ test('a burst of motion updates schedules one frame, with no vector commits unti
   assert.equal(commits, 1);
   assert.equal(frames.size, 0);
   assert.equal(surface.style.transform, '');
+});
+
+test('the scale readout uses the moving grid camera and does not repaint for a pan', () => {
+  const poses = [];
+  const canvas = {
+    grid:{paint: pose => poses.push(pose)},
+    zoomLevel:{textContent:'85%'},
+  };
+  const zoom = {k:1.62, x:-50, y:8};
+  Canvas.prototype.drawGuides.call(canvas, zoom);
+  assert.equal(canvas.zoomLevel.textContent, '162%');
+  const pan = {...zoom, x:-119};
+  Object.freeze(canvas.zoomLevel);
+  Canvas.prototype.drawGuides.call(canvas, pan);
+  assert.deepEqual(poses,[zoom,pan]);
 });
 
 test('highlighting touches adjacent cards and routes only', () => {
@@ -80,12 +203,14 @@ test('highlighting touches adjacent cards and routes only', () => {
   assert.equal(changes.length, 4);
   Canvas.prototype.highlight.call(graph, null);
   assert.equal(changes.filter(([, , value]) => !value).length, 4);
+  Canvas.prototype.highlight.call(graph, 'group-without-edges');
+  assert.deepEqual(changes.at(-1), ['layer', 'has-highlight', false]);
 });
 
 test('leaving a review restores the pinned camera without consuming the full graph camera', () => {
   const canvas = Object.assign(Object.create(Canvas.prototype), {
-    savedCameras: [], working: true, frame: {clientWidth: 800, clientHeight: 600},
-    size: {w: 800, h: 600}, manualCamera: true, transform() {}, fit: () => assert.fail('unexpected refit'),
+    savedCameras: [], working: true, size: viewport(800, 600, 24, 80),
+    manualCamera: true, transform() {}, fit: () => assert.fail('unexpected refit'),
   });
   const show = (ids, options = {}) => {
     const projection = {children: ids.map(id => ({id})), edges: []};
@@ -106,8 +231,10 @@ test('leaving a review restores the pinned camera without consuming the full gra
   show(['t:1'], {focus: 't:1'});
   assert.deepEqual(canvas.camera, pinned);
   assert.equal(canvas.fitPending, false);
+  // The index opened and the floating toolbar wrapped before leaving local mode.
+  canvas.size = viewport(740, 600, 24, 120);
   show(['t:1', 't:2']);
-  assert.deepEqual(canvas.camera, full);
+  assert.deepEqual(canvas.camera, {...full, x: full.x - 30, y: full.y - 20});
 });
 
 test('persistent geometry contains only numbers and restores current IDs, routes and labels', async t => {
@@ -132,6 +259,9 @@ test('persistent geometry contains only numbers and restores current IDs, routes
   assert.equal(geometryKey(projection), key);
   const cached = await cachedLayout(projection, key, () => assert.fail('unexpected recomputation'));
   assert.equal(cached.children[0].x, 5);
+  const canvas = Object.assign(Object.create(Canvas.prototype), {layouts: new Map(), message() {}});
+  assert.equal((await canvas.layoutFor(projection, true)).children[0].x, 5);
+  assert.equal(canvas.engine, undefined, 'a persistent hit should not start a layout worker');
   assert.equal(cached.edges[0].labels[0].text, 'sample');
   assert.equal(cached.edges[0].labels[0].x, 25);
   assert.deepEqual(cached.edges[0].sections[0].bendPoints, layout.edges[0].sections[0].bendPoints);

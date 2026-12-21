@@ -35,7 +35,8 @@ export function savePaneState(state, storage = globalThis.localStorage) {
 }
 
 export class PaneLayout {
-  constructor(workspace, {leftSplit, rightSplit, leftToggle, rightToggle, storage = globalThis.localStorage} = {}) {
+  constructor(workspace, {leftSplit, rightSplit, leftToggle, rightToggle, storage = globalThis.localStorage,
+    onToggle = side => this.toggle(side)} = {}) {
     this.workspace = workspace;
     this.leftSplit = leftSplit;
     this.rightSplit = rightSplit;
@@ -46,13 +47,14 @@ export class PaneLayout {
     this.apply();
     this.bindSplitter(leftSplit, 'left');
     this.bindSplitter(rightSplit, 'right');
-    leftToggle?.addEventListener('click', () => this.toggle('left'));
-    rightToggle?.addEventListener('click', () => this.toggle('right'));
+    leftToggle?.addEventListener('click', () => onToggle('left'));
+    rightToggle?.addEventListener('click', () => onToggle('right'));
     globalThis.window?.addEventListener('resize', () => this.apply(false));
     globalThis.window?.addEventListener('keydown', event => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-      if (event.key === '[') { event.preventDefault(); this.toggle('left'); }
-      else if (event.key === ']') { event.preventDefault(); this.toggle('right'); }
+      if (document.querySelector?.('dialog[open]')) return;
+      if (event.key === '[') { event.preventDefault(); onToggle('left'); }
+      else if (event.key === ']') { event.preventDefault(); onToggle('right'); }
     });
   }
 

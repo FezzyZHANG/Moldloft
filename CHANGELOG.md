@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **全景** opens a project overview with a group map, ongoing work, open
+  questions, accepted decisions and outcomes. Pin an item locally or
+  prepare a scoped handoff to review and copy. Existing deep links still
+  open the graph.
+- Graphs now adapt detail to zoom and label key items on large maps.
+  Narrow screens use drawers. Items open for reading with editing one
+  action away. Parallax and animated perspective changes follow the OS
+  reduced-motion setting by default. The workbench switch can override it
+  locally or return to following the system.
+- Graph cards float at five heights under a perspective camera. Connectors
+  follow both endpoints. A pointer light moves across glass faces and casts
+  soft shadows, while the status strips and selection corners emit a steady
+  glow. The grid subdivides as you zoom and the emblem turns with the pointer.
+- The index shows group completion and filtered section counts. The
+  inspector links straight to subtasks, dependencies and incoming links.
+- **交互音效** adds local synthesized sounds for hover, selection, view
+  changes and confirmed actions. The independent volume control starts at
+  −12 dB and includes a preview and mute switch.
+- The MCP proposal tool asks the agent for a short diff brief in the
+  existing summary and rationale. Anchor checks still include bounded
+  drift details.
+
 - **局部图谱** now pins the selected item while you inspect neighboring cards.
   **还原视角** returns to the previous camera and keeps the inspected item selected.
 

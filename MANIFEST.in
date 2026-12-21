@@ -1,4 +1,5 @@
-include AGENTS.md ARCHITECTURE.md README.md .env.example
+include AGENTS.md ARCHITECTURE.md DESIGN.md MCP.md README.md .env.example
+include docs/UI-GUIDE.md docs/loft.html docs/loft-motion.js
 recursive-include config *.example.json
 recursive-include src/moldloft/static *.html *.js *.css *.md
 recursive-include scripts *.py

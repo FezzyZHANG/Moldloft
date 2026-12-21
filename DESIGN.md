@@ -1,8 +1,129 @@
 # Workbench design
 
+For design principles, camera annotations and performance acceptance
+criteria, see [UI 设计指北](docs/UI-GUIDE.md).
+
 The canvas shows ticket dependencies and note links. Card accents identify
 the item, line patterns identify the relationship, and the inspector holds the
 editable text. For the graph rules, see [Architecture](ARCHITECTURE.md#graph-reduction).
+
+## Overview, graph and table
+
+The bare root opens **全景** (`mode=overview`). **图谱** is the default for
+existing links with a graph, perspective, item or local neighborhood. **表格**
+uses `mode=list`. Opening a reading entry or bookmark shows a detail drawer.
+
+The overview uses the current SQLite snapshot. Its map presents ticket
+groups, or note kinds for a notebook without tickets. A unit represents one
+item in small groups. Above 32 items in a group, the map packs like states
+together and indicates the maximum per column. Labels show exact counts.
+Tall accent-colored units are in progress, pale units are done, low gray
+units are open and hollow outlines are closed. These are categorical
+states. Only done work appears in the completed section.
+
+Select a group to read its tickets and directly linked notes. Select it
+again or choose **清除分组** to restore the whole project. Entries within
+each section are ordered by most recent update. **固定到全景** stores one
+target identifier per graph in this browser, under
+`moldloft.bookmark.v1:<graph-id>`. The current snapshot supplies its title.
+An unavailable target leaves no bookmark on screen.
+
+**整理交接** opens an editable text excerpt with the revision, scope,
+identifiers and titles. A bookmark is included only within its scope.
+Note bodies, code excerpts and pending proposals stay out of the excerpt.
+Only **复制摘录** requests a clipboard write. Closing discards the text.
+
+## Motion and sound
+
+**实时动效** in settings controls the optional [pointer response](src/moldloft/static/parallax.js)
+on the overview and graph, perspective changes and inspector reveals.
+By default the switch follows the system reduced-motion
+preference. Switching it on or off saves an independent choice for this browser
+(`moldloft.motion.v1`). **恢复跟随系统** removes the override and immediately
+uses the current system preference. Dragging and zooming remain available
+with motion disabled.
+
+The graph uses a [finite-distance camera](src/moldloft/static/camera.js)
+with a frame parallel to the grid. Each card floats above the grid as a
+single face. Its title, controls and hit region move and scale with it.
+The same pointer sample drives the camera, the projected point light and
+the emblem. Turning motion off leaves a static view of the same materials
+and preserves pan, zoom and direct manipulation.
+
+### Reading graph height
+
+The [card heights](src/moldloft/static/relief.js) express what deserves a
+closer look. The highest applicable tier wins. A mark changes neither the
+underlying item nor its layout. Only `done` satisfies a dependency.
+
+| Height at 100% | Meaning |
+| --- | --- |
+| 20 px | Selected item |
+| 16 px | Local center, connection source, proposal change, review hint, stale or missing evidence, open question, contested material, active work or a high-priority unfinished ticket |
+| 11 px | Ready ticket or proposed material |
+| 6 px | Other unfinished work, reference material and collapsed groups |
+| 2 px | Done or closed work, resolved and retired material |
+
+Each plane has a magnification of `1 / (1 − z/D)` where z is the height
+in screen pixels and D is the camera distance. As D tends to infinity
+the magnification tends to one, leaving a parallel projection along the
+same viewing direction. Selection interpolates height for 160 ms on the
+pointer clock. Reversing a selection starts from the current height.
+On a fitted map the floating labels sit 6 px above the grid, rising to
+10 px for the selected item. Each leader follows the projected card center.
+
+[Connectors](src/moldloft/static/connectors.js) interpolate height along
+the route length. An endpoint on the far side of a compound work item
+continues through the margin to its visible card. The stroke, arrow,
+secondary line and click path share the resulting geometry. The stored
+ELK layout remains unchanged.
+
+During pan and zoom, each height can reuse its projected geometry while
+the remaining perspective correction stays below half a CSS pixel
+on both axes across the viewport. A change at either end updates the
+whole route. Changing the viewpoint, lifting a card or ending the gesture
+produces a fresh projection. The viewport clips all arrows together.
+
+### Glass, shadows and light
+
+The SVG draws a translucent face with a stable tint. A
+[lighting pass](src/moldloft/static/glass.js) projects the mirror image
+of the light onto the face, lights the nearest rim and reflects a smaller
+highlight in the opposite bevel. Light falls off separately for each
+card. The status strip and selection corners emit their own color even
+when the pointer is far away. They have no idle animation.
+
+Ambient occlusion stays under each card. The cast shadow moves away
+from the pointer along the light ray to the grid. Both soften with
+height. Shadow textures and glows are reused. The surfaces that draw
+the light and shadows cannot take focus or pointer input.
+
+### Grid and emblem
+
+The [grid](src/moldloft/static/graph-grid.js) shares the graph origin and
+uses the same camera sample as the moving surface and zoom readout. Each doubling of zoom
+introduces new lines halfway between existing ones. Line opacity and
+registration marks cross-fade at each change of scale. The canvas covers
+the visible area and a 20 px margin. Pointer movement translates this raster.
+
+The three prisms in the [Moldloft emblem](src/moldloft/static/emblem.js)
+turn with the mouse on a separate 332 × 300 pixel canvas. Their pivot stays
+in the upper left of the viewport.
+Only the graph and its grid track pan and zoom. The emblem casts its shadow
+onto the grid and never intercepts a click.
+
+**交互音效** has a separate local switch. Audio starts on a gesture. The
+browser remembers the switch and level under `moldloft.sound.v1`. The
+initial level is −12 dB. The slider advances in 1 dB steps from −48 to
+0 dB and applies `10 ** (dB / 20)` to the master gain. Muting stops the
+active voices and preserves the level. **试听** plays the completion cue.
+
+[Short synthesized sounds](src/moldloft/static/cues.js) distinguish a control,
+a ticket and a note. Mouse position affects stereo placement. A rapid sweep
+can start at most one hover sound every 88 ms. The [mixer](src/moldloft/static/sound.js)
+reuses each waveform and limits simultaneous voices to four. A successful
+transition to `done` or an applied proposal has its own confirmation.
+Typing, background updates and draft autosaves have no notification sound.
 
 ## Perspectives
 
@@ -65,13 +186,16 @@ never writes these shortcuts back into the graph.
 
 Knowledge and engineering transitions pass through the full layout. The
 intermediate scene never changes the URL, selection or filters. Cards travel
-by stable item ID between fitted cameras, while route layers fade. The canvas
+by stable item ID between fitted cameras. The old routes disappear and
+the incoming paths follow the moving faces as they fade in. The canvas
 caches up to eight layouts in memory and reads fresh item metadata on every
 paint. A direct transition lasts 200 ms. A knowledge/engineering switch
 uses two 150 ms legs, with the target layout requested alongside the full
-layout. Reduced motion skips the intermediate scene and animations.
+layout. With workbench motion off, the canvas skips the intermediate scene
+and animations.
 
-After the first paint, the canvas prepares other primary views during idle
+The ELK worker starts on the first layout cache miss. After the first graph
+paint, the canvas prepares other primary views during idle
 time. Browser storage under `moldloft.geometry.v1` holds at most eight
 numeric layouts, keyed by a digest of structural inputs. Filtered searches,
 local neighborhoods and previews skip persistent caching. Geometry contains
@@ -85,7 +209,7 @@ and disabled storage fall back to the layout worker.
 | Ground and ink | `--ground`, `--panel`, `--panel2`, `--ink`, `--ink2`, `--rule`, `--rule2` | Workspace, panes, text and dividers. Cards use `--node-bg` and `--node-border` on `--canvas-bg`. |
 | Muted | `--muted` | Closed ticket accents and `relates` edges. |
 | Danger | `--danger` | Blocked accents, `challenges` edges, drifted or missing pins, save conflicts and deletion previews. |
-| Attention | `--attn`, `--attn-soft`, `--attn-glow` | Selection, active work, assumptions, unsaved drafts and the ready-card shadow. |
+| Attention | `--attn`, `--attn-soft` | Selection, active work, assumptions, unsaved drafts and map landmarks. |
 | Information | `--info`, `--info-soft` | Ready ticket accents, note borders, question accents and `supports` edges. |
 | Structure | `--struct` | Group headings, done tickets, decision accents and added cards. Group frames use `--group-bg` and `--group-border`. |
 
@@ -96,33 +220,32 @@ See the [theme registry](src/moldloft/static/theme.js) and [CSS definitions](src
 
 | Theme ID and label | Ground | Muted | Danger | Attention | Information | Structure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `endfield` · 终末地 · Endfield | `#0D1015` | `#667385` | `#FF4757` | `#F0E100` | `#62B8FF` | `#34D399` |
-| `monokai` · Monokai | `#22231E` | `#75715E` | `#F92672` | `#E6DB74` | `#66D9EF` | `#A6E22E` |
-| `loft` · 放样间 · Loft (light) | `#DDD9CC` | `#7A7D77` | `#B83524` | `#B87A0A` | `#1D5A8A` | `#1F6E50` |
-| `loft` · 放样间 · Loft (dark) | `#0A1012` | `#71817C` | `#DC6A50` | `#E0AE46` | `#7CC2F5` | `#46C48A` |
+| `endfield` · 终末地 · Endfield | `#101315` | `#899599` | `#FF827D` | `#EDFD44` | `#8ECCE8` | `#7BC8AC` |
+| `monokai` · Monokai | `#22231E` | `#A59F88` | `#FF6598` | `#E6DB74` | `#66D9EF` | `#A6E22E` |
+| `loft` · 放样间 · Loft (light) | `#DDD9CC` | `#51564E` | `#972C1C` | `#754900` | `#1D5A8A` | `#175F46` |
+| `loft` · 放样间 · Loft (dark) | `#0A1012` | `#90A39C` | `#DC6A50` | `#E0AE46` | `#7CC2F5` | `#46C48A` |
 
 ## Cards and accents
 
 Standard ticket and note faces are 114 SVG units tall and at most 244 wide. The title
 wraps to two lines. A ticket's solid left bar is 4 units wide. Ready uses
-`--info`, in-progress uses `--attn` with a 6 px glow, and unfinished blockers
+`--info`, in-progress uses `--attn`, and unfinished blockers
 override the fill with `--danger` on active tickets. Terminal tickets use
 `--struct` for `done` and `--muted` for `closed`. Terminal cards have opacity
 0.74, rising to 1 when selected.
 
-A ready ticket is open with no unfinished direct blockers. Its surface has a
-1.6-unit `--attn-soft` stroke and three consecutive `drop-shadow()` filters.
+A ready ticket is open with no unfinished direct blockers. Its face has a
+1.6-unit information stroke. The SVG avoids per-card blur and glow filters.
 
-| Ready surface | Hard offset | Glow | Depth |
-| --- | --- | --- | --- |
-| At rest | `5px 5px 0 var(--attn-glow)` | `0 0 12px var(--attn-glow)` | `0 4px 8px rgba(0, 0, 0, .38)` |
-| Hover | `6px 6px 0 var(--attn-glow)` | `0 0 18px var(--attn-glow)` | `0 6px 12px rgba(0, 0, 0, .42)` |
-
-Selection gives a card a 2.5-unit attention stroke and a 9 px attention glow.
-The ready-hover filter still takes precedence on a hovered ready card.
+Below 0.55×, cards switch to identifiers or note kinds. A short title is
+included from about 0.44×. Below 0.22× the map emphasizes outlines and
+group names. Small hysteresis bands prevent flicker when zooming back in.
+Hover or focus for the full title. Up to three callouts identify the
+selection, pinned center and ongoing tickets where there is room. Select
+one to inspect its target. Dragging the map still pans.
 
 Notes have an information-colored border. `noteAccentDashes(height)` draws the
-left accent as filled parallelograms with 45° and 135° corners. Each polygon
+left accent as one path of filled parallelograms. Each dash
 has vertices `(0,y+5) (5,y) (5,y+7) (0,y+12)`. The first starts at `y=2`,
 subsequent starts are 12 units apart, and a dash is drawn while
 `y + 12 <= height - 2`. Assumptions use `--attn`, questions `--info-soft`,
@@ -165,19 +288,25 @@ accent tone. Filled arrowheads and open markers share the line's gradient throug
 SVG `context-stroke`. Browsers without context paint use the target accent for the
 marker. Hover turns the line and marker to `--attn`. Removed edges keep `--danger`
 on hover.
-Markers use a 10 × 10 viewBox, a 7 × 7 marker size and reference point (9, 5).
+Markers use a 10 × 10 viewBox and reference point (9, 5). Most markers
+measure 7 × 7 stroke widths. Support arrows use 15 × 15 graph units
+so the two rails can change width independently of the arrowhead.
 They appear on terminal route sections. Open markers use a 1.85-unit stroke
 with round caps and joins. A transparent 12-unit stroke (24 with touch
 targets) gives every edge a continuous click target. Clicking a dependency selects its
 blocked ticket. Clicking a note link selects its source note. A bundled edge
-uses the first underlying relation. Hovering a card highlights adjacent edges
-at width 3.2 (5.8 for `supports`) and dims other edges to opacity 0.23. Outside
+uses the first underlying relation. Hovering a connected card highlights
+adjacent edges and dims other edges to opacity 0.23. At map scale the outline
+responds immediately. The caption and route emphasis wait 65 ms to avoid
+flashing across tiny cards during a sweep. Keyboard focus and clicks remain
+immediate. Isolated cards leave the rest of the graph at full contrast. Outside
 `mouse` input mode the selected card keeps that highlight while nothing is hovered.
 
 Drag empty canvas to pan, scroll to zoom about the pointer, or double-click
-empty canvas to fit. Revealing a card below 0.55× zoom centers it at 0.85×.
-At higher zoom, reveal recenters only when the card center falls outside the
-viewport's 24 px inset.
+empty canvas to fit. Revealing a card in map or index detail centers it at
+0.85×. At full text detail, reveal recenters only when the card center
+falls outside the inset viewport. Fit and keyboard zoom allow space for
+the floating controls.
 
 During a pan or pinch the camera accumulates all pointer deltas. One
 animation-frame callback transforms the shared surface relative to the last
@@ -219,15 +348,19 @@ not stick; a mouse or pen press clears it.
 The navigator starts at 250 px (range 180–520) and the inspector at 360 px
 (range 260–680). The desktop grid uses 5 px splitters and a 260 px center
 minimum when either pane is open. Drag a splitter to resize. Pane widths and
-collapse flags are saved under `moldloft.panes.v1`. At 730 px viewport width
-or less the panes stack and the splitters and pane buttons are hidden.
+collapse flags are saved under `moldloft.panes.v1`. At 960 px viewport width
+or less the panes become temporary drawers. They use the same editor DOM
+across resizes. The right pane appears when an item is selected.
 
-- **Ticket row.** A non-wrapping `#ID` sits above its localized status badge
-  in a leading column at least 44 px wide. The title occupies the space to its right.
-- **Note row.** The title spans two grid rows on the left, clamped to two lines.
-  The note ID is right-aligned on the top row and ellipsized beyond 17ch. The
-  second row places state and kind side by side, in that order. The ID tooltip
-  shows the full value.
+- **Index.** Use the section counts to jump to matching tickets, on-graph
+  notes or references. Ticket counts exclude parents shown solely for
+  context. Each sticky group header shows done tickets over all tickets in
+  that group, independent of filters and folds. Closed tickets stay in the
+  denominator.
+- **Ticket row.** The ID and status sit to the left of a three-line title.
+  They move above the title when the pane narrows to 220 px or less.
+- **Note row.** The first line contains the ID, state and kind. The title
+  takes up to two lines. Selected ticket and note titles expand in full.
 - **List view.** The table puts ID and title in the first column, followed by
   status/state, priority/kind and group/location.
 
@@ -247,6 +380,15 @@ or less the panes stack and the splitters and pane buttons are hidden.
 | Connecting tickets | Esc | Cancel the connection when no dialog is open. |
 
 ## Markdown preview and saving
+
+An item opens for reading. The title panel shows the item kind and version.
+Shortcuts above the text jump directly to relevant sections such as
+subtasks, dependencies, incoming links and code anchors. Long note summaries
+follow these shortcuts. **编辑** creates the form on demand, including
+relation pickers and management actions. **保存并阅读** waits for a successful
+save before restoring the reading position. Input reviews remain available
+while reading. The proposal inspector presents the brief and rationale
+before the individual operations.
 
 The inspector previews ticket descriptions, technical notes and note bodies.
 `markdown.js` builds DOM nodes and assigns text directly. Its block syntax

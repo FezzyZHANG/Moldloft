@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>提交的同一性 · Moldloft 设计试样</title>
+<style>
+* { box-sizing:border-box }
+:root { color-scheme:dark; --ink:#101417; --paper:#f0f0e9; --muted:#a8b2b4; --line:#394145; --signal:#e4ff47 }
+body { margin:0; background:var(--ink); color:var(--paper); font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif }
+main { max-width:1500px; margin:auto; padding:0 clamp(16px,4.6vw,80px) 28px }
+header, footer, .row, .heading, .brand { display:flex; align-items:center; justify-content:space-between; gap:16px }
+header { height:76px; border-bottom:1px solid var(--line) }
+.brand { font:bold 21px Arial,sans-serif; gap:10px; letter-spacing:-.6px }
+small, .mono, button { font:600 12px/1.5 Consolas,monospace; letter-spacing:.07em }
+small, footer, .muted { color:var(--muted) }
+button, input { cursor:pointer; accent-color:var(--signal); color:inherit }
+button { background:none; border:1px solid #637074; min-height:44px; padding:0 16px }
+button:hover { border-color:var(--paper) }
+button:disabled { opacity:.55; cursor:default }
+.switch { display:flex; align-items:center; gap:8px; min-height:44px; cursor:pointer }
+.switch input { flex:none; min-width:0; width:18px; height:18px }
+:focus-visible { outline:3px solid #69cfff; outline-offset:3px }
+.heading { margin:28px 0 20px; flex-wrap:wrap }
+h1 { font-size:clamp(28px,3.3vw,54px); margin:5px 0 0; line-height:1.24; letter-spacing:-.04em }
+.signal { color:var(--signal) }
+.cases { display:flex }
+.cases button[aria-pressed=true] { background:var(--signal); color:var(--ink); border-color:var(--signal) }
+.scene { background:radial-gradient(ellipse at center,#243033,#151b1f); border-block:1px solid var(--line) }
+.labels { display:grid; grid-template-columns:repeat(3,1fr); padding:12px 0 0; color:#c0c9cd; font-size:13px; text-align:center }
+canvas { display:block; width:100%; height:clamp(210px,18vw,290px) }
+.caption { flex-wrap:wrap; padding:18px 0 22px }
+.caption p { margin:5px 0 0; color:#c7d0d1 }
+h2 { font-size:clamp(18px,1.55vw,23px); line-height:1.5; margin:0 }
+details { border-top:1px solid var(--line) }
+summary { cursor:pointer; min-height:44px; padding:11px 0; font:600 13px/1.65 system-ui,sans-serif }
+.work { display:grid; grid-template-columns:1.1fr 1fr; align-items:start; gap:clamp(24px,5vw,78px); border-top:1px solid var(--line); padding:26px 0 }
+dl { margin:14px 0 0; display:grid; grid-template-columns:auto 1fr }
+dt, dd { font-size:15px; padding:13px 0; border-top:1px solid var(--line); margin:0 }
+dt { padding-right:30px; font-weight:700 }
+dd { color:#c7d0d1 }
+article { color:var(--ink); background:var(--paper); padding:19px 22px 8px; position:relative; box-shadow:5px 5px #626c6c }
+article:before { content:""; position:absolute; width:66px; height:9px; right:20px; top:22px; background:repeating-linear-gradient(115deg,#161b1f 0 2px,transparent 2px 5px) }
+article .mono { color:#465155 }
+blockquote { margin:6px 0 14px; font:700 clamp(17px,1.45vw,22px)/1.55 "Source Han Serif SC","Songti SC",SimSun,serif; text-wrap:balance }
+article p { margin:3px 0 14px }
+article details { border-color:#a9b2ad }
+textarea { display:block; width:100%; color:var(--ink); background:#fff; border:1px solid #707778; padding:9px; resize:vertical; font:inherit; color-scheme:light }
+article label { font-size:13px }
+article details p { font-size:13px; color:#465155 }
+footer { border-top:1px solid var(--line); padding-top:14px; flex-wrap:wrap; gap:6px 24px; font-size:13px }
+@media(max-width:900px) {
+  .work { grid-template-columns:1fr; gap:16px; padding:20px 0 }
+  dt,dd { padding-block:9px }
+}
+@media(max-width:620px) {
+  header { height:60px }
+  main { padding-bottom:18px }
+  .brand { font-size:18px }
+  .heading { margin:20px 0 14px }
+  h1 { font-size:clamp(22px,6.8vw,32px) }
+  .cases { width:100% }
+  .cases button { flex:1 }
+  .caption { padding:14px 0; gap:12px }
+  article { padding-inline:16px }
+  dt,dd { font-size:14px }
+  dt { padding-right:16px }
+}
+</style>
+<main>
+  <header>
+    <div class="brand"><svg width="32" height="26" viewBox="0 0 32 26" aria-hidden="true">
+      <path fill="#e4ff47" d="M0 1h6l7 24H7zM9 1h6l7 24h-6zM18 1h14l-7 24z"/>
+    </svg>Moldloft</div>
+    <label class="switch"><input type="checkbox" id="effects" role="switch">实时动效</label>
+  </header>
+  <section aria-labelledby="title">
+    <div class="heading">
+      <div><small class="signal">01　/　IDEMPOTENCY</small>
+        <h1 id="title">内容相同，算几次提交？</h1></div>
+      <div class="cases" role="group" aria-label="选择第二次请求的意图">
+        <button id="retry" aria-pressed="true">超时重试</button>
+        <button id="new" aria-pressed="false">主动再提交</button>
+      </div>
+    </div>
+    <div class="scene">
+      <div class="labels"><span>请求</span><span>提交标识</span><span>工单</span></div>
+      <canvas aria-hidden="true"></canvas>
+    </div>
+    <div class="row caption">
+      <div role="status" aria-atomic="true">
+        <h2 id="outcome">两次请求，一张工单。</h2>
+        <p id="why">第一次已写入，回执丢失。重试沿用 A，取回 #24 的回执。</p>
+      </div>
+      <button id="play" disabled>播放路径</button>
+    </div>
+  </section>
+  <div class="work">
+    <section>
+      <div class="row"><h2>离线工单箱</h2><small>项目全景</small></div>
+      <dl>
+        <dt>已实现</dt><dd>断网时可以写草稿，重连后可以提交。</dd>
+        <dt>已决定</dt><dd>一次提交用一个标识，重试时沿用它。</dd>
+        <dt>还没想清</dt><dd>客户端重启后，未收到回执的标识要保留多久？</dd>
+      </dl>
+    </section>
+    <article aria-label="人的意图与助手提案">
+      <div class="mono">我的原话</div>
+      <blockquote>重试别多建一张。我要是有意再提一次，就得算两张。</blockquote>
+      <div class="mono">助手的提案简报 · 待讨论</div>
+      <p>给提交接口增加正文去重，防止重试生成重复工单。可能误合并两次同文提交。</p>
+      <details id="reply">
+        <summary>补一句给助手</summary>
+        <label>我的草稿<textarea rows="2" placeholder="请按提交标识判断。正文相同，也可能是两个独立意图。"></textarea></label>
+        <p>本页草稿不会发送，刷新后清空。</p>
+      </details>
+    </article>
+  </div>
+  <footer><span>切换第二次请求的意图，观察同一段正文如何落到不同工单。</span><span>离线试样 · 虚构项目与对话</span></footer>
+</main>
+<script src="loft-motion.js"></script>
+<script>
+const $ = selector => document.querySelector(selector);
+const canvas = $('canvas'), ctx = canvas.getContext('2d');
+const toggle = $('#effects'), play = $('#play');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+let w, h, motion = null, playing = false, retry = true;
+
+/*
+ * 虚拟镜头信息 · 提交路径图（本场景配置）
+ * 复用：每帧调用一次 camera(w,h,dx,dy)，所有物体共用返回的 project(x,y,depth)。
+ * 世界坐标用 CSS px，向右为 +x，向下为 +y，远离观察者为正深度。
+ * DPR 仅由 ResizeObserver 设置。原点在画布左上，镜头绕 (w/2,h/2,0) 转动。
+ * dx、dy 是平滑后的指针坐标 [-1,1]，中心为 0。向右或向下移动观察点，
+ * 镜头始终对准图心。最大水平转角 0.10 rad (5.7°)，垂直 0.09 rad (5.2°)。
+ * 焦距与轨道半径相同，取 max(1000, 2.5w)，静止时正面按 1:1 显示。
+ * 投影倍率 f/(f-zCamera)，zCamera = a*z + b*y，所有点都须在镜头前。
+ * 层次：节点、连线和文字 0，背板 11/22/33，网格与落影 96（深度乘 unit）。
+ * 光线固定在世界中，深度每增加 1，投影向右 0.10、向下 0.18。
+ * 指针跟随和回正由 loft-motion.js 统一处理，关闭时 dx = dy = 0。
+ * 复用时按场景调整转角、深度和焦距，分别控制观察范围、层间视差和透视强弱。
+ */
+function camera(width, height, dx, dy) {
+  const cx = width/2, cy = height/2, f = Math.max(1000, width*2.5);
+  const yaw = dx*.10, pitch = dy*.09;
+  const c = Math.cos(yaw), s = Math.sin(yaw), a = Math.cos(pitch), b = Math.sin(pitch);
+  return (x, y, depth = 0) => {
+    x -= cx;
+    y -= cy;
+    const z = s*x - c*depth;
+    const k = f/(f - a*z - b*y);
+    return [cx + k*(c*x + s*depth), cy + k*(a*y - b*z)];
+  };
+}
+
+// Keep the same view across resize, playback and scenario changes.
+let viewX = 0, viewY = 0;
+function paint(phase = null, dx = viewX, dy = viewY) {
+  viewX = dx;
+  viewY = dy;
+  if (!w || !h) return;
+  ctx.clearRect(0, 0, w, h);
+  const unit = Math.min(w/880, h/255);
+  const project = camera(w,h,dx,dy);
+  const floor = 96*unit;
+  const left = w/6, right = w-left, mid = w/2;
+  const row1 = h*.27, row2 = h*.73;
+  const center = retry ? h/2 : row1;
+  const half = Math.min(w*.13, 84), height = 22 + 6*unit;
+  const green = '#e4ff47', white = '#e7eeee', steel = '#8b9b9e';
+
+  function rectangle(x, y, depth) {
+    ctx.beginPath();
+    ctx.moveTo(...project(x-half,y-height,depth));
+    ctx.lineTo(...project(x+half,y-height,depth));
+    ctx.lineTo(...project(x+half,y+height,depth));
+    ctx.lineTo(...project(x-half,y+height,depth));
+    ctx.closePath();
+  }
+  // Small labels and discs use the local axes of the same projected surface.
+  function at(x, y, depth, draw) {
+    const [u,v] = project(x,y,depth);
+    const [ux,vx] = project(x+1,y,depth);
+    const [uy,vy] = project(x,y+1,depth);
+    ctx.save();
+    ctx.transform(ux-u,vx-v,uy-u,vy-v,u,v);
+    draw();
+    ctx.restore();
+  }
+  const step = 24 + 9*unit, bleed = 120;
+  ctx.beginPath();
+  for (let i = -28; i <= 28; i++) {
+    for (const sign of [-1,1]) {
+      const rise = sign*.36*(w/2 + bleed);
+      ctx.moveTo(...project(-bleed,h/2+i*step-rise,floor));
+      ctx.lineTo(...project(w+bleed,h/2+i*step+rise,floor));
+    }
+  }
+  ctx.strokeStyle = '#93b3b415';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const radius = Math.min(half*.65, 33);
+  function shadow(x,y,disc = false) {
+    const u = x + floor*.10, v = y + floor*.18;
+    ctx.fillStyle = '#02090e70';
+    if (disc) {
+      at(u,v,floor,() => {
+        ctx.beginPath();
+        ctx.arc(0,0,radius,0,Math.PI*2);
+        ctx.fill();
+      });
+    } else {
+      rectangle(u,v,floor);
+      ctx.fill();
+    }
+  }
+  shadow(left,row1);
+  shadow(left,row2);
+  shadow(mid,center,true);
+  shadow(right,center);
+  if (!retry) {
+    shadow(mid,row2,true);
+    shadow(right,row2);
+  }
+
+  function route(from, to, color, travel) {
+    const x1 = left+half, x2 = x1 + (mid-x1)*.32, x3 = mid, x4 = right-half;
+    ctx.beginPath();
+    ctx.moveTo(...project(x1,from));
+    ctx.lineTo(...project(x2,from));
+    ctx.lineTo(...project(x3,to));
+    ctx.lineTo(...project(x4,to));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    if (travel === null || travel < 0 || travel > 1) return;
+    const x = x1 + travel*(x4-x1);
+    const y = from + Math.min(1, Math.max(0,(x-x2)/(x3-x2))) * (to-from);
+    ctx.beginPath();
+    ctx.arc(...project(x,y),5,0,Math.PI*2);
+    ctx.fillStyle = white;
+    ctx.fill();
+  }
+  route(row1,center,steel,phase === null ? null : phase*2);
+  route(row2,retry ? center : row2,green,phase === null ? null : phase*2-1);
+
+  function label(text, color, size) {
+    ctx.font = 'bold ' + size + 'px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.fillText(text,0,1,half*1.72);
+  }
+  function card(x, y, text, active, result) {
+    const ink = active ? green : white;
+    for (let z = 3; z >= 0; z--) {
+      rectangle(x+z*2*unit,y+z*3*unit,z*11*unit);
+      ctx.fillStyle = z ? '#172124' : result ? ink : '#101417';
+      ctx.fill();
+      ctx.strokeStyle = z ? '#54656b' : ink;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    at(x,y,0,() => label(text,result ? '#101417' : ink,Math.round(13+9*unit)));
+  }
+  function identity(id, y, active) {
+    const ink = active ? green : white;
+    at(mid,y,0,() => {
+      ctx.beginPath();
+      ctx.arc(0,0,radius,0,Math.PI*2);
+      ctx.fillStyle = '#101417';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      label(id,ink,Math.round(15+9*unit));
+    });
+  }
+  card(left,row1,'POST 01',false,false);
+  card(left,row2,'POST 02',true,false);
+  identity('A',center,retry);
+  if (!retry) identity('B',row2,true);
+  card(right,center,'#24',retry,true);
+  if (!retry) card(right,row2,'#25',true,true);
+}
+
+function playback(on) {
+  playing = on;
+  play.textContent = on ? '暂停路径' : '播放路径';
+  motion?.play(on);
+  if (!on) paint();
+}
+function choose(same) {
+  retry = same;
+  $('#retry').setAttribute('aria-pressed', String(same));
+  $('#new').setAttribute('aria-pressed', String(!same));
+  $('#outcome').textContent = same ? '两次请求，一张工单。' : '两次请求，两张工单。';
+  $('#why').textContent = same ? '第一次已写入，回执丢失。重试沿用 A，取回 #24 的回执。'
+    : '两次提交分别使用 A 和 B。正文相同，仍分别创建 #24 和 #25。';
+  playback(false);
+}
+function enable(on) {
+  motion?.dispose();
+  motion = null;
+  viewX = viewY = 0;
+  toggle.checked = on;
+  play.disabled = !on;
+  playback(false);
+  if (on) motion = startLoftMotion(canvas, paint);
+}
+$('#retry').onclick = () => choose(true);
+$('#new').onclick = () => choose(false);
+play.onclick = () => playback(!playing);
+$('#reply').ontoggle = () => {
+  if ($('#reply').open) playback(false);
+};
+$('textarea').oninput = event => {
+  $('#reply summary').textContent = event.target.value.trim() ? '我的修正 · 草稿' : '补一句给助手';
+};
+toggle.disabled = typeof startLoftMotion !== 'function' || !window.IntersectionObserver;
+toggle.onchange = () => enable(toggle.checked);
+reduce.onchange = () => { if (reduce.matches) enable(false); };
+new ResizeObserver(([entry]) => {
+  ({width:w,height:h} = entry.contentRect);
+  const ratio = Math.min(devicePixelRatio,2);
+  canvas.width = Math.round(w*ratio);
+  canvas.height = Math.round(h*ratio);
+  ctx.setTransform(ratio,0,0,ratio,0,0);
+  paint();
+}).observe(canvas);
+enable(!reduce.matches && !toggle.disabled);
+</script>
+</html>

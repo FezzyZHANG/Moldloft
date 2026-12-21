@@ -4,7 +4,7 @@ import {inputReviews, reviewedLabel} from './input-review.js';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs, sameLink} from './knowledge.js';
 import {markdown} from './markdown.js';
 import {api, findItem, graphPath, readTarget, targetName} from './store.js';
-import {bindForm, button, byId, element, field, kindNames, noteKinds, noteStates, options, priorities,
+import {bindForm, button, byId, element, field, fieldLabels, kindNames, noteKinds, noteStates, options, priorities,
   relationLabels, showDialog, stateNames, statuses} from './ui.js';
 
 // Repeating the confirmed state acknowledges the current text, inputs and challenges.
@@ -15,17 +15,16 @@ const confirmations = {
 };
 const ticketFields = ['title', 'description', 'tech_notes', 'status', 'priority', 'group_name', 'parent_id'];
 const noteFields = ['title', 'summary', 'body', 'kind', 'state', 'in_graph', 'links'];
-const fieldLabels = {title: '标题', description: '说明', tech_notes: '技术笔记', status: '状态',
-  priority: '优先级', group_name: '分组', parent_id: '父工单', summary: '摘要', body: '正文',
-  kind: '类型', state: '状态', in_graph: '显示在图谱上', links: '链接'};
-const saveLabels = {clean: '已保存', dirty: '有未保存编辑', saving: '保存中…', error: '保存失败', conflict: '版本冲突'};
+const saveLabels = {clean: '已保存', dirty: '未保存', saving: '保存中…', error: '保存失败', conflict: '版本冲突'};
+const statusNames = new Map(statuses);
+const priorityNames = new Map(priorities);
 
 export class Inspector {
   constructor(store, actions) {
     this.store = store;
     this.actions = actions;
     this.root = byId('inspector');
-    this.anchorSection = element('section', {className: 'inspector-section'});
+    this.anchorSection = element('section', {className: 'inspector-section', tabindex: -1});
     this.anchors = new AnchorPanel(store, actions, this.anchorSection);
     this.bind();
   }
@@ -113,7 +112,9 @@ export class Inspector {
     }
     if (target && this.draft && ['open', 'selection', 'snapshot', 'drift'].includes(reason)) {
       this.anchors.render(target);
-      this.renderRelations();
+      const count = graph.anchors.filter(a => a.target_type === target.type && a.target_id === target.id).length;
+      this.anchorJump.hidden = !count;
+      this.anchorJump.textContent = '代码锚点 · ' + count;
     }
   }
 
@@ -122,10 +123,9 @@ export class Inspector {
     const current = this.current();
     if (current && current.revision < this.draft.base?.revision) return;
     this.draft.observe(current);
-    if (this.draft.state === 'clean') {
-      if (current) this.syncControls();
-      else this.build();
-    }
+    if (this.draft.state === 'clean' && !current) return this.build();
+    if (this.draft.state === 'clean') this.syncControls();
+    else this.renderRelations();
     this.renderSave();
   }
 
@@ -154,6 +154,7 @@ export class Inspector {
       }
       try {
         const result = await api(path, 'PATCH', payload);
+        if (isTicket && fields.status === 'done' && base.status !== 'done') this.actions.cue('complete');
         const version = result.versions[`${target.type}:${target.id}`] ?? base.version;
         if (version > base.version) this.ownSaves.set(base.version, version);
         await this.store.refresh(graphId).catch(this.actions.report);
@@ -175,13 +176,34 @@ export class Inspector {
     }, isTicket ? ticketFields : noteFields);
     this.saver = new AttentionSaver(this.draft, () => this.root.contains(document.activeElement));
     this.saveStatus = element('span', {className: 'save-status', role: 'status'});
-    this.conflict = element('div', {className: 'conflict-box', hidden: ''});
+    this.conflict = element('section', {className: 'conflict-box', 'aria-label': '未保存草稿', hidden: ''});
+    this.edit = button('编辑', () => this.toggleEditor());
+    this.identity = element('span', {className: 'item-id', text: isTicket ? '工单' : kindNames[current.kind]});
+    const id = targetName(target.type, target.id);
     const title = element('div', {className: 'inspector-heading'},
-      element('div', {}, element('p', {className: 'item-id', text: isTicket ? '工单' : '笔记'}),
-        element('h2', {text: targetName(target.type, target.id)})), this.saveStatus);
-    const fields = element('div', {className: 'editor-fields'});
+      this.identity, element('code', {text: id, title: id}), this.saveStatus, this.edit);
+    this.readHeader = element('header', {className: 'item-heading', 'data-type':target.type});
+    this.readBody = element('article', {className: 'item-reading'});
+    this.readVersion = null;
+    this.fields = element('div', {className: 'editor-fields', hidden: ''});
+    this.reviewScope = null;
+    this.quick = element('div', {className: 'toolbar inspector-actions'});
+    this.relations = element('section', {className: 'inspector-section', tabindex: -1});
+    this.reviewPanels = new Map();
+    this.reviewInputs = element('section', {className: 'input-reviews', 'aria-label': '待核对材料'});
+    this.anchorJump = button('代码锚点', () => this.jump(this.anchorSection), {className: 'text-link'});
+    this.jumps = element('nav', {className: 'item-jumps', 'aria-label':'跳至关联内容'});
+    this.root.append(title, this.conflict, this.readHeader, this.jumps, this.reviewInputs, this.readBody,
+      this.fields, this.quick, this.relations, this.anchorSection);
+    this.draft.load(current);
+    this.syncControls();
+  }
+
+  // Parent and link pickers can list the entire graph. Build them only for editing.
+  buildEditor() {
+    const {fields} = this;
     fields.append(this.text('title', 200));
-    if (isTicket) {
+    if (this.target.type === 'ticket') {
       fields.append(element('div', {className: 'field-grid'},
         this.select('status', statuses), this.select('priority', priorities)),
       element('div', {className: 'field-grid'},
@@ -198,13 +220,72 @@ export class Inspector {
         this.control('in_graph', element('input', {type: 'checkbox'}), node => node.checked, true),
         this.text('summary', 1000, true), this.markdownField('body'));
     }
-    this.quick = element('div', {className: 'toolbar inspector-actions'});
-    this.relations = element('section', {className: 'inspector-section'});
-    this.reviewPanels = new Map();
-    this.reviewInputs = element('section', {className: 'input-reviews', 'aria-label': '待核对材料'});
-    this.root.append(title, this.conflict, this.reviewInputs, fields, this.quick, this.relations, this.anchorSection);
-    this.draft.load(current);
+  }
+
+  jump(section) {
+    section.focus({preventScroll: true});
+    section.scrollIntoView({block: 'start'});
+  }
+
+  toggleEditor(focus = 'title') {
+    if (this.fields.hidden) {
+      this.readOffset = this.root.scrollTop;
+      this.setEditing(true);
+      this.controls.get(focus).node.focus();
+      return;
+    }
+    const draft = this.draft;
+    // Leave the controls mounted through composition and the entire save.
+    return this.actions.run(() => this.beforeAction(() => {
+      if (draft !== this.draft) return;
+      this.setEditing(false);
+      this.root.scrollTop = this.readOffset;
+    }));
+  }
+
+  setEditing(editing) {
+    this.fields.hidden = !editing;
+    this.readHeader.hidden = this.readBody.hidden = this.jumps.hidden = editing;
+    this.edit.textContent = editing ? '保存并阅读' : '编辑';
+    this.edit.classList.toggle('accent', editing);
     this.syncControls();
+  }
+
+  renderReading() {
+    const item = this.draft.base;
+    const ticket = this.target.type === 'ticket';
+    const parent = ticket && item.parent_id ? findItem(this.store.graph, {type: 'ticket', id: item.parent_id}) : null;
+    // Keep text selections and expanded technical notes intact on unrelated refreshes.
+    if (this.readVersion === item.version && this.parentTitle === parent?.title) return;
+    this.readVersion = item.version;
+    this.parentTitle = parent?.title;
+    if (!ticket) this.identity.textContent = kindNames[item.kind];
+    this.readHeader.dataset.series = (ticket ? 'Ticket' : item.kind).toUpperCase() + '   /   V' + item.version;
+    const reference = ref => this.actions.reference(ref);
+    const meta = ticket ?
+      [statusNames.get(item.status), priorityNames.get(item.priority) + '优先级', item.group_name] :
+      [stateNames[item.state], item.in_graph ? '图谱笔记' : '概览 / 参考'];
+    this.readHeader.replaceChildren(element('h2', {text: item.title}),
+      element('div', {className: 'item-context'}, ...meta.filter(Boolean).map(text => element('span', {text}))));
+    if (parent) this.readHeader.append(button(`父工单 #${parent.id} · ${parent.title}`,
+      () => reference(`#${parent.id}`), {className: 'text-link'}));
+    const key = ticket ? 'description' : 'body';
+    this.readBody.replaceChildren();
+    if (!ticket && item.summary && item.summary !== item.body) {
+      this.readBody.append(element('p', {className: 'reader-summary', text: item.summary}));
+    }
+    if (item[key]) this.readBody.append(markdown(item[key], reference));
+    if (ticket && item.tech_notes) {
+      const tech = element('details', {className: 'tech-reading', open: item.description ? null : ''},
+        element('summary', {text: fieldLabels.tech_notes}));
+      tech.addEventListener('toggle', () => {
+        if (tech.open && tech.childElementCount === 1) tech.append(markdown(item.tech_notes, reference));
+      });
+      this.readBody.append(tech);
+    }
+    if (!this.readBody.childElementCount && !item.summary) {
+      this.readBody.append(button('补充' + fieldLabels[key], () => this.toggleEditor(key), {className: 'text-link'}));
+    }
   }
 
   control(key, node, read = control => control.value, toggle = false) {
@@ -263,7 +344,7 @@ export class Inspector {
     const [summary, body] = prompts[kind] || ['', ''];
     this.controls.get('summary').node.placeholder = summary;
     this.controls.get('body').node.placeholder = body;
-    this.root.querySelector('.inspector-heading .item-id').textContent = kindNames[kind];
+    this.identity.textContent = kindNames[kind];
   }
 
   updateGroupControl() {
@@ -274,6 +355,14 @@ export class Inspector {
   }
 
   syncControls() {
+    if (this.fields.hidden) this.renderReading();
+    else this.syncEditor();
+    this.renderQuick();
+    this.renderRelations();
+  }
+
+  syncEditor() {
+    if (!this.controls.size) this.buildEditor();
     const {values} = this.draft;
     const {graph} = this.store;
     if (this.target.type === 'ticket') {
@@ -293,8 +382,6 @@ export class Inspector {
       update?.();
     }
     if (this.target.type === 'ticket') this.updateGroupControl();
-    this.renderQuick();
-    this.renderRelations();
   }
 
   renderSave() {
@@ -307,9 +394,12 @@ export class Inspector {
         '保存时将当前反证标为已评估。以后新增或改写的反证会再次提醒。' :
         '保存时将确认当前全部依据，并把现有反证标为已评估。';
     }
-    this.saveStatus.textContent = saveLabels[draft.state];
-    this.saveStatus.dataset.state = draft.state;
+    if (this.saveStatus.dataset.state !== draft.state) {
+      this.saveStatus.textContent = saveLabels[draft.state];
+      this.saveStatus.dataset.state = draft.state;
+    }
     const box = this.conflict;
+    if (box.hidden && (draft.conflict || draft.error)) this.root.scrollTop = 0;
     box.hidden = !draft.conflict && !draft.error;
     if (box.hidden) return;
     const current = this.current();
@@ -380,9 +470,11 @@ export class Inspector {
     const {store, target} = this;
     const isTicket = target.type === 'ticket';
     const row = this.current();
+    if (!row) return this.quick.replaceChildren();
     const {id, type} = target;
     const actions = [];
-    if (isTicket) {
+    const editing = !this.fields.hidden;
+    if (editing && isTicket) {
       actions.push(button('标为完成', () => { this.draft.set('status', 'done'); this.controls.get('status').node.value = 'done'; this.save(); },
         {disabled: row.status === 'done' ? '' : null}),
       button('连接后续工单', this.runAfterSave(() => this.actions.connect(id))),
@@ -406,12 +498,12 @@ export class Inspector {
       actions.push(button(confirmation.label + (bulk ? '（含全部依据与反证）' : ''),
         this.reviewAction(row, {op: 'note_update', note_id: id, fields: {state: row.state}})));
     }
-    actions.push(button('删除', this.runAfterSave(async () => {
+    if (editing) actions.push(button('删除', this.runAfterSave(async () => {
       if (!confirm(`删除「${this.current().title}」？`)) return;
       const {graph} = store;
       const query = isTicket ? `?revision=${graph.revision}` : '';
       await api(`${graphPath(graph.id)}/${type}s/${id}${query}`, 'DELETE');
-      store.select(null);
+      await this.actions.select(null, {replace: true});
       await store.refresh();
     }), {className: 'danger'}));
     this.quick.replaceChildren(...actions);
@@ -461,16 +553,24 @@ export class Inspector {
     if (!this.draft) return;
     const {target, store, relations} = this;
     const {graph} = store;
+    const editing = !this.fields.hidden;
     const targetButton = (type, id) => {
       const item = findItem(graph, {type, id});
-      return button(item ? `${targetName(type, id)} ${item.title}` : targetName(type, id),
-        () => this.actions.reference(targetName(type, id)), {className: 'text-link'});
+      const ref = targetName(type, id);
+      const link = button(item?.title || ref, () => this.actions.reference(ref),
+        {className: 'text-link related-item', title: ref, 'data-item': `${type}:${id}`});
+      if (item) link.append(element('code', {text: ref}));
+      return link;
     };
     const row = (label, link, remove) => element('li', {className: 'relation-row'},
       element('span', {className: 'muted', text: label}), link,
-      ...(remove ? [button('移除', remove, {className: 'danger'})] : []));
+      ...(editing && remove ? [button('移除', remove, {className: 'danger', 'aria-label': '移除与 ' + link.title + ' 的关系'})] : []));
     const rows = [];
+    const subtasks = [];
     if (target.type === 'ticket') {
+      for (const item of graph.tickets) {
+        if (item.parent_id === target.id) subtasks.push(row('子工单', targetButton('ticket', item.id)));
+      }
       for (const edge of graph.edges) {
         const {blocker_id: blocker, blocked_id: blocked} = edge;
         if (blocker !== target.id && blocked !== target.id) continue;
@@ -489,35 +589,12 @@ export class Inspector {
           this.renderRelations();
         }));
       }
-      const allowed = outgoingRelations(kind);
-      if (kind === 'claim' || kind === 'inference') {
+      if (editing && (kind === 'claim' || kind === 'inference')) {
         rows.push(element('li', {className: 'muted', text: kind === 'claim' ?
           '用「关联」快速连接笔记。需要共同前提时，先添加支持论证。不同论证是独立的支持路径。' :
           '一条论证中的前提和证据必须共同成立。'}));
       }
-      const relation = options(element('select', {'aria-label': '链接类型'}),
-        allowed.map(key => [key, relationLabels[key]]));
-      const other = element('select', {'aria-label': '链接目标'});
-      const add = button('添加链接', () => {
-        const {type, id} = readTarget(other.value);
-        const link = {relation: relation.value, target_type: type, target_id: id};
-        if (this.draft.values.links.some(existing => sameLink(existing, link))) return;
-        this.draft.set('links', [...this.draft.values.links, link]);
-        this.renderRelations();
-      });
-      const updateTargets = () => {
-        const valid = (type, item) => item.id !== target.id && canLink(kind, relation.value, type, item.kind) &&
-          !links.some(link => link.relation === relation.value && link.target_id === item.id);
-        const choices = [
-          ...graph.tickets.filter(item => valid('ticket', item)).map(item => [String(item.id), `#${item.id} ${item.title}`]),
-          ...graph.notes.filter(item => valid('note', item)).map(item => [item.id, `${kindNames[item.kind]} · ${item.title} (${item.id})`]),
-        ];
-        options(other, choices.length ? choices : [['', '无可用目标']]);
-        other.disabled = add.disabled = !choices.length;
-      };
-      relation.addEventListener('change', updateTargets);
-      updateTargets();
-      rows.push(element('li', {className: 'link-editor'}, relation, other, add));
+      if (editing) rows.push(this.linkEditor(graph, kind, links));
     }
     const current = this.current();
     const reviews = (current?.review_notes || []).map(note =>
@@ -541,13 +618,46 @@ export class Inspector {
         }
         return row(label, targetButton('note', id));
       });
-    relations.replaceChildren(...(reviews.length ? [element('ul', {className: 'relations review-hints'}, ...reviews)] : []),
-      element('h3', {text: target.type === 'ticket' ? '依赖与前提' : inference ? '论证指向' : '链接'}),
-      ...(rows.length ? [element('ul', {className: 'relations'}, ...rows)] :
-        [element('p', {className: 'empty', text: '暂无连接'})]),
-      element('h3', {text: inference ? '论证依据与反向链接' : '反向链接'}),
-      ...(inference ? [this.inferenceInput()] : []),
-      ...(backlinks.length ? [element('ul', {className: 'relations'}, ...backlinks)] :
-        [element('p', {className: 'empty', text: '暂无反向链接'})]));
+    relations.replaceChildren();
+    const jumps = [];
+    const group = (label, entries, shortcut = label) => {
+      if (!entries.length) return;
+      const heading = element('h3', {text:label, tabindex:-1});
+      relations.append(heading, element('ul', {className:entries === reviews ? 'relations review-hints' : 'relations'}, ...entries));
+      if (!editing) jumps.push(button(`${shortcut} · ${entries.length}`, () => this.jump(heading), {className:'text-link'}));
+    };
+    group('依据待复核', reviews);
+    group('包含', subtasks, '子工单');
+    group(target.type === 'ticket' ? '依赖' : inference ? '论证指向' : '链接', rows);
+    group(inference ? '论证依据与反向链接' : '反向链接', backlinks, '反向链接');
+    if (!editing) this.jumps.replaceChildren(...jumps, this.anchorJump);
+    if (editing && inference) relations.append(this.inferenceInput());
+    relations.hidden = !relations.childElementCount;
+  }
+
+  linkEditor(graph, kind, links) {
+    const relation = options(element('select', {'aria-label': '链接类型'}),
+      outgoingRelations(kind).map(key => [key, relationLabels[key]]));
+    const other = element('select', {'aria-label': '链接目标'});
+    const add = button('添加链接', () => {
+      const {type, id} = readTarget(other.value);
+      const link = {relation: relation.value, target_type: type, target_id: id};
+      if (this.draft.values.links.some(existing => sameLink(existing, link))) return;
+      this.draft.set('links', [...this.draft.values.links, link]);
+      this.renderRelations();
+    });
+    const updateTargets = () => {
+      const valid = (type, item) => item.id !== this.target.id && canLink(kind, relation.value, type, item.kind) &&
+        !links.some(link => link.relation === relation.value && link.target_id === item.id);
+      const choices = [
+        ...graph.tickets.filter(item => valid('ticket', item)).map(item => [String(item.id), `#${item.id} ${item.title}`]),
+        ...graph.notes.filter(item => valid('note', item)).map(item => [item.id, `${kindNames[item.kind]} · ${item.title} (${item.id})`]),
+      ];
+      options(other, choices.length ? choices : [['', '无可用目标']]);
+      other.disabled = add.disabled = !choices.length;
+    };
+    relation.addEventListener('change', updateTargets);
+    updateTargets();
+    return element('li', {className: 'link-editor'}, relation, other, add);
   }
 }
