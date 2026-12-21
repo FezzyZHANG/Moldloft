@@ -1,4 +1,5 @@
 import {svg} from './ui.js';
+import {light} from './camera.js';
 
 // Elevation is a reading aid derived from already visible facts. A closed
 // ticket stays low without satisfying any dependency. Explicit review cues
@@ -27,7 +28,7 @@ function outline({x, y, width, height}) {
   return `M${x} ${y}h${width}v${height}h-${width}Z`;
 }
 
-// 虚拟镜头信息 · 图谱叠层，统一斜投影见 parallax.js。深度以图坐标计，随操作面
+// 虚拟镜头信息 · 图谱叠层，统一斜投影见 camera.js。深度以图坐标计，随操作面
 // 一起缩放。左上平行光在每层向右下偏 (0.22z, 0.28z)，影子画在全部层板之后。
 // Build a fixed number of silhouettes per layout. Selecting a different
 // item changes one shared outline, without reprojecting any other card.
@@ -48,7 +49,7 @@ export class CardRelief {
       const shadow = svg('g', offset);
       for (const shape of [plate, this.selection]) {
         const href = '#' + shape.id;
-        shadow.append(svg('use', {href, x:.22*z, y:.28*z}));
+        shadow.append(svg('use', {href, x:light[0]*z, y:light[1]*z}));
         back.append(svg('use', {href, class:shape === plate ? 'card-plate' : 'raised-plate'}));
       }
       shade.append(shadow);

@@ -1,10 +1,11 @@
 import {computeLayout} from './compact-layered.js';
-import {CameraMotion, detailAt, fitCamera, mapLabels, viewport} from './camera.js';
+import {CameraMotion, detailAt, fitCamera, graphPose, mapLabels, viewport} from './camera.js';
 import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
 import {button, byId, element, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
 import {cardElevation, CardRelief} from './relief.js';
 import {GraphGrid} from './graph-grid.js';
+import {Emblem} from './emblem.js';
 import {ticketKey, viaLabels} from './layout.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
@@ -69,6 +70,8 @@ export class Canvas {
     this.relief = byId('graph-relief');
     this.plates = new CardRelief(this.relief);
     this.grid = new GraphGrid(byId('graph-grid'));
+    this.emblem = new Emblem(byId('graph-emblem'));
+    this.look(0, 0);
     this.zoomLevel = byId('zoom-level');
     this.frame = byId('canvas-frame');
     this.tools = byId('canvas-tools');
@@ -123,6 +126,16 @@ export class Canvas {
       },
     });
     this.bind();
+  }
+
+  look(u, v) {
+    const pose = graphPose(u, v);
+    const {grid:[x,y], slope:[sx,sy]} = pose;
+    const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
+    this.grid.canvas.style.transform = shift;
+    this.relief.style.setProperty('--slope-x', sx + 'px');
+    this.relief.style.setProperty('--slope-y', sy + 'px');
+    this.emblem.paint(pose, shift);
   }
 
   setInputMode(mode) {

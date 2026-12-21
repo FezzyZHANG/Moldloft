@@ -1,8 +1,25 @@
-/* The grid, registration marks and relief share the projection in parallax.js. */
-#graph-grid, #graph-relief {
+/* The grid, emblem and card relief share the projection in camera.js. */
+#graph-grid, #graph-emblem, #graph-relief {
   position:absolute;
   pointer-events:none;
   user-select:none;
+}
+#graph-emblem {
+  top:12px;
+  left:clamp(0px, 2cqi, 22px);
+  width:166px;
+  height:150px;
+  overflow:visible;
+}
+#emblem-metal stop { stop-color:color-mix(in srgb,var(--ink2) 22%,var(--canvas-bg)); }
+#emblem-metal stop:nth-child(2) { stop-color:color-mix(in srgb,var(--ink2) 32%,var(--canvas-bg)); }
+#emblem-metal stop:nth-child(3) { stop-color:color-mix(in srgb,var(--ink2) 25%,var(--canvas-bg)); }
+#emblem-metal stop:last-child { stop-color:color-mix(in srgb,var(--ink2) 14%,var(--canvas-bg)); }
+.emblem-face { fill:url(#emblem-metal); stroke:var(--ink2); stroke-opacity:.3; stroke-width:.75; }
+.emblem-sides { fill:color-mix(in srgb,var(--node-border) 46%,var(--canvas-bg)); }
+.emblem-shadow { fill:black; opacity:.115; }
+@container (max-width: 480px) {
+  #graph-emblem { width:116px; height:105px; top:6px; }
 }
 #graph-grid {
   inset:calc(-1 * var(--bleed));
@@ -22,9 +39,9 @@
   z-index:-1;
 }
 .card-depth {
-  transform:translate(calc(var(--rise) * var(--slope-x, .3px)), calc(var(--rise) * var(--slope-y, .384px)));
+  transform:translate(calc(var(--rise) * var(--slope-x)), calc(var(--rise) * var(--slope-y)));
 }
-html[data-motion="on"] :is(#graph-grid, #graph-relief) { will-change:transform; }
+html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-relief) { will-change:transform; }
 .card-plate, .raised-plate {
   fill:color-mix(in srgb,var(--node-border) 78%,var(--canvas-bg));
   stroke:var(--canvas-bg);

@@ -60,9 +60,9 @@ export class Motion {
     this.detach?.();
     this.detach = null;
     if (!active) return;
-    import('./parallax.js').then(({followPointer, followGraph}) => {
+    import('./parallax.js').then(({followPointer}) => {
       if (this.active !== active || this.detach) return;
-      this.detach = active === 'graph' ? followGraph(this.canvas)
+      this.detach = active === 'graph' ? followPointer(this.canvas.frame, (x,y) => this.canvas.look(x,y))
         : followPointer(this.atlas.root, (x,y) => this.atlas.paint(x,y));
     }).catch(() => { /* The static scene remains fully operable. */ });
   }

@@ -2,6 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {cardElevation, CardRelief} from '../src/moldloft/static/relief.js';
 import {gridAxis, gridScale} from '../src/moldloft/static/graph-grid.js';
+import {graphPose, gridDepth, light} from '../src/moldloft/static/camera.js';
+import {projectEmblem} from '../src/moldloft/static/emblem.js';
+
+test('the emblem rotates as a solid and each corner casts along the same light onto the grid', () => {
+  const neutral = projectEmblem(graphPose(0, 0));
+  assert.equal(neutral.faces.length, 3);
+  assert.deepEqual(neutral.faces.map(face => face.length), [4,4,3]);
+  const edge = ([[x,y],[a,b]]) => [a-x,b-y];
+  for (const u of [-1, -.4, .35, 1]) for (const v of [-1, -.25, .8, 1]) {
+    const pose = graphPose(u, v);
+    const {faces, sides, shadows} = projectEmblem(pose);
+    assert.notDeepEqual(edge(faces[0]), edge(neutral.faces[0]));
+    assert.ok(sides.length >= 3);
+    for (const [i, face] of faces.entries()) for (const [j, point] of face.entries()) {
+      const gap = point.map((p, axis) => (shadows[i][j][axis]-p) / (light[axis] + pose.slope[axis]));
+      assert.ok(Math.abs(gap[0]-gap[1]) < 1e-6);
+      assert.ok(gap[0] > 0 && gap[0] < gridDepth - 60);
+    }
+  }
+});
 
 test('the infinite grid retains every visible line and registration point at octave boundaries', () => {
   const lines = k => {

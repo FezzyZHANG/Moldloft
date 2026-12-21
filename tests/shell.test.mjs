@@ -4,7 +4,8 @@ import {readMode} from '../src/moldloft/static/shell.js';
 import {groupProgress, Sidebar} from '../src/moldloft/static/sidebar.js';
 import {columns} from '../src/moldloft/static/atlas.js';
 import {Motion} from '../src/moldloft/static/motion.js';
-import {followPointer, graphPose} from '../src/moldloft/static/parallax.js';
+import {followPointer} from '../src/moldloft/static/parallax.js';
+import {graphPose, gridDepth, markDepth} from '../src/moldloft/static/camera.js';
 
 test('a new visit opens the panorama, legacy deep links open the graph', () => {
   const read = search => readMode(new URLSearchParams(search));
@@ -149,31 +150,40 @@ test('motion follows the system by default and a reversible local override takes
 
 test('one oblique projection displaces all graph planes in proportion to depth', () => {
   const center = graphPose(0, 0);
-  assert.deepEqual(center, {grid:[0,0], slope:[.3,.384]});
+  assert.deepEqual(center, {u:0,v:0,grid:[0,0],mark:[0,0],slope:[.38,.48]});
   for (const u of [-1, 0, .5, 1]) for (const v of [-1, .2, 1]) {
-    const {grid, slope} = graphPose(u, v);
+    const {grid, mark, slope} = graphPose(u, v);
     for (const i of [0, 1]) {
-      assert.ok(Math.abs((slope[i] - center.slope[i]) - grid[i] / 64) < 1e-6);
+      assert.ok(Math.abs((slope[i] - center.slope[i]) - grid[i] / gridDepth) < 1e-6);
+      assert.ok(Math.abs(mark[i]/markDepth - grid[i]/gridDepth) < 1e-6);
       assert.ok(slope[i] > 0 && slope[i] < .6);
     }
   }
 });
 
 test('the scene coalesces pointer input and has no callbacks or residual pose after disposal', t => {
-  const globals = ['document','window','requestAnimationFrame','cancelAnimationFrame'];
+  const globals = ['document','window','requestAnimationFrame','cancelAnimationFrame','ResizeObserver'];
   const original = globals.map(name => globalThis[name]);
   t.after(() => globals.forEach((key,i) => {
     if (original[i] === undefined) delete globalThis[key];
     else globalThis[key] = original[i];
   }));
   const frames = new Map(), poses = [];
-  let id = 0;
+  let id = 0, invalidate, observing = false, reads = 0;
+  globalThis.ResizeObserver = class {
+    constructor(fn) { invalidate = fn; }
+    observe() { observing = true; }
+    disconnect() { observing = false; }
+  };
   globalThis.document = new EventTarget();
   globalThis.window = new EventTarget();
   globalThis.requestAnimationFrame = callback => { frames.set(++id,callback); return id; };
   globalThis.cancelAnimationFrame = n => frames.delete(n);
   const surface = new EventTarget();
-  surface.getBoundingClientRect = () => ({left:0, top:0, width:200, height:100});
+  surface.getBoundingClientRect = () => {
+    reads++;
+    return {left:0, top:0, width:200, height:100};
+  };
   const dispose = followPointer(surface,(x,y) => poses.push([x,y]));
   const aim = x => surface.dispatchEvent(Object.assign(new Event('pointermove'),
     {clientX:x, clientY:50, pointerType:'mouse'}));
@@ -183,6 +193,11 @@ test('the scene coalesces pointer input and has no callbacks or residual pose af
   assert.equal(frames.size,0);
   aim(0);
   aim(200);
+  assert.equal(reads,1);
+  assert.ok(observing);
+  invalidate();
+  aim(200);
+  assert.equal(reads,2);
   assert.equal(frames.size,1);
   const callback = frames.get(id);
   frames.delete(id);
@@ -191,6 +206,7 @@ test('the scene coalesces pointer input and has no callbacks or residual pose af
   assert.equal(poses[0][1],0);
   assert.equal(frames.size,1);
   dispose();
+  assert.equal(observing,false);
   aim(0);
   assert.equal(frames.size,0);
   assert.deepEqual(poses.at(-1),[0,0]);

@@ -1,5 +1,5 @@
 /*
- * 虚拟镜头信息 · 图谱操作平面。背板及工作台纵深见 parallax.js 的同场景标注。
+ * 虚拟镜头信息 · 图谱操作平面。背板及工作台纵深见下方 graphPose。
  * 正投影，左上为原点，+x 向右，+y 向下。节点、边、标签和命中区同在 z=0。
  * 屏幕坐标（CSS px）= 相机平移 + 图坐标 × k。适配时留出工具栏，最大 1.12 倍。
  * 滚轮围绕指针、双指围绕中点直接缩放，按钮围绕可视区中心。手动缩放上限 3，
@@ -12,6 +12,24 @@ export function viewport(w, h, top = 24, bottom = 24) {
   bottom = padding(bottom);
   const height = Math.max(1, h - top - bottom);
   return {w, h, top, bottom, cx: w / 2, cy: top + height / 2};
+}
+
+/*
+ * 虚拟镜头信息 · 图谱统一斜投影。原点在画布左上，x 右、y 下、z 入屏，单位 CSS px。
+ * 从右下前方无穷远看向画布中心，不旋转画布。每深入 1 px，向右下偏 slope。
+ * 正面 z=0，卡背 z=k×{2,6,11,16,20} ≤ 60。标志中心 z=102，网格与十字标 z=144，
+ * 后两者的静态偏移已计入自身原点。左上平行光每深入 1 px 向右下偏 (.22,.28)。
+ * parallax.js 将鼠标映射到 u,v ∈ [-1,1]，各层共享 75 ms 指数跟随，离开回中。
+ * 按下后交给平移，失焦、隐藏或关闭动效时立即回到 (0,0)。没有独立的灯光动画。
+ */
+export const light = [.22, .28];
+export const restingSlope = [.38, .48];
+export const markDepth = 102, gridDepth = 144;
+
+export function graphPose(u, v) {
+  const dx = .1 * u, dy = .075 * v;
+  return {u, v, slope:[restingSlope[0] + dx, restingSlope[1] + dy],
+    grid:[gridDepth*dx, gridDepth*dy], mark:[markDepth*dx, markDepth*dy]};
 }
 
 export function fitCamera({w, h, top, bottom, cx, cy}, {width, height}) {
