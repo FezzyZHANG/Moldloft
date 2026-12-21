@@ -45,7 +45,7 @@ test('resizing panes and wrapping controls preserve the world point at the visib
     getComputedStyle: () => ({getPropertyValue: name => name === '--canvas-top' ? '30px' : bottom + 'px'}),
   });
   const canvas = Object.assign(Object.create(Canvas.prototype), {
-    frame: Object.assign(new EventTarget(), {clientWidth: 830, clientHeight: 744}), tools: {},
+    frame: Object.assign(new EventTarget(), {getBoundingClientRect: () => ({width:830.5,height:744.5})}), tools: {},
     svg: {setAttribute() {}}, emblem:{resize() {}}, glass:{resize() {}}, look() {}, grid: {resize() {}}, size: viewport(1190, 744),
     manualCamera: true, movement: {update() {}}, camera: {x: 35, y: 9, k: .85},
   });
@@ -56,11 +56,12 @@ test('resizing panes and wrapping controls preserve the world point at the visib
   const before = center();
   resize();
   assert.deepEqual(center(), before);
-  assert.equal(canvas.size.cy, 352);
+  assert.equal(canvas.size.cx, 415.25);
+  assert.equal(canvas.size.cy, 352.25);
   bottom = 110;
   resize();
   assert.deepEqual(center(), before);
-  assert.equal(canvas.size.cy, 332);
+  assert.equal(canvas.size.cy, 332.25);
 });
 
 test('detail changes once near each threshold and leaves tiny nodes readable on reveal', () => {

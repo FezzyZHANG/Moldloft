@@ -146,7 +146,7 @@ export class Canvas {
 
   project(time) {
     if (!this.pose || this.motion) return;
-    const lifting = this.floating.project(this.pose, this.camera, time);
+    const lifting = this.floating.project(this.pose, this.camera, time, !!this.movement.base);
     this.glass.paint(this.pose, this.camera, this.positions, this.selected);
     this.placePins();
     return lifting;
@@ -200,7 +200,9 @@ export class Canvas {
 
   bind() {
     const resize = new ResizeObserver(() => {
-      const {clientWidth: w, clientHeight: h} = this.frame;
+      // Rounded client sizes let SVG fit its viewBox to a slightly different
+      // scale than the light canvases and the map's leader lines.
+      const {width: w, height: h} = this.frame.getBoundingClientRect();
       if (!w || !h) {
         this.size = null;
         return;

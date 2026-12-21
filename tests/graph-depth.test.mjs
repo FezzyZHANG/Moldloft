@@ -177,6 +177,69 @@ test('a focus change can reverse in flight and settles without a background cloc
   assert.deepEqual([...entries.keys()], ['a']);
 });
 
+test('a gesture reuses subpixel corrections but reprojects on pose, lift and release', () => {
+  const scene = new FloatingGraph();
+  const box = {x:380,y:270,width:200,height:76,item:{},elevation:6};
+  const entries = new Map([['a',box]]);
+  let writes = 0;
+  scene.layout(entries, new Map([['a',{setAttribute() { writes++; }}]]), [], 'a');
+  const camera = {x:0,y:0,k:1};
+  const pose = graphPose(.8,-.5,size);
+  const move = () => scene.project(pose,camera,undefined,true);
+  move();
+  for (let i = 1; i <= 100; i++) {
+    camera.x = i;
+    move();
+    const exact = projectPlane(pose,camera,20);
+    assert.ok(Math.abs(box.drawn.x - (box.x*exact.scale + exact.x))*camera.k < .5);
+  }
+  assert.ok(writes > 1 && writes < 10, 'compare against the last projection, not the last event');
+  const before = writes;
+  camera.k = 1.0001;
+  move();
+  assert.equal(writes,before);
+  scene.project(pose,camera);
+  assert.equal(writes,before+1);
+  assert.deepEqual(box.plane, projectPlane(pose,camera,20));
+  move();
+  const next = graphPose(-.8,.5,size);
+  scene.project(next,camera,undefined,true);
+  assert.deepEqual(box.plane, projectPlane(next,camera,20));
+  scene.select(null,500);
+  scene.project(next,camera,580,true);
+  close(box.lift,13);
+  scene.project(next,camera,660,true);
+  close(box.lift,6);
+  scene.select('a');
+  scene.project(next,camera,undefined,true);
+  close(box.lift,20);
+});
+
+test('a small pan moves a high endpoint while reusing the low card and its other routes', () => {
+  const scene = new FloatingGraph();
+  const low = {x:120,y:50,item:{},elevation:2}, high = {x:120,y:350,item:{},elevation:20};
+  const lower = {x:120,y:190,item:{},elevation:2};
+  const entries = new Map([['a',low],['b',high],['c',lower]]);
+  const node = () => ({writes:0, setAttribute(name, value) { this[name] = value; this.writes++; }});
+  const cards = new Map([...entries.keys()].map(id => [id,node()]));
+  const ab = node(), ac = node();
+  const to = (end,path) => ({
+    from:low, to:end, origin:{x:0,y:0}, labels:[],
+    sections:[{points:[{x:120,y:50,t:0},{x:120,y:end.y,t:1}], paths:[path]}],
+  });
+  const pose = graphPose(.89,-.5,size);
+  scene.layout(entries,cards,[to(high,ab),to(lower,ac)]);
+  scene.project(pose,{x:0,y:0,k:1},0,true);
+  scene.project(pose,{x:48,y:0,k:1},16,true);
+  assert.equal(cards.get('a').writes,1);
+  assert.equal(cards.get('b').writes,2);
+  assert.equal(ac.writes,1);
+  assert.equal(ab.writes,2);
+  const ends = ab.d.match(/-?[\d.]+/g).map(Number);
+  assert.ok(Math.abs(ends[0]-low.drawn.x)<.001);
+  assert.ok(Math.abs(ends[2]-high.drawn.x)<.001);
+});
+
 test('emitted light follows the status strip, its footprint and the four selection corners', () => {
   const surface = [], ground = [];
   const glass = Object.assign(Object.create(Glass.prototype), {

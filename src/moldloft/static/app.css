@@ -837,9 +837,8 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
 #graph-surface {
   position: absolute;
   inset: 0;
+  /* Let the browser choose a raster scale as the gesture shrinks the graph. */
   transform-origin: 0 0;
-  /* Prepare one movable surface before the first drag, never one layer per node. */
-  will-change: transform;
 }
 
 #dag {

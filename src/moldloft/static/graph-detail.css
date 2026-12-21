@@ -43,6 +43,10 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-gla
 .graph-node:is(.selected, :focus-visible, .connect-source) .node-sights { display:block; }
 #dag[data-detail="map"] .node-sights { display:none; }
 
+/* Keep the round tips and let the frame clip the graph. Clipping each
+   rotated arrow separately stalls the first large zoom-out. */
+#dag marker { overflow:visible; }
+
 /* Switch detail only at the end of a gesture. Keep the geometry, tab order,
    hit regions and badge colors intact at every scale. */
 .node-index, .node-summary {

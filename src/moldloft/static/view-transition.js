@@ -6,7 +6,8 @@ export function viewPath(from, to, reduced = false) {
   return !from || from === to || reduced || from === 'all' || to === 'all' ? [to] : ['all', to];
 }
 
-// Express the old screen position in the new camera's coordinates.
+// 虚拟镜头信息 · 两个视角共用 camera.js 的离轴透视。将旧卡面投影通过目标
+// 相机的逆平移、逆缩放转到新图坐标。卡面和路径使用同一段缓动，光影在落点恢复。
 export function startPose(point, before, after) {
   return {
     x: (before.x + before.k * point.x - after.x) / after.k,
