@@ -44,11 +44,44 @@ uses the current system preference. Dragging and zooming remain available
 with motion disabled.
 
 The graph keeps the text, edges and hit regions on one fixed front plane.
-One oblique projection displaces the grid, registration marks and card backs.
-Each layout supplies a single silhouette for the entire deck of cards. The
-back plate shares the graph's pan and zoom transform. Only its depth offset
-changes on hover. The light stays fixed above the upper left of the graph.
-Perspective transitions hide the backing until the new cards have landed.
+The [oblique projection](src/moldloft/static/camera.js) assigns depth to
+the backs, emblem and grid. One mouse sample and one clock drive all three.
+The light stays above the upper left of the graph. Turning motion off keeps
+the static relief, grid scaling and all direct manipulation.
+
+### Reading graph height
+
+The [card layers](src/moldloft/static/relief.js) express what deserves a
+closer look. The highest applicable tier wins. A mark changes neither the
+underlying item nor its layout. Only `done` satisfies a dependency.
+
+| Height at 100% | Meaning |
+| --- | --- |
+| 20 px | Selected item |
+| 16 px | Local center, connection source, proposal change, review hint, stale or missing evidence, open question, contested material, active work or a high-priority unfinished ticket |
+| 11 px | Ready ticket or proposed material |
+| 6 px | Other unfinished work, reference material and collapsed groups |
+| 2 px | Done or closed work, resolved and retired material |
+
+Each tier combines the participating card outlines once per layout. A
+selection change replaces one shared outline. Group fills sit behind the
+layers, with borders and routes in front. Perspective transitions hide
+the backing until the new cards have landed. On a fitted map the floating
+labels keep a 6 px depth, rising to 10 px for the selected item.
+
+### Grid and emblem
+
+The [grid](src/moldloft/static/graph-grid.js) shares the graph origin and
+uses the same camera sample as the moving surface and zoom readout. Each doubling of zoom
+introduces new lines halfway between existing ones. Line opacity and
+registration marks cross-fade at each change of scale. The canvas covers
+the visible area and a 20 px margin. Pointer movement translates this raster.
+
+The three prisms in the [Moldloft emblem](src/moldloft/static/emblem.js)
+turn with the mouse on a separate 332 × 300 pixel canvas. Their pivot stays
+in the upper left of the viewport.
+Only the graph and its grid track pan and zoom. The emblem casts its shadow
+onto the grid and never intercepts a click.
 
 **交互音效** has a separate local switch. Audio starts on a gesture. The
 browser remembers the switch and level under `moldloft.sound.v1`. The

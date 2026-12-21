@@ -85,6 +85,10 @@ editable excerpt from the current scope. Copy it when you are ready.
 Nothing is sent automatically.
 
 **图谱** opens the dependency graph, and **表格** opens the item table.
+The selected card sits highest. Active work, open questions and items
+awaiting review stand above ordinary references. Zoom in to see the grid
+subdivide around the pointer.
+
 Existing graph and item links still open the workbench directly. Use the
 sliders menu for graph management, themes, **实时动效**, **交互音效** and
 anchor checks. After the first click or key press, move the pointer over a

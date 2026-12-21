@@ -10,9 +10,10 @@
   Narrow screens use drawers. Items open for reading with editing one
   action away. Parallax and animated perspective changes follow the OS
   reduced-motion setting by default. The workbench switch can override it
-  locally or return to following the system. The graph's grid, registration
-  marks and card backs now share a pointer-driven projection. Text and
-  interactive targets stay aligned.
+  locally or return to following the system.
+- Graph cards show five heights for attention, from settled work to the
+  current selection. The grid subdivides continuously as you zoom. The
+  Moldloft emblem turns with the pointer while text and hit areas stay aligned.
 - The index shows group completion and filtered section counts. The
   inspector links straight to subtasks, dependencies and incoming links.
 - **交互音效** adds local synthesized sounds for hover, selection, view
