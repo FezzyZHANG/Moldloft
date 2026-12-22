@@ -1,3 +1,4 @@
+import {graphDwellMs} from './camera.js';
 import {byId} from './ui.js';
 
 const key = 'moldloft.motion.v1';
@@ -63,9 +64,10 @@ export class Motion {
     const graph = active === 'graph';
     // Floating zoom and neighborhood controls are inside the same scene.
     const surface = graph ? this.canvas.stage : this.atlas.root;
-    const move = graph ? (x,y,t) => this.canvas.look(x,y,t) : (x,y) => this.atlas.paint(x,y);
+    const move = graph ? (...args) => this.canvas.look(...args) : (x,y) => this.atlas.paint(x,y);
     const mount = initial => {
-      const clock = this.follow(surface, move, initial);
+      const clock = this.follow(surface, move, initial, graph ? graphDwellMs : 0,
+        graph ? () => this.canvas.movement?.settled : undefined);
       if (graph) this.canvas.requestPose = clock.wake;
       this.detach = () => {
         if (graph) this.canvas.requestPose = null;

@@ -14,20 +14,18 @@
 @container (max-width: 480px) {
   #graph-emblem { width:116px; height:105px; top:6px; }
 }
-#graph-grid {
+#graph-grid, #graph-shadow, #graph-glass {
   inset:calc(-1 * var(--bleed));
   width:calc(100% + 2 * var(--bleed));
   height:calc(100% + 2 * var(--bleed));
+  transform-origin: 0 0;
+}
+#graph-grid {
   color:var(--ink2);
   background:
     linear-gradient(124deg, color-mix(in srgb,var(--info) 4%,transparent) 16%,transparent 16% 80%,
       color-mix(in srgb,var(--ink2) 3%,transparent) 80%),
     radial-gradient(ellipse at 16% 10%,color-mix(in srgb,var(--info) 6%,transparent),transparent 62%);
-}
-#graph-shadow, #graph-glass {
-  inset:0;
-  width:100%;
-  height:100%;
 }
 @media (prefers-color-scheme:light) {
   [data-theme="loft"] #graph-glass { --light-panel:1; }

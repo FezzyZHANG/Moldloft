@@ -6,6 +6,9 @@
  * 下限 0.025（适配到更小的全图时沿用该比例）。手势不加惯性或自动回正。
  * 关闭动效时仍保留直接操作。手势期间对共享表面应用相对变换，结束时提交给 SVG。
  */
+// Give a graph pointer time to settle before lighting and tracing neighbours.
+export const graphDwellMs = 65;
+
 export function viewport(w, h, top = 24, bottom = 24) {
   const padding = value => Number.isFinite(value) ? Math.max(0, value) : 24;
   top = padding(top);

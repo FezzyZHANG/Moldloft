@@ -46,9 +46,12 @@ with motion disabled.
 The graph uses a [finite-distance camera](src/moldloft/static/camera.js)
 with a frame parallel to the grid. Each card floats above the grid as a
 single face. Its title, controls and hit region move and scale with it.
-The same pointer sample drives the camera, the projected point light and
-the emblem. Turning motion off leaves a static view of the same materials
-and preserves pan, zoom and direct manipulation.
+After the graph pointer rests for 65 ms, the camera, point light and emblem
+ease toward its latest position. A press cancels the pending sample. During
+a wheel gesture, the viewpoint holds steady and resumes toward the latest
+position when the gesture ends. Pan, zoom, selection and keyboard focus
+respond immediately. Turning motion off
+leaves a static view of the same materials and preserves direct manipulation.
 
 ### Reading graph height
 
@@ -78,11 +81,11 @@ continues through the margin to its visible card. The stroke, arrow,
 secondary line and click path share the resulting geometry. The stored
 ELK layout remains unchanged.
 
-During pan and zoom, each height can reuse its projected geometry while
+During pan, zoom and pointer easing, each height can reuse its projected geometry while
 the remaining perspective correction stays below half a CSS pixel
 on both axes across the viewport. A change at either end updates the
-whole route. Changing the viewpoint, lifting a card or ending the gesture
-produces a fresh projection. The viewport clips all arrows together.
+whole route. The final frame settles on the exact projection. The viewport
+clips all arrows together.
 
 ### Glass, shadows and light
 
@@ -95,8 +98,10 @@ when the pointer is far away. They have no idle animation.
 
 Ambient occlusion stays under each card. The cast shadow moves away
 from the pointer along the light ray to the grid. Both soften with
-height. Shadow textures and glows are reused. The surfaces that draw
-the light and shadows cannot take focus or pointer input.
+height. Shadow textures and glows are reused. During pan and zoom, unchanged
+card planes can carry their light and shadow layers with them. A 32 px
+margin keeps the viewport covered until the next paint. The light and
+shadow layers cannot take focus or pointer input.
 
 ### Grid and emblem
 
@@ -336,9 +341,9 @@ During proposal preview or ticket connection, dependency clicks select the
 blocked ticket and note-link clicks select the source note. A bundled edge
 navigates to its first underlying relation. A folded engineering path opens the inference.
 Hovering a connected card highlights
-adjacent edges and dims other edges to opacity 0.23. At map scale the outline
+adjacent edges and dims other edges to opacity 0.23. At every scale the outline
 responds immediately. The caption and route emphasis wait 65 ms to avoid
-flashing across tiny cards during a sweep. Keyboard focus and clicks remain
+flashing across cards during a sweep. Keyboard focus and clicks remain
 immediate. Isolated cards leave the rest of the graph at full contrast. Outside
 `mouse` input mode the selected card keeps that highlight while nothing is hovered.
 

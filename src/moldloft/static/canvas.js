@@ -1,5 +1,5 @@
 import {computeLayout} from './compact-layered.js';
-import {CameraMotion, detailAt, fitCamera, graphPose, mapLabels, projectPoint, viewport} from './camera.js';
+import {CameraMotion, detailAt, fitCamera, graphDwellMs, graphPose, mapLabels, projectPoint, viewport} from './camera.js';
 import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
 import {button, byId, element, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
@@ -168,9 +168,10 @@ export class Canvas {
     this.bind();
   }
 
-  look(u, v, time) {
+  look(u, v, time, following = false) {
     this.u = u;
     this.v = v;
+    this.following = following;
     if (!this.size || this.motion) return;
     // On a camera-only tick keep the pose object so unchanged elevation
     // planes and their incident routes can reuse the previous projection.
@@ -187,7 +188,9 @@ export class Canvas {
 
   project(time) {
     if (!this.pose || this.motion) return;
-    const lifting = this.floating.project(this.pose, this.camera, time, !!this.movement.base);
+    const moving = !!this.movement.base;
+    const lifting = this.floating.project(this.pose, this.camera, time, moving || this.following);
+    if (moving && !this.following && !this.floating.changed && this.glass.move(this.camera)) return lifting;
     this.glass.paint(this.pose, this.camera, this.positions, this.selected);
     this.placePins();
     return lifting;
@@ -274,6 +277,7 @@ export class Canvas {
       this.motion?.finish();
       if (!this.size) return;
       this.peek.hidden = true;
+      if (!this.wheelOrigin) this.highlight(this.pinned());
       const rect = this.wheelOrigin ??= this.frame.getBoundingClientRect();
       this.movement.begin(this.camera);
       clearTimeout(this.wheelTimer);
@@ -979,14 +983,13 @@ export class Canvas {
     const hovering = event => !this.movement.base && (this.inputMode === 'mouse' || event.pointerType !== 'touch');
     card.addEventListener('pointerenter', event => {
       if (!hovering(event) || event.buttons) return;
-      if (this.svg.dataset.detail !== 'map') return preview();
-      // A sweep crosses tiny map cards in one or two frames. Keep the immediate
-      // outline, but only dim other routes and open the caption if we linger.
+      // Keep the immediate hover outline. Dim other routes and open the
+      // caption only when the pointer lingers, at every zoom level.
       clearTimeout(dwell);
       dwell = setTimeout(() => {
-        if (!document.hidden && !this.movement.base && !this.motion && this.svg.dataset.detail === 'map' &&
+        if (!document.hidden && !this.movement.base && !this.motion &&
             this.cards.get(node.id) === card && card.matches(':hover')) preview();
-      }, 65);
+      }, graphDwellMs);
     });
     card.addEventListener('pointerleave', event => {
       if (hovering(event)) leave();

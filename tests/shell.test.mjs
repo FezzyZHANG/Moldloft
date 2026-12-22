@@ -168,7 +168,7 @@ test('finite perspective magnifies lifted faces and tends to parallel projection
 });
 
 test('the scene coalesces input, handles first-load races and releases all pending work', async t => {
-  const globals = ['document','window','requestAnimationFrame','cancelAnimationFrame','ResizeObserver'];
+  const globals = ['document','window','requestAnimationFrame','cancelAnimationFrame','ResizeObserver','setTimeout','clearTimeout'];
   const original = globals.map(name => globalThis[name]);
   t.after(() => globals.forEach((key,i) => {
     if (original[i] === undefined) delete globalThis[key];
@@ -217,6 +217,9 @@ test('the scene coalesces input, handles first-load races and releases all pendi
   assert.equal(frames.size,0);
   assert.deepEqual(poses.at(-1),[0,0]);
 
+  const pending = new Map();
+  globalThis.setTimeout = fn => { pending.set(++id,fn); return id; };
+  globalThis.clearTimeout = key => pending.delete(key);
   const motion = Object.assign(Object.create(Motion.prototype), {
     checkbox:{checked:true}, canvas:{stage:surface, look:(x,y) => poses.push([x,y])},
   });
@@ -226,6 +229,10 @@ test('the scene coalesces input, handles first-load races and releases all pendi
   motion.show('graph');
   aim(0);
   await new Promise(setImmediate);
+  assert.equal(frames.size,0);
+  assert.equal(pending.size,1);
+  pending.get(id)();
+  pending.clear();
   assert.equal(frames.size,1);
   const first = frames.get(id);
   frames.delete(id);
@@ -235,8 +242,9 @@ test('the scene coalesces input, handles first-load races and releases all pendi
   assert.equal(frames.size,0);
   motion.show('graph');
   aim(200);
-  assert.equal(frames.size,1, 'a warm enable must not miss the first event');
+  assert.equal(pending.size,1, 'a warm enable must not miss the first event');
   motion.show(null);
+  assert.equal(pending.size,0);
   assert.equal(frames.size,0);
   assert.equal(observing,false);
   assert.deepEqual(poses.at(-1),[0,0]);

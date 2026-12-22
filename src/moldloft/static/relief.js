@@ -36,7 +36,7 @@ function canReuse(a, b, pose, {x, y, k}) {
 
 // 虚拟镜头信息 · 复用 camera.js 的有限距离透视。卡片、文字及原生命中区
 // 共用一个变换。卡面 z=k×高度。连线使用同一帧的两端投影，地面与分组框共面。
-// 手势中单层透视修正小于 0.5 CSS px 时复用该层投影，换视点、升降或松手时立刻重算。
+// 手势和指针缓动期间，单层透视修正小于 0.5 CSS px 时复用该层投影，结束时精确重算。
 export class FloatingGraph {
   layout(positions, cards, edges, selected, containers) {
     this.positions = positions;
@@ -57,13 +57,13 @@ export class FloatingGraph {
 
   project(pose, camera, time, moving = false) {
     if (!this.positions) return;
-    const prior = moving && this.gesture?.pose === pose ? this.gesture.planes : null;
+    const prior = moving ? this.gesture : null;
     const t = time == null || this.liftStart == null ? 1 :
       Math.min(1, Math.max(0, (time - this.liftStart) / 160));
     if (t === 1) this.liftStart = null;
     const ease = t*t*(3 - 2*t);
     const planes = new Map();
-    this.gesture = moving && t === 1 ? {pose, planes} : null;
+    this.gesture = moving ? planes : null;
     const planeAt = height => {
       if (!planes.has(height)) {
         const last = prior?.get(height);
@@ -73,18 +73,21 @@ export class FloatingGraph {
       return planes.get(height);
     };
     const base = planeAt(0);
-    if (base !== prior?.get(0)) this.containers?.setAttribute('transform', transform(base.x, base.y, 1));
+    this.changed = base !== prior?.get(0);
+    if (this.changed) this.containers?.setAttribute('transform', transform(base.x, base.y, 1));
     for (const [id, p] of this.positions) {
       const target = id === this.selected && p.item ? focus : p.elevation;
       p.lift = t === 1 ? target : p.initial + (target - p.initial)*ease;
       const plane = planeAt(p.lift);
       p.changed = plane !== p.plane;
       if (!p.changed) continue;
+      this.changed = true;
       p.plane = plane;
       const tx = plane.x + p.x*plane.scale, ty = plane.y + p.y*plane.scale;
       p.drawn = {x:tx, y:ty, k:plane.scale};
       this.cards.get(id).setAttribute('transform', transform(tx, ty, plane.scale));
     }
+    if (!this.changed) return t !== 1;
     for (const edge of this.edges) {
       const {origin, from, to, sections, labels} = edge;
       if (!from.changed && !to.changed) continue;
