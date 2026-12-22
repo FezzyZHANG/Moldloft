@@ -24,8 +24,9 @@ The parent HTTP middleware and MCP transport share one unified Host allowlist
 that always includes `localhost:*`, `127.0.0.1:*` and `[::1]:*` (plus an explicit
 non-wildcard `--host` bind). Unapproved hosts receive HTTP `421` across REST,
 workbench and MCP routes, and non-safe HTTP writes also enforce same-origin and
-`Sec-Fetch-Site` checks. See the [user guide](README.md) for workspace settings
-and a stdio client example.
+`Sec-Fetch-Site` checks. See the user guide for
+[workspace settings](docs/v2-guide.md#locate-the-workspace-and-repositories)
+and a [stdio client example](docs/v2-guide.md#connect-an-mcp-client).
 
 ## Tools
 
@@ -71,7 +72,7 @@ proposal receipt has just the three keys listed below.
   has `anchor_id`, `target_type`, `target_id`, `repo`, `kind`, `status`,
   `head_sha`, `pinned_sha`, `current_range`, `diff`, `working_dirty`, `message`
   and `suggested_pin`. The optional `drift` in `get_item` is the same list for
-  one item. For the five statuses, see the [Git workflow](README.md#verify-a-claim-against-git).
+  one item. For the five statuses, see the [Git workflow](docs/v2-guide.md#verify-a-claim-against-git).
 
 ## Reading large receipts
 
