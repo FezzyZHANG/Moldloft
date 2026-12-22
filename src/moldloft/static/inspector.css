@@ -227,7 +227,31 @@ button.text-link.related-item {
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.reviewed-challenge { display: grid; gap: 4px; }
+.reviewed-challenge { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.judge-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+.reviewed-challenge .judge-link { grid-area: 1 / 2 / span 2; align-self: center; }
+#relationship-dialog { width: min(520px, calc(100vw - 24px)); }
+#relationship-context, .relationship-end {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+#relationship-context strong { color: var(--info); font-size: 13px; }
+#relationship-context .dirty { font-size: 12px; }
+.relationship-end { min-width: 0; background: var(--panel2); padding: 10px; }
+.relationship-end button { font-weight: 600; }
+.relationship-end summary { font-size: 12px; color: var(--ink2); }
+#relationship-context pre { max-height: 22dvh; font: inherit; }
+#relationship-dialog [data-clear] { margin-right: auto; }
 .review-hints .muted { color: var(--attn); }
 .link-editor, .input-editor { display: grid; gap: 6px; }
 .link-editor { padding-top: 10px; grid-template-columns: 1fr auto; }
@@ -323,4 +347,5 @@ button.text-link.related-item {
   .inspector-heading button, .inspector-heading .badge { margin-left: auto; }
   .editor-fields .field-grid { grid-template-columns: 1fr; }
   .relation-row { gap: 6px; }
+  .judge-link .judgment-icon { display: none; }
 }

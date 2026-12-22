@@ -12,11 +12,12 @@ from threading import Event, Lock
 from uuid import uuid4
 
 from .config import resolve_db_path
-from .db import connect, delete_fts_item, init_db, sync_fts_item, utc_now, write_tx
+from .db import connect, delete_fts_item, enable_relationship_reviews, init_db, sync_fts_item, utc_now, write_tx
 from .errors import DomainError
 from .git_truth import GitTruth
 from .reducer import (ANCHOR_FIELDS, CONFIRMED, EDGE_KEY, LINK_KEY, NOTE_AUDIT, NOTE_DEFAULTS, NOTE_ID_RE,
-                      TICKET_DEFAULTS, enrich, graph_changes, reduce_graph)
+                      TICKET_DEFAULTS, enrich, graph_changes, reduce_graph, relationship_endpoints)
+from .relationships import encode_review, relationship_key
 
 # New graph IDs appear in workbench URLs and archive folder names.
 GRAPH_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
@@ -51,6 +52,9 @@ def _snapshot(conn, graph_id):
         if row["target_type"] == "ticket":
             row["target_id"] = int(row["target_id"])
     for row in graph["edges"] + graph["note_links"]:
+        review = row.pop("review_json", None)
+        if review is not None:
+            row["review"] = json.loads(review)
         if row["seen_text"] is None:  # Set only while a dependent has a rewrite to look at.
             del row["seen_text"]
     return graph
@@ -120,16 +124,27 @@ def _check_revision(graph, revision):
         raise DomainError("Graph revision conflict", 409, current=graph["revision"])
 
 
+def _review_removal_conflict(graph):
+    return DomainError("Removing a reviewed relationship requires the graph revision you inspected",
+                       409, current=graph["revision"])
+
+
 def _sync_relations(conn, table, keys, old, new):
     def identities(rows):
-        return {tuple(row[k] for k in keys): row.get("seen_text") for row in rows}
+        return {tuple(row[k] for k in keys): row for row in rows}
     before, after = identities(old), identities(new)
+    retained = before.keys() & after.keys()
     where = " AND ".join(f"{k}=?" for k in keys)
     params = ",".join("?" for _ in keys)
     conn.executemany(f"DELETE FROM {table} WHERE {where}", before.keys() - after.keys())
     conn.executemany(f"INSERT INTO {table} ({','.join(keys)}) VALUES ({params})", after.keys() - before.keys())
     conn.executemany(f"UPDATE {table} SET seen_text=? WHERE {where}",
-                     [(seen, *key) for key, seen in after.items() if key in before and before[key] != seen])
+                     [(after[key].get("seen_text"), *key) for key in retained
+                      if before[key].get("seen_text") != after[key].get("seen_text")])
+    # A batch can remove and recreate a link with the same key.
+    reset = [key for key in retained if "review" in before[key] and "review" not in after[key]]
+    if reset:
+        conn.executemany(f"UPDATE {table} SET review_json=NULL WHERE {where}", reset)
     return before.keys() ^ after.keys()
 
 
@@ -351,12 +366,14 @@ class Store:
             conn.execute("DELETE FROM search_fts WHERE graph_id=?", (graph_id,))
             conn.execute("DELETE FROM graphs WHERE id=?", (graph_id,))
 
-    def move_ticket(self, ticket_id, target_graph_id):
+    def move_ticket(self, ticket_id, target_graph_id, *, revision=None):
         kind, ticket_id = _target(ticket_id)
         if kind != "ticket":
             raise DomainError("Expected a ticket")
         with self._write() as conn:
             source = _one(conn, "SELECT graph_id FROM tickets WHERE id=?", ticket_id)["graph_id"]
+            if revision is not None:
+                _check_revision(_graph(conn, source), revision)
             _graph(conn, target_graph_id)
             if source == target_graph_id:
                 raise DomainError("Ticket already belongs to this graph")
@@ -374,8 +391,10 @@ class Store:
             now = utc_now()
             notes = set()
             for key in moved:
-                notes.update(r[0] for r in conn.execute(
-                    "SELECT source_note_id FROM note_links WHERE target_type='ticket' AND target_id=?", (str(key),)))
+                incoming = _rows(conn, "SELECT * FROM note_links WHERE target_type='ticket' AND target_id=?", str(key))
+                if revision is None and any(row.get("review_json") for row in incoming):
+                    raise _review_removal_conflict(_graph(conn, source))
+                notes.update(row["source_note_id"] for row in incoming)
                 conn.execute("DELETE FROM note_links WHERE target_type='ticket' AND target_id=?", (str(key),))
                 conn.execute("UPDATE anchors SET graph_id=? WHERE target_type='ticket' AND target_id=?",
                              (target_graph_id, str(key)))
@@ -396,6 +415,7 @@ class Store:
         with self._read() as conn:
             graph = _snapshot(conn, graph_id)
             if include_pending:
+                graph["schema_version"] = conn.execute("PRAGMA user_version").fetchone()[0]
                 graph["pending_proposals"] = conn.execute(
                     "SELECT count(*) FROM proposals WHERE graph_id=? AND status='pending'", (graph_id,)).fetchone()[0]
             return enrich(graph)
@@ -409,17 +429,20 @@ class Store:
         items = _item_index(graph)
         if (kind, key) not in items:
             raise DomainError("Item not found in graph", 404)
-        relations = [(("ticket", t["parent_id"]), "contains", ("ticket", t["id"]))
+        relations = [(("ticket", t["parent_id"]), "contains", ("ticket", t["id"]), None)
                      for t in graph["tickets"] if t["parent_id"] is not None]
-        relations.extend((("ticket", e["blocker_id"]), "blocks", ("ticket", e["blocked_id"])) for e in graph["edges"])
-        relations.extend((("note", l["source_note_id"]), l["relation"], (l["target_type"], l["target_id"]))
-                         for l in graph["note_links"])
+        for row in graph["edges"] + graph["note_links"]:
+            a, b = relationship_endpoints(row)
+            relations.append((a, row.get("relation", "blocks"), b, row.get("review")))
         neighbors = []
-        for a, relation, b in relations:
+        for a, relation, b, review in relations:
             if (kind, key) in (a, b):
                 other = b if a == (kind, key) else a
-                neighbors.append(dict(target_type=other[0], target_id=other[1], title=items[other]["title"],
-                                      relation=relation, direction="out" if other == b else "in"))
+                neighbor = dict(target_type=other[0], target_id=other[1], title=items[other]["title"],
+                                relation=relation, direction="out" if other == b else "in")
+                if review:
+                    neighbor["review"] = review
+                neighbors.append(neighbor)
         return dict(graph_id=graph_id, revision=graph["revision"], item=items[kind, key], neighbors=neighbors,
                     anchors=[a for a in graph["anchors"] if (a["target_type"], a["target_id"]) == (kind, key)])
 
@@ -476,6 +499,32 @@ class Store:
             reduced["changes"] = graph_changes(before, reduced["preview"])
         return reduced
 
+    def review_relationship(self, link, *, revision, state, rationale, graph_id="default"):
+        """Record a human judgment against the exact graph the reviewer saw."""
+        keys = relationship_key(link)
+        table = "ticket_edges" if keys == EDGE_KEY else "note_links"
+        where = " AND ".join(f"{k}=?" for k in keys)
+        identity = tuple(link[k] for k in keys)
+        with self._write() as conn:
+            _check_revision(_graph(conn, graph_id), revision)
+            source, target = (_one(conn, f"SELECT version FROM {kind}s WHERE graph_id=? AND id=?", graph_id, key)
+                              for kind, key in relationship_endpoints(link))
+            current = _one(conn, f"SELECT * FROM {table} WHERE {where}", *identity)
+            now = utc_now()
+            if state is None:
+                if rationale != "":
+                    raise DomainError("Clearing a review requires an empty rationale")
+                if current.get("review_json") is None:
+                    return dict(graph_id=graph_id, revision=revision)
+                value = None
+            else:
+                value = encode_review(dict(state=state, rationale=rationale, reviewed_at=now,
+                                           source_version=source["version"], target_version=target["version"]))
+                enable_relationship_reviews(conn)
+            conn.execute(f"UPDATE {table} SET review_json=? WHERE {where}", (value, *identity))
+            _bump(conn, graph_id, now)
+        return dict(graph_id=graph_id, revision=revision + 1)
+
     def mutate(self, operations, *, graph_id="default", revision=None, versions=None):
         with self._write() as conn:
             before = _snapshot(conn, graph_id)
@@ -485,6 +534,8 @@ class Store:
                 _check_versions(before, versions)
             reduced = self._preview(conn, before, operations, applying=True)
             if revision is None:
+                if any("review" in change["fields"] for change in reduced["changes"]):
+                    raise _review_removal_conflict(before)
                 if _reviews_inputs(before, reduced["operations"]):
                     raise DomainError("Reviewing inputs requires the graph revision you inspected", 409,
                                       current=before["revision"])

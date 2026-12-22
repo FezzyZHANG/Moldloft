@@ -25,6 +25,7 @@ TICKET_DEFAULTS = dict(title="", description="", tech_notes="", status="open", p
                        group_name="", parent_id=None)
 NOTE_DEFAULTS = dict(title="", kind="note", state="active", summary="", body="", in_graph=True)
 NOTE_AUDIT = ("adopted_body_hash", "confirmed_basis")
+SUMMARY_LIMIT = 1000
 ANCHOR_FIELDS = ("repo", "kind", "ref", "path", "start_line", "end_line", "symbol", "claim")
 EDGE_KEY = ("blocker_id", "blocked_id")
 LINK_KEY = ("source_note_id", "relation", "target_type", "target_id")
@@ -74,7 +75,7 @@ def _choice(value, choices, name):
 
 def _validate_text(fields):
     for key, limit in (("title", 200), ("group_name", 80), ("description", 20000),
-                       ("tech_notes", 20000), ("summary", 1000), ("body", 20000)):
+                       ("tech_notes", 20000), ("summary", SUMMARY_LIMIT), ("body", 20000)):
         if key in fields:
             value = fields[key]
             if not isinstance(value, str) or len(value) > limit or (key == "title" and not value.strip()):
@@ -130,6 +131,16 @@ def enrich(graph: dict) -> dict:
     notes = {row["id"]: row for row in graph["notes"]}
     outgoing, blockers, support = defaultdict(list), defaultdict(list), defaultdict(list)
     premises, reviews, rewrites = defaultdict(set), defaultdict(set), defaultdict(set)
+    # A link judgment annotates that use only. It never enters basis or propagation.
+    def version(endpoint):
+        kind, key = endpoint
+        return (tickets if kind == "ticket" else notes)[key].get("version")
+
+    for row in graph["edges"] + graph["note_links"]:
+        if "review" in row:
+            source, target = relationship_endpoints(row)
+            review = row["review"]
+            review["stale"] = (version(source), version(target)) != (review["source_version"], review["target_version"])
     for edge in graph["edges"]:
         a, b = (edge[k] for k in EDGE_KEY)
         if edge.get("seen_text"):
@@ -197,15 +208,28 @@ def enrich(graph: dict) -> dict:
     return graph
 
 
+def relationship_endpoints(row):
+    if "blocker_id" in row:
+        return ("ticket", row["blocker_id"]), ("ticket", row["blocked_id"])
+    return ("note", row["source_note_id"]), (row["target_type"], row["target_id"])
+
+
 def graph_changes(before, after):
     changes = []
     for table, keys, fields in (("tickets", ("id",), TICKET_DEFAULTS),
-                               ("edges", EDGE_KEY, (*EDGE_KEY, "seen_text")),
+                               ("edges", EDGE_KEY, (*EDGE_KEY, "seen_text", "review")),
                                ("notes", ("id",), (*NOTE_DEFAULTS, *NOTE_AUDIT)),
-                               ("note_links", LINK_KEY, (*LINK_KEY, "seen_text")),
+                               ("note_links", LINK_KEY, (*LINK_KEY, "seen_text", "review")),
                                ("anchors", ("id",), ("target_type", "target_id", *ANCHOR_FIELDS, "pinned_sha"))):
         def index(graph):
-            return {tuple(row[k] for k in keys): {k: row.get(k) for k in fields} for row in graph[table]}
+            result = {}
+            for row in graph[table]:
+                values = {k: row.get(k) for k in fields}
+                if values.get("review"):
+                    # Pin checks can recompute a diff from an enriched preview.
+                    values["review"] = {k: v for k, v in values["review"].items() if k != "stale"}
+                result[tuple(row[k] for k in keys)] = values
+            return result
         old, new = index(before), index(after)
         for key in sorted(old.keys() | new.keys(), key=lambda ks: tuple(map(_order, ks))):
             a, b = old.get(key, {}), new.get(key, {})
@@ -241,6 +265,8 @@ class _Graph:
         # Relations whose dependent has yet to look at a rewrite, with a digest of the text it last saw.
         self.unseen = {tuple(r[k] for k in keys): r["seen_text"] for table, keys in
                        (("edges", EDGE_KEY), ("note_links", LINK_KEY)) for r in graph[table] if r.get("seen_text")}
+        self.judgments = {tuple(r[k] for k in keys): r["review"] for table, keys in
+                          (("edges", EDGE_KEY), ("note_links", LINK_KEY)) for r in graph[table] if "review" in r}
         self.known = self.edges | self.links
         self.texts = {(kind, r["id"]): _text(kind, r) for kind in ("ticket", "note") for r in graph[kind + "s"]}
 
@@ -311,6 +337,7 @@ class _Graph:
                 if item in self.links or (target == "note" and key == target_id):
                     raise DomainError("Duplicate or self note link")
                 self.links.add(item)
+            self.judgments = {k: v for k, v in self.judgments.items() if k[0] != key or k in self.links}
 
     def delete(self, kind, op):
         name = kind + "_id"
@@ -328,6 +355,7 @@ class _Graph:
             self.disputed.discard(key)
             self.legacy_premises = {p for p in self.legacy_premises if key not in (p[0], p[3])}
         self.links = {l for l in self.links if l[2:] != (kind, key) and not (kind == "note" and l[0] == key)}
+        self.judgments = {k: v for k, v in self.judgments.items() if k in self.links or k in self.edges}
         self.anchors = {k: a for k, a in self.anchors.items() if (a["target_type"], a["target_id"]) != (kind, key)}
 
     def anchor(self, op, index):
@@ -407,8 +435,15 @@ class _Graph:
             self.target(row["target_type"], row["target_id"])
         def rows(items, keys):
             ordered = sorted(items, key=lambda item: tuple(map(_order, item)))
-            return [dict(zip(keys, item)) | ({"seen_text": self.unseen[item]} if item in self.unseen else {})
-                    for item in ordered]
+            result = []
+            for item in ordered:
+                row = dict(zip(keys, item))
+                if item in self.unseen:
+                    row["seen_text"] = self.unseen[item]
+                if item in self.judgments:
+                    row["review"] = self.judgments[item]
+                result.append(row)
+            return result
         return dict(tickets=list(self.tickets.values()), notes=list(self.notes.values()),
                     edges=rows(self.edges, EDGE_KEY), note_links=rows(self.links, LINK_KEY),
                     anchors=list(self.anchors.values()))
@@ -440,6 +475,7 @@ def reduce_graph(before: dict, operations: list[dict], *, reviewed_at="") -> dic
                 if edge not in graph.edges:
                     raise DomainError("Unknown dependency", 404)
                 graph.edges.remove(edge)
+                graph.judgments.pop(edge, None)
         elif action in ("basis_accept", "challenge_ack"):
             graph.reviews.append((action, _id(op["note_id"], "note"), _id(op["source_note_id"], "note")))
         elif action == "upstream_ack":

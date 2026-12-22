@@ -1,6 +1,7 @@
 import {matchesItem} from './layout.js';
+import {judgmentLabel} from './relationship.js';
 import {readTarget, targetName} from './store.js';
-import {byId, element} from './ui.js';
+import {byId, element, relationLabels} from './ui.js';
 
 export class Palette {
   constructor(store, actions) {
@@ -8,6 +9,8 @@ export class Palette {
     this.actions = actions;
     this.dialog = byId('command-palette');
     this.query = byId('palette-query');
+    this.placeholder = this.query.placeholder;
+    this.check = byId('check-relationships');
     this.list = byId('palette-results');
     this.status = byId('palette-status');
     this.request = 0;
@@ -29,8 +32,30 @@ export class Palette {
     });
   }
 
-  open() {
+  updateRelationships(layout) {
+    const links = new Set();
+    if (layout && !this.store.preview && !this.store.view.connect) {
+      for (const {data} of layout.edges) for (const row of data.edges) {
+        if (row.review && (row.review.stale || row.review.state !== 'accepted')) links.add(row);
+      }
+    }
+    this.check.hidden = !links.size;
+    this.check.textContent = links.size + ' 条关系待核对';
+    this.check.onclick = () => this.open(links);
+    if (this.dialog.open && this.links) {
+      if (!links.size) this.dialog.close();
+      else {
+        this.links = links;
+        this.search();
+      }
+    }
+  }
+
+  open(links = null) {
     if (this.dialog.open) return;
+    this.links = links;
+    this.query.placeholder = links ? '搜索待核对的关系' : this.placeholder;
+    this.query.setAttribute('aria-label', this.query.placeholder);
     this.query.value = '';
     this.dialog.showModal();
     this.query.focus();
@@ -78,7 +103,21 @@ export class Palette {
     const request = ++this.request;
     const query = this.query.value.trim();
     const graph = this.store.graph;
-    const commands = this.commands().filter(row => `${row.title} ${row.detail}`.toLowerCase().includes(query.toLowerCase()));
+    const matches = row => `${row.title} ${row.detail}`.toLowerCase().includes(query.toLowerCase());
+    if (this.links) {
+      const titles = new Map([...graph.tickets, ...graph.notes].map(row => [row.id, row.title]));
+      const rows = [...this.links].map(row => {
+        const from = row.source_note_id ?? row.blocker_id, to = row.target_id ?? row.blocked_id;
+        const relation = row.relation ?? 'requires';
+        return {key: JSON.stringify([from, relation, to]), title: titles.get(from) + ' → ' + titles.get(to),
+          detail: relationLabels[relation] + ' · ' + judgmentLabel(row.review),
+          action: () => this.actions.reviewRelationship(row)};
+      });
+      this.status.textContent = '';
+      this.render(rows.filter(matches), this.rows?.[this.index]?.key);
+      return;
+    }
+    const commands = this.commands().filter(matches);
     const local = graph && query ? [
       ...graph.tickets.filter(row => matchesItem(row, query)).map(row => this.item('ticket', row.id, row.title)),
       ...graph.notes.filter(row => matchesItem(row, query)).map(row => this.item('note', row.id, row.title)),

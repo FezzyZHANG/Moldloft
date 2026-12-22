@@ -37,12 +37,12 @@ class GraphCreate(GraphName):
     id: str | None = None
 
 
-class Move(Payload):
-    target_graph_id: str
-
-
 class Revision(Payload):
     revision: int | None = None
+
+
+class Move(Revision):
+    target_graph_id: str
 
 
 class TicketCreate(Revision):
@@ -66,6 +66,13 @@ class NotePatch(Revision):
 class Mutation(Revision):
     operations: list[dict]
     versions: dict[str, int] | None = None
+
+
+class RelationshipReview(Payload):
+    revision: int
+    link: dict
+    state: str | None
+    rationale: str
 
 
 class Reanchor(Payload):
@@ -221,7 +228,7 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None,
 
     @app.post("/api/tickets/{ticket_id}/move")
     def move(ticket_id: int, body: Move):
-        return state.store.move_ticket(ticket_id, body.target_graph_id)
+        return state.store.move_ticket(ticket_id, **body.model_dump())
 
     @app.get("/api/graphs/{graph_id}")
     def snapshot(graph_id: str):
@@ -260,12 +267,16 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None,
     def patch_ticket(graph_id: str, ticket_id: int, body: TicketPatch):
         return state.store.patch_ticket(ticket_id, graph_id=graph_id, **body.model_dump())
 
-    @app.delete("/api/graphs/{graph_id}/tickets/{ticket_id}")
-    def delete_ticket(graph_id: str, ticket_id: int, revision: int | None = None, body: Revision | None = None):
+    def delete_revision(revision, body):
         if body and body.revision is not None:
             if revision is not None and revision != body.revision:
                 raise DomainError("Conflicting delete revisions")
-            revision = body.revision
+            return body.revision
+        return revision
+
+    @app.delete("/api/graphs/{graph_id}/tickets/{ticket_id}")
+    def delete_ticket(graph_id: str, ticket_id: int, revision: int | None = None, body: Revision | None = None):
+        revision = delete_revision(revision, body)
         return state.store.mutate([dict(op="ticket_delete", ticket_id=ticket_id)], graph_id=graph_id, revision=revision)
 
     @app.post("/api/graphs/{graph_id}/notes")
@@ -277,12 +288,17 @@ def create_app(db_path=None, *, repos=None, allowed_hosts=None, mirror_dir=None,
         return state.store.patch_note(note_id, graph_id=graph_id, **body.model_dump())
 
     @app.delete("/api/graphs/{graph_id}/notes/{note_id}")
-    def delete_note(graph_id: str, note_id: str):
-        return state.store.mutate([dict(op="note_delete", note_id=note_id)], graph_id=graph_id)
+    def delete_note(graph_id: str, note_id: str, revision: int | None = None, body: Revision | None = None):
+        revision = delete_revision(revision, body)
+        return state.store.mutate([dict(op="note_delete", note_id=note_id)], graph_id=graph_id, revision=revision)
 
     @app.post("/api/graphs/{graph_id}/mutate")
     def mutate(graph_id: str, body: Mutation):
         return state.store.mutate(graph_id=graph_id, **body.model_dump())
+
+    @app.post("/api/graphs/{graph_id}/relationship-review")
+    def review_relationship(graph_id: str, body: RelationshipReview):
+        return state.store.review_relationship(graph_id=graph_id, **body.model_dump())
 
     @app.get("/api/git/repos")
     def repos_list():

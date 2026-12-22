@@ -1,5 +1,5 @@
 import {projectPlane} from './camera.js';
-import {routePath, routePoint} from './connectors.js';
+import {reviewPose, routePath, routePoint} from './connectors.js';
 
 // Elevation is a reading aid derived from already visible facts. A closed
 // ticket stays low without satisfying any dependency. Explicit review cues
@@ -93,7 +93,12 @@ export class FloatingGraph {
         const d = routePath(points, a, b, origin);
         for (const path of paths) path.setAttribute('d', d);
       }
-      for (const {node, center} of labels) {
+      for (const {node, center, anchor} of labels) {
+        if (anchor) {
+          const {x,y,k} = reviewPose(anchor, a, b, origin, camera.k);
+          node.setAttribute('transform', transform(x,y,k));
+          continue;
+        }
         const p = routePoint(center, a, b, origin);
         node.setAttribute('x',p.x);
         node.setAttribute('y',p.y);

@@ -16,15 +16,17 @@ import tempfile
 import yaml
 
 from .archive_lock import publication_lock
-from .db import connect, init_db, rebuild_fts, write_tx
+from .db import connect, enable_relationship_reviews, init_db, rebuild_fts, write_tx
 from .errors import DomainError
 from .git_truth import anchor_spec
 from .reducer import (ANCHOR_FIELDS, EDGE_KEY, LINK_KEY, NOTE_AUDIT, NOTE_ID_RE, NOTE_KINDS, NOTE_RELATIONS,
-                      TICKET_PRIORITIES, TICKET_STATUSES, _Graph, _OP_KEYS, _validate_text)
+                      TICKET_PRIORITIES, TICKET_STATUSES, _Graph, _OP_KEYS, _validate_text, relationship_endpoints)
+from .relationships import encode_review
 from .store import Store, _insert, _rows, _snapshot
 
-# Version 2 adds claims, inferences and the basis of a confirmation. Version 1 still imports.
-FORMAT_VERSION = 2
+# Keep v2 bytes for workspaces without relationship reviews. Version 1 still imports.
+BASE_FORMAT = 2
+FORMAT_VERSION = 3
 _IDENTITY = ("id", "graph_id", "version")
 _DATES = ("created_at", "updated_at")
 _TICKET = (*_IDENTITY, "title", "status", "priority", "group_name", "parent_id")
@@ -87,7 +89,8 @@ def _manifest(raw: bytes):
     if type(version) is not int or not 1 <= version <= FORMAT_VERSION:
         raise DomainError(f"Unsupported workspace format {version}")
     minimum = manifest.get("min_writer_version", 1)
-    if type(minimum) is not int or not 1 <= minimum <= FORMAT_VERSION:
+    if (type(minimum) is not int or not 1 <= minimum <= FORMAT_VERSION or
+            (version > BASE_FORMAT) != (minimum > BASE_FORMAT)):
         raise DomainError(f"Unsupported minimum writer version {minimum}")
     return manifest
 
@@ -126,12 +129,12 @@ def parse_ticket_md(text: str) -> tuple[dict, dict]:
     return meta, fields
 
 
-def _links(links):
+def _links(links, *, reviews=False):
     if not isinstance(links, list):
         raise DomainError("Expected links list")
     result = []
     for link in links:
-        _keys(link, LINK_KEY[1:], ("seen_text",))
+        _keys(link, LINK_KEY[1:], ("seen_text", "review") if reviews else ("seen_text",))
         kind, key = link["target_type"], link["target_id"]
         if kind == "ticket":
             if isinstance(key, str) and re.fullmatch(r"[0-9]{1,19}", key):
@@ -148,7 +151,10 @@ def _links(links):
 
 def _note_document(note, links, audit=()):
     meta = _select(note, (*_NOTE, *audit))
-    meta["links"] = [_select(link, [k for k in (*LINK_KEY[1:], "seen_text") if k in link]) for link in links]
+    keys = (*LINK_KEY[1:], "seen_text")
+    if audit:
+        keys += ("review",)
+    meta["links"] = [_select(link, [k for k in keys if k in link]) for link in links]
     return _document(meta, _escape(note["body"]))
 
 
@@ -156,10 +162,10 @@ def render_note_md(note: dict, links: list[dict]) -> str:
     return _note_document(note, links)
 
 
-def parse_note_md(text: str) -> tuple[dict, dict]:
+def parse_note_md(text: str, *, reviews=False) -> tuple[dict, dict]:
     meta, body = _split(text)
     _keys(meta, (*_NOTE, "links"), (*_DATES, *NOTE_AUDIT))
-    fields = dict(_select(meta, _NOTE[3:]), links=_links(meta["links"]), body=_unescape(body))
+    fields = dict(_select(meta, _NOTE[3:]), links=_links(meta["links"], reviews=reviews), body=_unescape(body))
     _validate_text(fields)
     if not isinstance(fields["kind"], str) or fields["state"] not in NOTE_KINDS.get(fields["kind"], ()):
         raise DomainError("Invalid note kind or state")
@@ -204,7 +210,7 @@ def edit_in_editor(store: Store, target: str, *, editor=None, graph_id=None) -> 
                 revision = loaded["revision"] if delta.keys() & {"group_name", "parent_id"} else None
                 result = store.patch_ticket(item["id"], delta, revision=revision, **base)
             else:
-                revision = loaded["revision"] if "state" in delta else None
+                revision = loaded["revision"] if delta.keys() & {"state", "links"} else None
                 result = store.patch_note(item["id"], delta, revision=revision, **base)
             response = dict(changed=True, result=result)
     except DomainError as exc:
@@ -276,7 +282,7 @@ def _only_writer_marker(manifest, changes, removed):
         return False
     old = _manifest(manifest.read_bytes())
     return ("min_writer_version" not in old and
-            dict(old, min_writer_version=FORMAT_VERSION) == _manifest(changes[manifest]))
+            dict(old, min_writer_version=BASE_FORMAT) == _manifest(changes[manifest]))
 
 
 def _record_digest(result, root, path, content):
@@ -382,10 +388,13 @@ def _publish(root, folders, files, *, live=None, checkpoint=None):
 
 def _workspace_files(conn, root, graphs):
     files = {}
+    version = BASE_FORMAT
     sequences = dict(conn.execute("SELECT name, seq FROM sqlite_sequence ORDER BY name"))
     folders = _graph_dirs(root, graphs)
     for key, folder in folders.items():
         snap = _snapshot(conn, key)
+        if any("review" in row for table in ("note_links", "edges") for row in snap[table]):
+            version = FORMAT_VERSION
         links = defaultdict(list)
         for link in snap["note_links"]:
             links[link["source_note_id"]].append(link)
@@ -394,15 +403,17 @@ def _workspace_files(conn, root, graphs):
         for note in snap["notes"]:
             files[folder / "notes" / (note["id"] + ".md")] = _note_document(
                 note, links[note["id"]], (*_DATES, *NOTE_AUDIT))
-        files[folder / "edges.yaml"] = _yaml([[e[k] for k in (*EDGE_KEY, "seen_text") if k in e]
-                                              for e in snap["edges"]])
+        # Keep the positional v2 form for unreviewed edges, including an optional rewrite digest.
+        edges = [e if "review" in e else [e[k] for k in (*EDGE_KEY, "seen_text") if k in e]
+                 for e in snap["edges"]]
+        files[folder / "edges.yaml"] = _yaml(edges)
         files[folder / "anchors.yaml"] = _yaml(snap["anchors"])
         files[folder / "proposals.yaml"] = _yaml(_rows(
             conn, "SELECT rowid, * FROM proposals WHERE graph_id=? ORDER BY id", key))
     # v1 mirror writers check the set of keys but ignore format_version.
     # This field makes them fail before replacing or pruning any files.
-    files[root / "manifest.yaml"] = _yaml(dict(format_version=FORMAT_VERSION,
-                                               min_writer_version=FORMAT_VERSION,
+    files[root / "manifest.yaml"] = _yaml(dict(format_version=version,
+                                               min_writer_version=version,
                                                graphs=graphs, sequences=sequences))
     return folders, files
 
@@ -490,7 +501,7 @@ def _archived_document(path, graph_id, table, version):
         _integer(meta["id"], 1)
         filename = f"{meta['id']:04d}.md"
     else:
-        meta, fields = parse_note_md(text)
+        meta, fields = parse_note_md(text, reviews=version > BASE_FORMAT)
         if not isinstance(meta["id"], str) or not NOTE_ID_RE.fullmatch(meta["id"]):
             raise DomainError("Invalid note ID")
         filename = meta["id"] + ".md"
@@ -521,6 +532,32 @@ def _archived_document(path, graph_id, table, version):
     _integer(meta["version"], 1)
     _text_fields(meta, _DATES)
     return _select(meta, (*_IDENTITY, *audit)) | fields, links
+
+
+def _archived_edge(edge, version):
+    if version > BASE_FORMAT and isinstance(edge, dict):
+        _keys(edge, (*EDGE_KEY, "review"), ("seen_text",))
+        row = edge.copy()
+    elif isinstance(edge, list) and len(edge) in (2, 3):
+        row = dict(zip((*EDGE_KEY, "seen_text"), edge))
+    else:
+        raise DomainError("Invalid ticket dependency record")
+    for key in EDGE_KEY:
+        _integer(row[key], 1)
+    _text_fields(row, row.keys() & {"seen_text"})
+    return row
+
+
+def _prepare_reviews(snap, graph):
+    for row in snap["edges"] + snap["note_links"]:
+        if "review" not in row:
+            continue
+        review = row.pop("review")
+        row["review_json"] = encode_review(review)
+        source, target = relationship_endpoints(row)
+        if (review["source_version"] > graph.target(*source)["version"] or
+                review["target_version"] > graph.target(*target)["version"]):
+            raise DomainError("Relationship review refers to a future version")
 
 
 def _validate_anchor(row, graph_id):
@@ -591,7 +628,7 @@ def _read_workspace(root):
         if not graph["name"].strip():
             raise DomainError("Graph name is required")
         tables["graphs"].append(graph)
-        snap = dict(tickets=[], notes=[], note_links=[], edges=[], anchors=records(folder, "anchors"))
+        snap = dict(tickets=[], notes=[], note_links=[], anchors=records(folder, "anchors"))
         for table in ("tickets", "notes"):
             directory = _safe(root, folder / table)
             if not directory.is_dir():
@@ -600,20 +637,15 @@ def _read_workspace(root):
                 row, links = _archived_document(_safe(root, path), key, table, manifest["format_version"])
                 snap[table].append(row)
                 snap["note_links"].extend(links)
-        for edge in records(folder, "edges"):
-            if not isinstance(edge, list) or len(edge) not in (2, 3):
-                raise DomainError("Expected a pair of ticket IDs")
-            for value in edge[:2]:
-                _integer(value, 1)
-            row = dict(zip((*EDGE_KEY, "seen_text"), edge))
-            _text_fields(row, row.keys() & {"seen_text"})
-            snap["edges"].append(row)
+        snap["edges"] = [_archived_edge(edge, manifest["format_version"]) for edge in records(folder, "edges")]
         for row in snap["anchors"]:
             _validate_anchor(row, key)
         # The reducer checks both DAGs, same-graph targets, relation kinds and inherited groups.
-        checked = _Graph(snap).finish()
+        model = _Graph(snap)
+        checked = model.finish()
         if checked["tickets"] != snap["tickets"]:
             raise DomainError("Invalid inherited ticket group")
+        _prepare_reviews(snap, model)
         for table, rows in snap.items():
             tables["ticket_edges" if table == "edges" else table].extend(rows)
         for row in records(folder, "proposals"):
@@ -638,6 +670,8 @@ def import_workspace(db_path: Path | str, in_dir: Path | str, *, replace: bool =
                 EXISTS(SELECT 1 FROM tickets) OR EXISTS(SELECT 1 FROM notes) OR EXISTS(SELECT 1 FROM proposals)""").fetchone()[0]
             if occupied and not replace:
                 raise DomainError("Target database is not empty; pass replace=True to overwrite", 409)
+            if any("review_json" in row for table in ("ticket_edges", "note_links") for row in tables[table]):
+                enable_relationship_reviews(conn)
             conn.execute("PRAGMA defer_foreign_keys=ON")
             # Local checkpoints and retired IDs belong to the replaced workspace.
             conn.execute("DELETE FROM mirror_checkpoints")

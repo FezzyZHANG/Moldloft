@@ -219,6 +219,10 @@
               <label><input type="checkbox" value="tested_by" checked><i class="tested_by"></i>验证</label>
               <label><input type="checkbox" value="relates" checked><i class="relates"></i>关联</label>
             </div>
+            <h2>关系判断</h2>
+            <div id="judgment-key">
+              <span><i aria-hidden="true"></i>默认认可</span>
+            </div>
           </div>
         </details>
         <button id="toggle-right" title="显示 / 隐藏详情 (Alt+])" aria-label="切换详情" aria-pressed="true">
@@ -273,7 +277,10 @@
         </div>
       </div>
       <div id="list-view" hidden></div>
-      <footer id="graph-stats" class="graph-stats" role="status"></footer>
+      <footer id="graph-stats" class="graph-stats" role="status">
+        <span id="graph-counts"></span>
+        <button type="button" id="check-relationships" class="text-link" hidden></button>
+      </footer>
     </section>
     <div class="splitter" id="split-right" role="separator" aria-orientation="vertical" tabindex="0"
       aria-label="拖拽调整右侧检查器宽度（双击重置）" aria-valuemin="260" aria-valuemax="680" aria-valuenow="360" title="拖拽调整右侧检查器宽度（双击重置）"></div>
@@ -360,10 +367,28 @@
   <dialog id="move-dialog" aria-labelledby="move-dialog-title">
     <form>
       <h2 id="move-dialog-title">移动工单</h2>
-      <p class="muted">子工单会一起移动。跨图谱的依赖会阻止移动。</p>
+      <p class="muted">子工单会一起移动。跨图谱的依赖会阻止移动。指向这些工单的笔记链接及其判断和理由会被删除。</p>
       <label class="field"><span>目标图谱</span><select name="target_graph_id" required autofocus></select></label>
       <p class="form-error" role="alert"></p>
       <div class="toolbar dialog-actions"><button type="button" data-close>取消</button><button type="submit" class="accent">移动</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="relationship-dialog" aria-labelledby="relationship-title" aria-describedby="relationship-help">
+    <form>
+      <h2 id="relationship-title">关系判断</h2>
+      <p id="relationship-help" class="muted">关系默认认可。保存只记录你对这条关系的判断，不会纳入依据、确认反证或改变工单依赖。</p>
+      <div id="relationship-context" tabindex="-1"></div>
+      <label class="field"><span>你的判断</span><select name="state" required autofocus></select></label>
+      <label class="field"><span>理由（可选，最多 1,000 字符）</span><textarea name="rationale" rows="3"></textarea></label>
+      <p class="muted" data-upgrade>首次保存会将此库升级到 schema 4，旧版将无法打开。请先停用旧版写入端并备份数据库和镜像。</p>
+      <p class="form-error" role="alert"></p>
+      <div class="toolbar dialog-actions">
+        <button type="button" class="danger" data-clear hidden>恢复默认认可</button>
+        <button type="button" data-close>取消</button>
+        <button type="button" data-recheck hidden>核对新版本</button>
+        <button type="submit" class="accent">保存判断</button>
+      </div>
     </form>
   </dialog>
 
