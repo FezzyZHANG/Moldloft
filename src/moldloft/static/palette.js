@@ -80,6 +80,7 @@ export class Palette {
       ...(store.preview ? [] : [
         ['all', '全量视图', 'All', () => actions.perspective('all')],
         ['knowledge', '知识视图', 'Knowledge', () => actions.perspective('knowledge')],
+        ['product', '产品视图', 'Product', () => actions.perspective('product')],
         ['engineering', '工程视图', 'Engineering', () => actions.perspective('engineering')],
       ]),
       ['verify', '校验 Ground Truth', 'Verify Ground Truth', actions.verify],

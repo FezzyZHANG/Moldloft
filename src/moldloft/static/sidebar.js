@@ -1,4 +1,4 @@
-import {filterItems, foldedInferenceIds, groupKey, groupValue} from './layout.js';
+import {filterItems, foldedInferenceIds, groupKey, groupValue, notesOnly} from './layout.js';
 import {addNoteLink} from './knowledge.js';
 import {api, graphPath, targetName} from './store.js';
 import {bindForm, button, byId, element, kindNames, noteKinds, options, priorities, showDialog, stateNames, statuses} from './ui.js';
@@ -7,10 +7,17 @@ const empty = text => element('p', {className: 'empty', text});
 const statusText = new Map(statuses);
 const priorityText = new Map(priorities);
 
+function productOrder(note) {
+  if (note.kind === 'decision' || (note.kind === 'question' && note.state === 'open')) return 0;
+  return note.kind === 'note' ? 1 : 2;
+}
+
 // Keep the source notes searchable even when the canvas draws their arguments as paths.
 export function indexItems(graph, view) {
   const items = filterItems(graph, view);
-  if (view.perspective === 'knowledge' && !view.search?.trim()) {
+  if (view.perspective === 'product') {
+    items.notes.sort((a, b) => productOrder(a) - productOrder(b));
+  } else if (view.perspective === 'knowledge' && !view.search?.trim()) {
     const folded = foldedInferenceIds(graph, view);
     items.notes = items.notes.filter(note => !folded.has(note.id));
   }
@@ -257,9 +264,10 @@ export class Sidebar {
     if (this.search.value !== view.search) this.search.value = view.search;
     this.status.value = view.status;
     this.group.value = view.group;
-    const knowledge = view.perspective === 'knowledge';
-    this.status.closest('.nav-filters').hidden = knowledge;
-    byId('ticket-section').hidden = knowledge;
+    const onlyNotes = notesOnly(view.perspective);
+    this.status.closest('.nav-filters').hidden = onlyNotes;
+    byId('ticket-section').hidden = onlyNotes;
+    byId('note-section').hidden = view.perspective === 'engineering' && view.engineeringScope === 'tickets';
     byId('reference-section').hidden = view.perspective === 'engineering';
 
     const {matching, included: shown, notes} = indexItems(graph, view);

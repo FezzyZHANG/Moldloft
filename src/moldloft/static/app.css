@@ -733,7 +733,9 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
 }
 
 .perspectives {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
 }
 
 #view-scope {

@@ -180,7 +180,7 @@ test('research projections route short cards, parent links and drift badges in t
     link('n-i', 'supports', 'note', 'n-c'), link('n-c', 'tested_by', 'ticket', 3)]);
   const drift = new Map([[1, {target_type: 'note', target_id: 'n-c', status: 'missing'}]]);
   for (const perspective of ['knowledge', 'all', 'engineering']) {
-    const projection = project(input, new Set(), {perspective, drift});
+    const projection = project(input, new Set(), {perspective, engineeringScope:'work', drift});
     const output = await compute(projection);
     verifyGeometry(output);
     assert.equal(output.edges.length, projection.edges.length);

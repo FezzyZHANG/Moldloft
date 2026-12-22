@@ -98,21 +98,23 @@ Sound and motion have independent switches in this browser.
 The inbox holds pending proposals. **新建** creates a ticket, note, claim
 or inference.
 
-## Try the three views
+## Try the four views
 
 Run `moldloft demo --research` and open <http://127.0.0.1:8791>. The station
 study uses synthetic results and a temporary database. It needs no checkout
 mapping. Stopping the demo discards edits. The original `moldloft demo`
 still demonstrates Git verification.
 
-1. Open **图谱** and select **校正也能改善新站的预测**. Switch between **全量** (all),
-   **知识** (knowledge) and **工程** (engineering). The graph and table share
-   the same data. The inspector keeps your selection across views.
-2. **知识** shows the evidence, assumption and inference behind the claim.
-   **工程** shows tickets with the premises, decisions and other notes
-   relevant to execution. Click the dashed
-   **经论证** connection to inspect the intervening inference.
-3. Select **已有站点的预测得到改善**. Expand **待纳入依据** to read the later
+1. Open **图谱** and select **校正也能改善新站的预测** in **全量** (all).
+   The graph and table share the same data. The inspector keeps your
+   selection as you switch views.
+2. **产品** (product) brings together decisions, open questions and their
+   directly linked notes. Find **校正能迁移到新站吗？** beside the claim.
+   **工程** (engineering) starts with **仅工单** (tickets only). Choose
+   **执行相关** to inspect the dashed **经论证** connection or **全部关联**
+   for all notes linked to tickets.
+3. In **知识** (knowledge), select **已有站点的预测得到改善**.
+   Expand **待纳入依据** to read the later
    station-by-station calculation. Choose **纳入依据** to include it in future
    checks. Its dashed link becomes a double line.
 4. Select **校正也能改善新站的预测**. Expand **反证待评估** and choose
@@ -124,11 +126,9 @@ still demonstrates Git verification.
 5. In the claim inspector, **新建验证工单** creates a test that can run even if
    the claim is in doubt. **添加支持论证** opens a new supporting argument.
 
-For a larger graph, use **命题与论证** to trace supporting evidence or
-**决策与出处** to find related source notes. In **工程**, switch from
-**执行相关** to **全部关联** for background notes or **仅工单** for the
-dependency graph alone. The range and local neighborhood are included in
-the URL, so you can return to the same selection and depth.
+Choose **命题** in **知识** to trace claims, arguments and their inputs.
+Choose **全部知识** to restore all note kinds. The URL keeps the current
+view, range and local neighborhood.
 
 ## Plan and explore
 

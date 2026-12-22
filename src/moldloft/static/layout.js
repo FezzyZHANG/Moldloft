@@ -7,11 +7,17 @@ export const noteKey = id => `n:${id}`;
 export const itemKey = (type, id) => type === 'ticket' ? ticketKey(id) : noteKey(id);
 export const edgeTypes = ['requires', 'assumes', 'supports', 'challenges', 'tested_by', 'relates'];
 export const viaLabels = {via: '经论证', via_challenges: '经论证反驳'};
-export const perspectives = ['all', 'knowledge', 'engineering'];
+export const perspectives = ['all', 'knowledge', 'product', 'engineering'];
+export const notesOnly = perspective => perspective === 'knowledge' || perspective === 'product';
 export const scopes = {
-  knowledge: [['all', '全部知识'], ['arguments', '命题与论证'], ['decisions', '决策与出处'], ['open', '未解问题']],
-  engineering: [['work', '执行相关'], ['linked', '全部关联'], ['tickets', '仅工单']],
+  knowledge: [['all', '全部知识'], ['arguments', '命题']],
+  engineering: [['tickets', '仅工单'], ['work', '执行相关'], ['linked', '全部关联']],
 };
+
+export function readPerspective(view, scope) {
+  if (view === 'knowledge' && (scope === 'decisions' || scope === 'open')) return 'product';
+  return perspectives.includes(view) ? view : 'all';
+}
 
 export function readScope(perspective, value) {
   const choices = scopes[perspective];
@@ -51,8 +57,7 @@ function relations(graph) {
 // lose a reference, or make one premise appear sufficient on its own.
 function knowledgeArguments(graph, filter) {
   const paths = new Map();
-  if (filter.perspective !== 'knowledge' || graph._proposal || filter.preview ||
-      !['all', 'arguments'].includes(filter.knowledgeScope ?? 'all')) return paths;
+  if (filter.perspective !== 'knowledge' || graph._proposal || filter.preview) return paths;
   const notes = new Map();
   for (const note of graph.notes || []) {
     if (note.in_graph === false || note._proposal) continue;
@@ -89,7 +94,7 @@ export function foldedInferenceIds(graph, filter) {
 // persisted shortcut asserting that an input directly proves a claim.
 function viewRelations(graph, filter, types, folded) {
   const rows = relations(graph).filter(([, , type]) => !types || types.has(type));
-  if (filter.perspective === 'knowledge') {
+  if (notesOnly(filter.perspective)) {
     // A pinned ticket or folded argument keeps its real neighbors even
     // when its card disappears. All other centers traverse the visible paths.
     const hiddenCenter = filter.focus?.startsWith('t:') || folded.has(filter.focus?.slice(2));
@@ -112,7 +117,7 @@ function viewRelations(graph, filter, types, folded) {
     }
     return visible;
   }
-  if (filter.perspective !== 'engineering' || filter.showNotes === false) return rows;
+  if (filter.perspective !== 'engineering' || readScope('engineering', filter.engineeringScope) === 'tickets') return rows;
   const attached = new Set((graph.note_links || []).filter(l => l.target_type === 'ticket').map(l => l.source_note_id));
   const hidden = new Set((graph.notes || []).filter(n => n.in_graph !== false && n.kind === 'inference' &&
     !concluded.has(n.state) && !attached.has(n.id)).map(n => n.id));
@@ -206,30 +211,29 @@ export function groupValue(name) {
 }
 
 // Keep the source records intact. The lens narrows which notes we draw or list.
-function knowledgeIds(graph, scope) {
-  if (!scope || scope === 'all') return null;
+function scopedNoteIds(graph, filter) {
+  const product = filter.perspective === 'product';
+  if (!product && filter.knowledgeScope !== 'arguments') return null;
   const seeds = new Set((graph.notes || []).filter(n => n.in_graph !== false && (
-    scope === 'arguments' ? n.kind === 'claim' || n.kind === 'inference' :
-    scope === 'decisions' ? n.kind === 'decision' :
-    n.kind === 'question' && n.state === 'open')).map(n => n.id));
+    product ? n.kind === 'decision' || (n.kind === 'question' && n.state === 'open') :
+      n.kind === 'claim' || n.kind === 'inference')).map(n => n.id));
   const ids = new Set(seeds);
   for (const link of graph.note_links || []) {
     const {source_note_id: source, relation, target_id: target} = link;
     if (link.target_type !== 'note') continue;
-    if (scope === 'arguments') {
-      if (seeds.has(target) && ['assumes', 'supports', 'challenges'].includes(relation)) ids.add(source);
-    } else {
+    if (product) {
       // One hop only: a reference to a source does not pull in its entire neighborhood.
       if (seeds.has(source)) ids.add(target);
       if (seeds.has(target)) ids.add(source);
-    }
+    } else if (seeds.has(target) && ['assumes', 'supports', 'challenges'].includes(relation)) ids.add(source);
   }
   return ids;
 }
 
 function engineeringIds(graph, filter, included, scoped, rows) {
-  if (filter.engineeringScope === 'tickets') return new Set();
-  const linked = filter.engineeringScope === 'linked';
+  const scope = readScope('engineering', filter.engineeringScope);
+  if (scope === 'tickets') return new Set();
+  const linked = scope === 'linked';
   const byId = new Map((graph.notes || []).map(n => [n.id, n]));
   const attached = new Map();
   const ids = new Set();
@@ -244,7 +248,7 @@ function engineeringIds(graph, filter, included, scoped, rows) {
   // Preserve the two real endpoints of a folded engineering argument. A
   // generic ticket reference alone never makes the whole notebook visible.
   if (!linked) {
-    for (const [from, to, type] of rows ?? viewRelations(graph, {...filter, showNotes: true}, filter.types)) {
+    for (const [from, to, type] of rows ?? viewRelations(graph, filter, filter.types)) {
       if (!viaLabels[type]) continue;
       for (const key of [from, to]) if (attached.has(key)) ids.add(attached.get(key));
     }
@@ -253,10 +257,10 @@ function engineeringIds(graph, filter, included, scoped, rows) {
 }
 
 export function filterItems(graph, filter, local = null, rows = null) {
-  const knowledge = filter.perspective === 'knowledge';
+  const onlyNotes = notesOnly(filter.perspective);
   const engineering = filter.perspective === 'engineering';
   const byId = new Map(graph.tickets.map(row => [row.id, row]));
-  const matching = knowledge ? [] : graph.tickets.filter(row => (!local || local.has(ticketKey(row.id))) &&
+  const matching = onlyNotes ? [] : graph.tickets.filter(row => (!local || local.has(ticketKey(row.id))) &&
     matchesStatus(row, filter.status) && (!filter.group || groupValue(row.group_name) === filter.group) &&
     matchesItem(row, filter.search));
   const included = new Set();
@@ -267,13 +271,13 @@ export function filterItems(graph, filter, local = null, rows = null) {
       parent = byId.get(parent.parent_id);
     }
   }
-  const scoped = !knowledge && !filter.local && !local && (filter.status || filter.group);
-  const linked = knowledge ? knowledgeIds(graph, filter.knowledgeScope) :
+  const scoped = !onlyNotes && !filter.local && !local && (filter.status || filter.group);
+  const linked = onlyNotes ? scopedNoteIds(graph, filter) :
     engineering ? engineeringIds(graph, filter, included, scoped, rows) : scoped ? new Set((graph.note_links || [])
       .filter(link => link.target_type === 'ticket' && included.has(link.target_id))
       .map(link => link.source_note_id)) : null;
   const context = new Set();
-  if (knowledge && filter.search) {
+  if (filter.perspective === 'knowledge' && filter.search) {
     for (const [from, to, , row] of rows || []) {
       if (row.inference && matchesItem(row.inference, filter.search)) context.add(from).add(to);
     }
@@ -281,7 +285,7 @@ export function filterItems(graph, filter, local = null, rows = null) {
   const notes = (graph.notes || []).filter(note =>
     (!engineering || note.in_graph !== false) && (context.has(noteKey(note.id)) || matchesItem(note, filter.search)) &&
     (!local || local.has(noteKey(note.id))) && (!linked || linked.has(note.id) ||
-      (!knowledge && !engineering && note.in_graph === false)));
+      (!onlyNotes && !engineering && note.in_graph === false)));
   return {matching, included, notes};
 }
 
@@ -289,7 +293,8 @@ export function project(graph, collapsed = new Set(), filter = {}) {
   // Use one orientation for all projections of a research graph, even if
   // its inferences are folded in the engineering view.
   const research = (graph.notes || []).some(n => n.in_graph !== false && ['claim', 'inference'].includes(n.kind));
-  const showNotes = filter.perspective === 'knowledge' || filter.showNotes !== false;
+  const showNotes = filter.perspective === 'engineering' ? readScope('engineering', filter.engineeringScope) !== 'tickets' :
+    notesOnly(filter.perspective) || filter.showNotes !== false;
   const types = showNotes ? filter.types : new Set(filter.types && !filter.types.has('requires') ? [] : ['requires']);
   const folded = knowledgeArguments(graph, filter);
   const rows = viewRelations(graph, filter, types, folded);

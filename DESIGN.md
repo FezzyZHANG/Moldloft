@@ -127,7 +127,7 @@ Typing, background updates and draft autosaves have no notification sound.
 
 ## Perspectives
 
-The three buttons above the canvas change the projection of the current graph
+The four buttons above the canvas change the projection of the current graph
 and its table. A URL without a `view` parameter starts at **全量**. The browser
 keeps the graph ID and item ID when switching, even if the destination omits the
 item. In that case the inspector remains open and the canvas offers a return
@@ -139,14 +139,15 @@ different perspective.
 | View | URL | Visible items |
 | --- | --- | --- |
 | 全量 | default | Tickets, containment, dependencies, notes and note links, with the existing filters. |
-| 知识 | `?view=knowledge` | On-graph notes and their links. Ticket status, group and the show-notes toggle are set aside. |
-| 工程 | `?view=engineering` | Tickets and notes directly relevant to execution. A claim's verification tickets have a separate edge style. |
+| 知识 | `?view=knowledge` | All note kinds (**全部知识**) or claims and their arguments (**命题**, `scope=arguments`). |
+| 产品 | `?view=product` | Decisions, open questions and their immediate note neighbors in either direction. |
+| 工程 | `?view=engineering` | Tickets and dependencies by default (**仅工单**), with optional notes. |
 
-The range selector applies to both canvas and table. **知识** starts with
-all note kinds. **命题与论证** (`scope=arguments`) follows the formal inputs of
-claims and inferences. **决策与出处** (`scope=decisions`) and **未解问题**
-(`scope=open`) include their immediate note neighbors. Such a reference
-retains its original relation and never implies support.
+The range selector applies to both canvas and table. **知识** and **产品**
+set aside tickets, status and group filters, and the show-notes toggle.
+Older knowledge URLs with `scope=decisions` or `scope=open` open **产品**.
+The Product index and table list decisions and open questions first, then
+general notes, then other sources. Links retain their original meaning.
 
 In **知识**, a complete argument can appear as paths from its inputs to
 its conclusion. Paths sharing an inference count as one argument. Open a
@@ -155,10 +156,11 @@ the inference title for its source note and Git anchors. The index and
 table omit folded notes until searched. Direct links still open the
 original notes, and **全量** keeps their cards.
 
-**工程** starts with ticket links other than `relates`, plus linked accepted
-decisions, open questions and both endpoints of folded arguments.
+In **工程**, **执行相关** (`scope=work`) shows ticket links other than
+`relates`, plus linked accepted decisions, open questions and both endpoints
+of folded arguments. Verification links use a distinct line style.
 **全部关联** (`scope=linked`) includes all directly attached graph notes.
-**仅工单** (`scope=tickets`) hides notes for this perspective. The full
+**仅工单** (`scope=tickets`) restores the default. The full
 graph's show-notes preference is independent. If the selected graph note is
 outside the engineering range, choose **查看关联工单** to see its direct
 neighbors. The jump temporarily clears search, status, group and edge filters
@@ -191,12 +193,12 @@ this view. Click either or press Enter to inspect the underlying inference.
 Rejected and superseded inferences are not folded into a path. The projection
 never writes these shortcuts back into the graph.
 
-Knowledge and engineering transitions pass through the full layout. The
+Switching between knowledge, product and engineering passes through the full layout. The
 intermediate scene never changes the URL, selection or filters. Cards travel
 by stable item ID between fitted cameras. The old routes disappear and
 the incoming paths follow the moving faces as they fade in. The canvas
 caches up to eight layouts in memory and reads fresh item metadata on every
-paint. A direct transition lasts 200 ms. A knowledge/engineering switch
+paint. A direct transition lasts 200 ms. A transition through the full layout
 uses two 150 ms legs, with the target layout requested alongside the full
 layout. With workbench motion off, the canvas skips the intermediate scene
 and animations.
@@ -259,7 +261,7 @@ subsequent starts are 12 units apart, and a dash is drawn while
 evidence and general notes `--info`, and decisions `--struct`.
 Claims use a structure accent, inferences an attention accent and dashed
 outline. Graphs containing either kind on the canvas use a compact top-down
-layout for all three views. Their item faces measure 202 × 66 units plus
+layout for all four views. Their item faces measure 202 × 66 units plus
 21 units per visible badge row. Local diagrams and the argument range use
 248 × 83 faces with a third title line. Support arrowheads use a fixed
 15-unit marker so the double stroke remains visible between adjacent cards.

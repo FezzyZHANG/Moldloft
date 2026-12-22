@@ -8,7 +8,7 @@ import {reviewAnchor, routeGeometry} from './connectors.js';
 import {GraphGrid} from './graph-grid.js';
 import {Emblem} from './emblem.js';
 import {Glass} from './glass.js';
-import {ticketKey, viaLabels} from './layout.js';
+import {perspectives, ticketKey, viaLabels} from './layout.js';
 import {judgmentIcon, judgmentLabel} from './relationship.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
@@ -579,7 +579,7 @@ export class Canvas {
   }
 
   prepareViews(request) {
-    const views = ['all', 'engineering', 'knowledge'].filter(view => view !== request.perspective);
+    const views = perspectives.filter(view => view !== request.perspective);
     const prepare = async () => {
       if (this.drawn !== request || this.working || document.hidden) return;
       if (this.movement.base) {
