@@ -46,12 +46,10 @@ with motion disabled.
 The graph uses a [finite-distance camera](src/moldloft/static/camera.js)
 with a frame parallel to the grid. Each card floats above the grid as a
 single face. Its title, controls and hit region move and scale with it.
-After the graph pointer rests for 65 ms, the camera, point light and emblem
-ease toward its latest position. A press cancels the pending sample. During
-a wheel gesture, the viewpoint holds steady and resumes toward the latest
-position when the gesture ends. Pan, zoom, selection and keyboard focus
-respond immediately. Turning motion off
-leaves a static view of the same materials and preserves direct manipulation.
+The point light follows the latest mouse position on the next frame, including
+during pan and zoom. The viewpoint eases toward the pointer independently.
+Turning motion off leaves a static view of the same materials and preserves
+direct manipulation.
 
 ### Reading graph height
 
@@ -98,8 +96,9 @@ when the pointer is far away. They have no idle animation.
 
 Ambient occlusion stays under each card. The cast shadow moves away
 from the pointer along the light ray to the grid. Both soften with
-height. Shadow textures and glows are reused. During pan and zoom, unchanged
-card planes can carry their light and shadow layers with them. A 32 px
+height. Shadow textures and glows are reused. Unchanged card planes can
+reuse their lighting only while the projected light stays within half a
+CSS pixel of the same pointer position on both axes. A 32 px
 margin keeps the viewport covered until the next paint. The light and
 shadow layers cannot take focus or pointer input.
 
@@ -306,8 +305,10 @@ Each rendered edge receives a `userSpaceOnUse` SVG linear gradient from its
 source node's accent tone (ticket state or note kind) to its target node's
 accent tone. Filled arrowheads and open markers share the line's gradient through
 SVG `context-stroke`. Browsers without context paint use the target accent for the
-marker. Hover turns the line and marker to `--attn`. Removed edges keep `--danger`
-on hover.
+marker. Rest a mouse or pen on one edge for 65 ms to emphasize its line,
+marker, argument label and judgment icon. The line and marker use `--attn`.
+Removed edges keep `--danger`. Crossing an edge leaves its appearance unchanged.
+Clicks, taps and keyboard activation take effect immediately.
 Markers use a 10 × 10 viewBox and reference point (9, 5). Most markers
 measure 7 × 7 stroke widths. Support arrows use 15 × 15 graph units
 so the two rails can change width independently of the arrowhead.
@@ -340,11 +341,10 @@ latest endpoints and saved judgment alongside the draft for a separate save.
 During proposal preview or ticket connection, dependency clicks select the
 blocked ticket and note-link clicks select the source note. A bundled edge
 navigates to its first underlying relation. A folded engineering path opens the inference.
-Hovering a connected card highlights
-adjacent edges and dims other edges to opacity 0.23. At every scale the outline
-responds immediately. The caption and route emphasis wait 65 ms to avoid
-flashing across cards during a sweep. Keyboard focus and clicks remain
-immediate. Isolated cards leave the rest of the graph at full contrast. Outside
+Hovering a connected card highlights adjacent edges and dims other edges to
+opacity 0.23. The outline responds immediately. Only at map scale do the
+caption and route emphasis wait 65 ms to avoid flashing across tiny cards.
+Isolated cards leave the rest of the graph at full contrast. Outside
 `mouse` input mode the selected card keeps that highlight while nothing is hovered.
 
 Drag empty canvas to pan, scroll to zoom about the pointer, or double-click

@@ -1,4 +1,3 @@
-import {graphDwellMs} from './camera.js';
 import {byId} from './ui.js';
 
 const key = 'moldloft.motion.v1';
@@ -66,8 +65,7 @@ export class Motion {
     const surface = graph ? this.canvas.stage : this.atlas.root;
     const move = graph ? (...args) => this.canvas.look(...args) : (x,y) => this.atlas.paint(x,y);
     const mount = initial => {
-      const clock = this.follow(surface, move, initial, graph ? graphDwellMs : 0,
-        graph ? () => this.canvas.movement?.settled : undefined);
+      const clock = this.follow(surface, move, initial, graph);
       if (graph) this.canvas.requestPose = clock.wake;
       this.detach = () => {
         if (graph) this.canvas.requestPose = null;

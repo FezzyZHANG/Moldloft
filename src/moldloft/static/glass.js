@@ -78,10 +78,12 @@ export class Glass {
 
   // The light pass can be newer than the SVG base. Keep its full viewport
   // covered even when a map moves far enough to exhaust the extra margin.
-  move(camera) {
-    if (!this.camera) return false;
+  move(camera, pose) {
+    if (!this.camera || pose !== this.pose) return false;
     const {x,y,scale} = cameraDelta(this.camera,camera);
     const dx = scale - 1;
+    // A transformed light pass must keep the cursor and light coincident.
+    if (Math.max(Math.abs(x + dx*pose.lx), Math.abs(y + dx*pose.ly)) >= .5) return false;
     if (Math.max(Math.abs(x), Math.abs(y), Math.abs(x + dx*this.w), Math.abs(y + dx*this.h)) > pad*scale) return false;
     this.shadow.canvas.style.transform = this.surface.canvas.style.transform =
       `translate3d(${x - dx*pad}px, ${y - dx*pad}px, 0) scale(${scale})`;
@@ -138,6 +140,7 @@ export class Glass {
     const {lx, ly, grid, lightZ} = pose;
     this.clear();
     this.camera = {...camera};
+    this.pose = pose;
     const reach = Math.min(310, 174 + 68*k);
     const pool = shadow.createRadialGradient(lx, ly, 0, lx, ly, reach*1.5);
     pool.addColorStop(0, this.pale ? '#fff9d454' : '#accfe82b');

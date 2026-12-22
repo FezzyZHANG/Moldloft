@@ -6,7 +6,7 @@
  * 下限 0.025（适配到更小的全图时沿用该比例）。手势不加惯性或自动回正。
  * 关闭动效时仍保留直接操作。手势期间对共享表面应用相对变换，结束时提交给 SVG。
  */
-// Give a graph pointer time to settle before lighting and tracing neighbours.
+// Hover delay for relationship inspection. The light follows every frame.
 export const graphDwellMs = 65;
 
 export function viewport(w, h, top = 24, bottom = 24) {
@@ -28,11 +28,11 @@ export function viewport(w, h, top = 24, bottom = 24) {
  * 高度为 max(290, 视口对角线×.285)，影子取光线与地面的交点，反射取光源关于卡面的镜像。
  * 离开平滑回中，失焦、隐藏、关闭动效后取中性视点和光源。关闭时保留手动缩放。
  */
-export function graphPose(u, v, {w, h}, distance = Math.max(1100, 1.65 * Math.max(w, h))) {
+export function graphPose(u, v, {w, h}, distance = Math.max(1100, 1.65 * Math.max(w, h)), lamp = {u,v}) {
   const cx = w / 2, cy = h / 2;
   const inv = 1 / distance;
   const sx = .39*u, sy = .21 + .30*v;
-  const lx = cx * (1 + u), ly = cy * (1 + v);
+  const lx = cx * (1 + lamp.u), ly = cy * (1 + lamp.v);
   const lightZ = Math.max(290, .285 * Math.hypot(w, h));
   // Unproject the on-screen cursor to the lamp plane.
   const lightX = lx + lightZ * (sx + (cx - lx)*inv);

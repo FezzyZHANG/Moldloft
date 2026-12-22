@@ -47,6 +47,44 @@ export function bindEdge(group, type, items, label, actions, {connect, preview})
   }
 }
 
+// One pending edge per viewport. Crossing its individual paths, label or
+// judgment icon keeps the same target. Activation never waits for this timer.
+export function bindEdgeHover(canvas) {
+  const {frame} = canvas;
+  let edge, timer;
+  const clear = () => {
+    if (!edge) return;
+    if (timer == null) edge.classList.remove('edge-hover');
+    else clearTimeout(timer);
+    edge = timer = null;
+  };
+  const available = group => !document.hidden && !canvas.movement.base && !canvas.motion && canvas.edgeLayer?.contains(group);
+  const track = event => {
+    if (event.pointerType === 'touch' || event.buttons) return;
+    const next = event.target.closest('.edge');
+    if (next !== edge) clear();
+    if (!next || (edge && timer == null) || !available(next)) return;
+    edge = next;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      if (available(next) && next.matches(':hover')) next.classList.add('edge-hover');
+      else edge = null;
+    }, graphDwellMs);
+  };
+  frame.addEventListener('pointerover', track);
+  frame.addEventListener('pointermove', track);
+  frame.addEventListener('pointerout', event => {
+    if (edge && !edge.contains(event.relatedTarget)) clear();
+  });
+  for (const type of ['pointerdown', 'pointercancel', 'wheel', 'click', 'keydown']) {
+    frame.addEventListener(type, clear, {capture:true, passive:true});
+  }
+  window.addEventListener('blur', clear);
+  document.addEventListener('visibilitychange', clear);
+  return clear;
+}
+
 function noteAccentDashes(height) {
   let d = '';
   const w = 5, dash = 7, step = 12;
@@ -165,24 +203,32 @@ export class Canvas {
         this.beginPan();
       },
     });
+    this.clearEdgeHover = bindEdgeHover(this);
     this.bind();
   }
 
-  look(u, v, time, following = false) {
+  look(u, v, time, following = false, lamp = {u,v}) {
+    const sameView = time != null && u === this.pose?.u && v === this.pose?.v;
+    const relight = lamp.u !== this.lamp?.u || lamp.v !== this.lamp?.v;
     this.u = u;
     this.v = v;
+    this.lamp = lamp;
     this.following = following;
     if (!this.size || this.motion) return;
     // On a camera-only tick keep the pose object so unchanged elevation
     // planes and their incident routes can reuse the previous projection.
-    if (time == null || u !== this.pose?.u || v !== this.pose?.v) {
-      const pose = this.pose = graphPose(u, v, this.size);
+    if (!sameView || relight) {
+      const pose = this.pose = graphPose(u, v, this.size, undefined, lamp);
       const [x,y] = pose.grid;
       const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
       this.grid.canvas.style.transform = shift;
       this.emblem.paint(pose, shift);
     }
     if (this.movement.latest) return this.movement.flush(time);
+    if (sameView && relight && this.floating.liftStart == null) {
+      this.glass.paint(this.pose, this.camera, this.positions, this.selected);
+      return;
+    }
     return this.project(time);
   }
 
@@ -190,13 +236,14 @@ export class Canvas {
     if (!this.pose || this.motion) return;
     const moving = !!this.movement.base;
     const lifting = this.floating.project(this.pose, this.camera, time, moving || this.following);
-    if (moving && !this.following && !this.floating.changed && this.glass.move(this.camera)) return lifting;
+    if (moving && !this.following && !this.floating.changed && this.glass.move(this.camera, this.pose)) return lifting;
     this.glass.paint(this.pose, this.camera, this.positions, this.selected);
     this.placePins();
     return lifting;
   }
 
   setInputMode(mode) {
+    this.clearEdgeHover?.();
     this.inputMode = mode;
     this.highlight(this.pinned());
   }
@@ -262,7 +309,7 @@ export class Canvas {
       this.glass.resize(w, h);
       this.grid.resize(w, h);
       this.emblem.resize();
-      this.look(this.u, this.v);
+      this.look(this.u, this.v, undefined, false, this.lamp);
       if (this.fitPending || !this.manualCamera) this.fit();
       // Keep the same world point centered when opening or resizing a pane.
       else if (previous) this.pan(this.size.cx - previous.cx, this.size.cy - previous.cy, false);
@@ -391,6 +438,7 @@ export class Canvas {
   }
 
   transform() {
+    this.clearEdgeHover?.();
     const {x, y, k} = this.camera;
     const detail = detailAt(k, this.svg.dataset.detail);
     if (detail !== this.svg.dataset.detail) this.svg.dataset.detail = detail;
@@ -490,6 +538,7 @@ export class Canvas {
   }
 
   suspend() {
+    this.clearEdgeHover?.();
     this.peek.hidden = true;
     this.endWheel();
     this.movement.finish();
@@ -652,7 +701,7 @@ export class Canvas {
             this.glass.clear();
             await this.motion.done;
             this.motion = null;
-            this.look(this.u, this.v);
+            this.look(this.u, this.v, undefined, false, this.lamp);
             if (this.request !== request) break;
           }
         }
@@ -702,6 +751,7 @@ export class Canvas {
   }
 
   paint(layout, request, changed, intermediate) {
+    this.clearEdgeHover?.();
     const {projection, selected, connect, focus: center, preview} = request;
     this.peek.hidden = true;
     const old = this.positions.get(selected);
@@ -983,11 +1033,11 @@ export class Canvas {
     const hovering = event => !this.movement.base && (this.inputMode === 'mouse' || event.pointerType !== 'touch');
     card.addEventListener('pointerenter', event => {
       if (!hovering(event) || event.buttons) return;
-      // Keep the immediate hover outline. Dim other routes and open the
-      // caption only when the pointer lingers, at every zoom level.
+      if (this.svg.dataset.detail !== 'map') return preview();
+      // A sweep can cross several tiny map cards in a single frame.
       clearTimeout(dwell);
       dwell = setTimeout(() => {
-        if (!document.hidden && !this.movement.base && !this.motion &&
+        if (!document.hidden && !this.movement.base && !this.motion && this.svg.dataset.detail === 'map' &&
             this.cards.get(node.id) === card && card.matches(':hover')) preview();
       }, graphDwellMs);
     });
