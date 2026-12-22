@@ -1,4 +1,4 @@
-import {filterItems, groupKey, groupValue} from './layout.js';
+import {filterItems, foldedInferenceIds, groupKey, groupValue} from './layout.js';
 import {addNoteLink} from './knowledge.js';
 import {api, graphPath, targetName} from './store.js';
 import {bindForm, button, byId, element, kindNames, noteKinds, options, priorities, showDialog, stateNames, statuses} from './ui.js';
@@ -6,6 +6,16 @@ import {bindForm, button, byId, element, kindNames, noteKinds, options, prioriti
 const empty = text => element('p', {className: 'empty', text});
 const statusText = new Map(statuses);
 const priorityText = new Map(priorities);
+
+// Keep the source notes searchable even when the canvas draws their arguments as paths.
+export function indexItems(graph, view) {
+  const items = filterItems(graph, view);
+  if (view.perspective === 'knowledge' && !view.search?.trim()) {
+    const folded = foldedInferenceIds(graph, view);
+    items.notes = items.notes.filter(note => !folded.has(note.id));
+  }
+  return items;
+}
 
 // Group achievement refers to all work in that group, independent of
 // search, folded branches and surrounding context brought in by a match.
@@ -252,7 +262,7 @@ export class Sidebar {
     byId('ticket-section').hidden = knowledge;
     byId('reference-section').hidden = view.perspective === 'engineering';
 
-    const {matching, included: shown, notes} = filterItems(graph, view);
+    const {matching, included: shown, notes} = indexItems(graph, view);
     const progress = groupProgress(graph.tickets);
     const groups = new Map();
     const children = new Map();

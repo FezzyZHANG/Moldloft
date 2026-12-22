@@ -74,6 +74,17 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-gla
   & .node-badge text,
   & .edge text { display: none; }
 
+  & .edge.argument-link .argument-state {
+    display: block;
+    font-size: min(var(--landmark-size), var(--label-limit));
+    stroke-width: .22em;
+  }
+  & .argument-judgment > .judgment-icon {
+    /* Scale around the local 9,9 center, keeping the left edge in place. */
+    scale: 2;
+    translate: 9px 0;
+  }
+
   & .node-accent { transform: scaleX(3); }
   & .node-badge rect { fill: var(--hint); }
   & .node-surface { filter: none; }

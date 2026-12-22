@@ -35,8 +35,15 @@ export class Palette {
   updateRelationships(layout) {
     const links = new Set();
     if (layout && !this.store.preview && !this.store.view.connect) {
+      const include = link => {
+        if (link.review && (link.review.stale || link.review.state !== 'accepted')) links.add(link);
+      };
       for (const {data} of layout.edges) for (const row of data.edges) {
-        if (row.review && (row.review.stale || row.review.state !== 'accepted')) links.add(row);
+        // A joint argument shares its original conclusion link across paths.
+        if (row.inference) {
+          include(row.input);
+          include(row.output);
+        } else include(row);
       }
     }
     this.check.hidden = !links.size;

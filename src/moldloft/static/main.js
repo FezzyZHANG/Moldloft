@@ -8,7 +8,7 @@ import {Overview} from './overview.js';
 import {readMode, Shell} from './shell.js';
 import {Review} from './review.js';
 import {judgmentIcon, judgmentLabel, RelationshipDialog} from './relationship.js';
-import {Sidebar} from './sidebar.js';
+import {indexItems, Sidebar} from './sidebar.js';
 import {findItem, localCenter, readTarget, targetName, targetParam, WorkbenchStore} from './store.js';
 import {ThemeManager, THEMES} from './theme.js';
 import {button, byId, element, kindNames, options} from './ui.js';
@@ -272,7 +272,7 @@ function renderHeader() {
 }
 
 function renderStats(graph, view, layout) {
-  const {matching: tickets, notes} = layout ? {matching: [], notes: []} : filterItems(graph, view);
+  const {matching: tickets, notes} = layout ? {matching: [], notes: []} : indexItems(graph, view);
   if (layout) {
     function visit(node) {
       if (node.data.ticket) tickets.push(node.data.ticket);
@@ -295,6 +295,13 @@ function renderStats(graph, view, layout) {
       const count = notes.filter(n => n.kind === kind).length;
       if (count) parts.push(count + ' ' + kindNames[kind]);
     }
+    const folded = new Set();
+    for (const {data} of layout?.edges || []) {
+      for (const row of data.edges) if (row.inference) folded.add(row.inference);
+    }
+    if (folded.size) parts.push(folded.size + ' 条折叠论证');
+    // Count pending inputs once per argument, independently of the visible card count.
+    notes.push(...folded);
   }
   for (const [field, label] of [['open_challenges', '反证待评估'], ['pending_supports', '依据待纳入']]) {
     const count = notes.reduce((total, row) => total + (row[field]?.length || 0), 0);

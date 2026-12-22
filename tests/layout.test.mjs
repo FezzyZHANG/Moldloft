@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import test from 'node:test';
 import {computeLayout} from '../src/moldloft/static/compact-layered.js';
+import {geometryKey, packGeometry, unpackGeometry} from '../src/moldloft/static/layout-cache.js';
 import {filterItems, groupKey, groupValue, neighborhood, noteKey, previewOverlay, project, ticketKey} from '../src/moldloft/static/layout.js';
 import {wrapText} from '../src/moldloft/static/text-layout.js';
 
@@ -192,6 +193,34 @@ test('research projections route short cards, parent links and drift badges in t
       assert.ok(Number.isFinite(via.labels[0].x));
     }
   }
+});
+
+test('parallel arguments keep separate routes, labels and cache identities beside a direct link', async () => {
+  const input = graph([], [], [
+    {...note('n-e'), kind:'evidence'}, {...note('n-c'), kind:'claim'},
+    {...note('n-first'), kind:'inference', state:'proposed'},
+    {...note('n-other'), kind:'inference', state:'accepted'},
+  ], [link('n-e','supports','note','n-c'), ...['n-first','n-other'].flatMap(id =>
+    [link('n-e','supports','note',id), link(id,'supports','note','n-c')])]);
+  const show = () => project(input,new Set(),{perspective:'knowledge'});
+  const projection = show();
+  const output = await compute(projection);
+  verifyGeometry(output);
+  assert.equal(output.children.length,2);
+  assert.equal(new Set(output.edges.map(edge => edge.id)).size,3);
+  const routes = output.edges.filter(edge => edge.data.type === 'via');
+  assert.deepEqual(routes.map(edge => edge.data.edges[0].via).sort(),['n-first','n-other']);
+  assert.ok(routes.every(edge => edge.data.edges.length === 1));
+  const [a,b] = routes.map(edge => edge.labels[0]);
+  assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+  const restored = unpackGeometry(projection,packGeometry(projection,output));
+  verifyGeometry(restored);
+  const key = geometryKey(projection);
+  input.notes[2].state = 'accepted';
+  assert.notEqual(geometryKey(show()),key);
+  input.notes[2].state = 'proposed';
+  input.note_links[2].review = {state:'rejected'};
+  assert.notEqual(geometryKey(show()),key);
 });
 
 test('a collapsed-group cycle keeps both routed dependencies', async () => {

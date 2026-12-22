@@ -243,9 +243,10 @@ change, and put `upstream_ack` for it in the same batch. An item that stays as
 it is ends the trace. A revised item raises `upstream_changes` on its own direct
 dependents. Confirming a note again also acknowledges them.
 
-The canvas can fold a path through an inference in engineering view.
-The displayed `via` and `via_challenges` edges are never API links or proposal
-operations.
+Knowledge and engineering views can display paths through an inference as
+`via` or `via_challenges`. These paths have no API identity. Read the original
+inference with `get_item` to see its anchors and the judgment on each link.
+Use the stored links and their original directions in proposals.
 
 These `propose_changes` arguments queue a ticket and its premise for review on
 a new default graph. For an existing graph, read its current `revision` first.

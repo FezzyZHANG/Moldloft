@@ -143,10 +143,17 @@ different perspective.
 | 工程 | `?view=engineering` | Tickets and notes directly relevant to execution. A claim's verification tickets have a separate edge style. |
 
 The range selector applies to both canvas and table. **知识** starts with
-all notes. **命题与论证** (`scope=arguments`) follows the formal inputs of
+all note kinds. **命题与论证** (`scope=arguments`) follows the formal inputs of
 claims and inferences. **决策与出处** (`scope=decisions`) and **未解问题**
 (`scope=open`) include their immediate note neighbors. Such a reference
 retains its original relation and never implies support.
+
+In **知识**, a complete argument can appear as paths from its inputs to
+its conclusion. Paths sharing an inference count as one argument. Open a
+path to read the reasoning and inspect the stored conclusion link. Follow
+the inference title for its source note and Git anchors. The index and
+table omit folded notes until searched. Direct links still open the
+original notes, and **全量** keeps their cards.
 
 **工程** starts with ticket links other than `relates`, plus linked accepted
 decisions, open questions and both endpoints of folded arguments.
@@ -306,9 +313,9 @@ square with a cross indicates rejection. A broken ring around any mark means
 an endpoint has changed and the judgment needs review (**需复核**).
 
 Click **关系待核对** in the graph footer to search disputed, rejected and
-stale relationships in the current view. The count includes each underlying
-link in a bundle once. Select a result to open its judgment. The shortcut
-stays hidden during connection and proposal preview.
+stale relationships in the current view. Each real link counts once, even
+in a bundle or across several knowledge paths. Select a result to open
+its judgment. The shortcut stays hidden during connection and proposal preview.
 
 Saving records a timestamp, judgment and optional reason for that relationship alone.
 It leaves evidence admission, challenge assessment and ticket readiness intact.
@@ -319,7 +326,7 @@ latest endpoints and saved judgment alongside the draft for a separate save.
 
 During proposal preview or ticket connection, dependency clicks select the
 blocked ticket and note-link clicks select the source note. A bundled edge
-navigates to its first underlying relation. A folded path opens the inference.
+navigates to its first underlying relation. A folded engineering path opens the inference.
 Hovering a connected card highlights
 adjacent edges and dims other edges to opacity 0.23. At map scale the outline
 responds immediately. The caption and route emphasis wait 65 ms to avoid

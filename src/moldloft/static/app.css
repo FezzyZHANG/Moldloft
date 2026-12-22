@@ -1116,6 +1116,10 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
   font-weight: 600;
 }
 .edge.via_challenges text { fill: var(--danger); }
+.edge.argument-link text { font: 600 12px var(--sans); }
+.argument-state { display: none; }
+.edge.argument-link:focus-visible text,
+:where(html:not(.touch-active)) .edge.argument-link:hover text { text-decoration: underline; }
 .edge[role="button"]:focus-visible path.edge-main { stroke: var(--attn); }
 
 .edge .judgment-icon {
@@ -1178,7 +1182,7 @@ html[data-motion=on] .edge:focus-visible .judgment-icon { transform: scale(1.12)
 }
 
 /* Keep judgments legible and the canvas-colored gap in double lines opaque. */
-.has-highlight > .edge:not(.highlighted) > :is(.edge-main, text) {
+.has-highlight > .edge:not(.highlighted) > :is(.edge-main, text:not(.argument-state)) {
   opacity: .23;
 }
 
@@ -1284,6 +1288,12 @@ html[data-motion=on] .edge:focus-visible .judgment-icon { transform: scale(1.12)
 .badge.drifted, .badge.missing { color: var(--danger); border-color: var(--danger); }
 #item-context { overflow-wrap: anywhere; }
 details > summary { cursor: pointer; }
+
+.argument-input {
+  padding-block: 4px;
+  border-top: 1px solid var(--rule);
+}
+.argument-input[open] > summary { margin-bottom: 4px; }
 
 button.text-link {
   padding: 0;

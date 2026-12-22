@@ -15,10 +15,13 @@ import {animateView, viewPath} from './view-transition.js';
 
 const statusNames = Object.fromEntries(statuses);
 
-// Bundles and folded paths are navigation aids. Never assign a judgment
-// to a representative row or to one of the proposal's hypothetical links.
+// Knowledge paths share the argument's real output. Engineering shortcuts
+// and bundles only navigate, and a preview cannot authorize a judgment.
 function singleLink(type, items, preview) {
-  if (!preview && !viaLabels[type] && items?.length === 1 && !items[0]._proposal) return items[0];
+  if (preview || items?.length !== 1) return;
+  const row = items[0];
+  if (row._proposal || row.input?._proposal || row.output?._proposal) return;
+  return viaLabels[type] ? row.output : row;
 }
 
 export function bindEdge(group, type, items, label, actions, {connect, preview}) {
@@ -28,7 +31,7 @@ export function bindEdge(group, type, items, label, actions, {connect, preview})
   const reviewable = !connect && singleLink(type, items, preview);
   const follow = event => {
     event.stopPropagation();
-    if (reviewable) actions.reviewRelationship(first);
+    if (reviewable) actions.reviewRelationship(reviewable);
     else if (via) actions.pickNode('note', first.via);
     else if (type === 'requires') actions.pickNode('ticket', first.blocked_id);
     else actions.pickNode('note', first.source_note_id);
@@ -37,7 +40,7 @@ export function bindEdge(group, type, items, label, actions, {connect, preview})
   if (via || reviewable) {
     group.setAttribute('tabindex', 0);
     group.setAttribute('role', 'button');
-    group.setAttribute('aria-label', via ? '查看论证 ' + first.via : '关系判断 · ' + label);
+    group.setAttribute('aria-label', via && !reviewable ? '查看论证 ' + first.via : '关系判断 · ' + label);
     group.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); follow(event); }
     });
@@ -752,7 +755,12 @@ export class Canvas {
         ? `#${row.blocker_id} → #${row.blocked_id}`
         : `${row.source_note_id} → ${row.target_type === 'ticket' ? `#${row.target_id}` : row.target_id}`);
       const link = singleLink(type, items, preview);
-      const title = label + (link ? ' · ' + judgmentLabel(link.review) : '') + '\n' + desc.join('\n');
+      const argument = items?.length === 1 && items[0].inference;
+      const title = argument
+        ? [edge.labels[0].text, [from.item.title, argument.title, to.item.title].join(' → '),
+          argument.summary, link?.review && '关系判断 · ' + judgmentLabel(link.review)].filter(Boolean).join('\n')
+        : label + (link ? ' · ' + judgmentLabel(link.review) : '') + '\n' + desc.join('\n');
+      if (argument) group.classList.add('argument-link');
       if (desc.length) group.append(svg('title', {}, title));
       const outgoing = type === 'relates' ? {} : {'marker-end': `url(#arrow-${type}-${markerTone})`};
       const geometry = routeGeometry(edge.sections || [], origin, from, to);
@@ -765,7 +773,7 @@ export class Canvas {
         binding.sections.push({points, paths});
         group.append(...paths);
       }
-      const anchor = link?.review && reviewAnchor(geometry, type !== 'relates');
+      const anchor = !argument && link?.review && reviewAnchor(geometry, type !== 'relates');
       if (anchor) {
         const node = svg('g', {class:'edge-judgment'});
         const icon = judgmentIcon(link.review);
@@ -777,8 +785,28 @@ export class Canvas {
       }
       bindEdge(group, type, items, title, this.actions, request);
       for (const label of edge.labels || []) {
+        const x = origin.x + label.x, y = origin.y + label.y;
+        const badge = argument && link?.review;
+        if (badge) {
+          // Project only the viewport. The icon scales around a local origin.
+          const node = svg('svg', {class:'argument-judgment', width:18, height:18, overflow:'visible'});
+          node.append(judgmentIcon(badge));
+          binding.labels.push({node, center:{x:x + 2, y:y - 1, t:.5}});
+          group.append(node);
+        }
+        if (argument) {
+          // The compact mark shares the routed label's box. Leave room for
+          // the double-size 18px judgment glyph and a gap when present.
+          const inset = badge ? 42 : 0;
+          const state = stateNames[argument.state];
+          const compact = svg('text', {class:'argument-state', 'text-anchor':'middle',
+            'dominant-baseline':'central', 'aria-hidden':true}, state);
+          compact.style.setProperty('--label-limit', (label.width - inset - 4) / state.length + 'px');
+          binding.labels.push({node:compact, center:{x:x + (label.width + inset) / 2, y:y + label.height / 2, t:.5}});
+          group.append(compact);
+        }
         const node = svg('text', {'text-anchor':'middle'}, label.text);
-        binding.labels.push({node, center:{x:origin.x + label.x + label.width / 2, y:origin.y + label.y + 12, t:.5}});
+        binding.labels.push({node, center:{x:x + label.width / 2 + (badge ? 11 : 0), y:y + 12, t:.5}});
         group.append(node);
       }
       for (const [id, other] of [[source, target], [target, source]]) {
