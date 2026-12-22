@@ -2,6 +2,7 @@ import {AnchorPanel} from './anchors.js';
 import {AttentionSaver, ItemDraft} from './draft.js';
 import {inputReviews, reviewedLabel} from './input-review.js';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs, sameLink} from './knowledge.js';
+import {judgmentLabel} from './relationship.js';
 import {markdown} from './markdown.js';
 import {api, findItem, graphPath, readTarget, targetName} from './store.js';
 import {bindForm, button, byId, element, field, fieldLabels, kindNames, noteKinds, noteStates, options, priorities,
@@ -19,6 +20,10 @@ const saveLabels = {clean: '已保存', dirty: '未保存', saving: '保存中�
 const statusNames = new Map(statuses);
 const priorityNames = new Map(priorities);
 
+function confirmRemoval(record) {
+  return !record?.review || confirm('移除这条关系会一并删除它的判断和理由。确定移除？');
+}
+
 export class Inspector {
   constructor(store, actions) {
     this.store = store;
@@ -34,8 +39,8 @@ export class Inspector {
     const move = byId('move-dialog');
     this.moveControls = bindForm(move, async form => {
       const target_graph_id = form.elements.namedItem('target_graph_id').value;
-      const id = this.moving;
-      const result = await api(`/api/tickets/${id}/move`, 'POST', {target_graph_id});
+      const {id, revision} = this.moving;
+      const result = await api(`/api/tickets/${id}/move`, 'POST', {target_graph_id, revision});
       return () => actions.run(async () => {
         await actions.openGraph(result.graph_id, {type: 'ticket', id});
         await store.listGraphs();
@@ -143,6 +148,7 @@ export class Inspector {
     const graphId = this.store.graph.id;
     this.controls = new Map();
     this.stateRevision = null;
+    this.linksRevision = null;
     this.ownSaves = new Map();
     this.draft = new ItemDraft(async (base, fields) => {
       const path = `${graphPath(graphId)}/${target.type}s/${encodeURIComponent(target.id)}`;
@@ -151,6 +157,10 @@ export class Inspector {
       if (!isTicket && reviewsInputs(fields.kind ?? base.kind, fields.state)) {
         // An earlier text save can complete after the state has been chosen.
         payload.revision = this.stateRevision ?? base.revision;
+      }
+      if (fields.links) {
+        // Neither a later state choice nor an in-flight text save can authorize dropping a newer judgment.
+        payload.revision = Math.min(this.linksRevision ?? base.revision, payload.revision ?? base.revision);
       }
       try {
         const result = await api(path, 'PATCH', payload);
@@ -418,6 +428,14 @@ export class Inspector {
       if (recheck) box.append(element('p', {text: '图谱已变更，请先核对最新依据与反证。合入文字后需重新选择状态。'}));
       const describe = value => typeof value === 'string' ? value : JSON.stringify(value ?? null);
       for (const [key, value] of Object.entries(draft.patch)) {
+        if (key === 'links') {
+          for (const link of this.store.graph.note_links) {
+            if (link.source_note_id !== current.id || !link.review || value.some(row => sameLink(row, link))) continue;
+            const label = relationLabels[link.relation] + ' → ' + targetName(link.target_type, link.target_id);
+            box.append(element('strong', {text: '合入后将移除「' + label + '」及其判断和理由'}),
+              element('pre', {text: judgmentLabel(link.review) + '\n' + link.review.rationale}));
+          }
+        }
         box.append(element('details', {}, element('summary', {text: fieldLabels[key]}),
           element('pre', {text: `服务器\n${describe(current[key])}\n\n本地草稿\n${describe(value)}`})));
       }
@@ -425,6 +443,7 @@ export class Inspector {
         draft.load(current);
         this.syncControls();
       }), button(recheck ? '保留文字，重新核对' : '将草稿合入最新版本', () => {
+        this.linksRevision = current.revision;
         draft.rebase(current);
         if (recheck) {
           draft.set('state', draft.values.kind === current.kind ? current.state : noteStates[draft.values.kind][0]);
@@ -481,11 +500,11 @@ export class Inspector {
       button('添加前置', this.runAfterSave(() => this.pickDependency(id, true))),
       button('添加后续', this.runAfterSave(() => this.pickDependency(id, false))),
       button('移动到图谱', this.runAfterSave(async () => {
-        this.moving = id;
         const graphs = await store.listGraphs();
         const choices = graphs.filter(row => row.id !== store.graph.id).map(row => [row.id, row.name]);
         if (!choices.length) throw new Error('没有其他图谱可供移动');
         options(this.moveControls.namedItem('target_graph_id'), choices);
+        this.moving = {id, revision: store.graph.revision};
         showDialog(byId('move-dialog'));
       })));
     } else if (this.draft.values.kind === 'claim') {
@@ -499,10 +518,9 @@ export class Inspector {
         this.reviewAction(row, {op: 'note_update', note_id: id, fields: {state: row.state}})));
     }
     if (editing) actions.push(button('删除', this.runAfterSave(async () => {
-      if (!confirm(`删除「${this.current().title}」？`)) return;
       const {graph} = store;
-      const query = isTicket ? `?revision=${graph.revision}` : '';
-      await api(`${graphPath(graph.id)}/${type}s/${id}${query}`, 'DELETE');
+      if (!confirm(`删除「${this.current().title}」？相关链接及其判断和理由也会删除。`)) return;
+      await api(`${graphPath(graph.id)}/${type}s/${id}?revision=${graph.revision}`, 'DELETE');
       await this.actions.select(null, {replace: true});
       await store.refresh();
     }), {className: 'danger'}));
@@ -562,8 +580,19 @@ export class Inspector {
       if (item) link.append(element('code', {text: ref}));
       return link;
     };
-    const row = (label, link, remove) => element('li', {className: 'relation-row'},
+    const judge = record => {
+      const text = judgmentLabel(record.review);
+      const title = record.relation ?
+        record.source_note_id + ' · ' + relationLabels[record.relation] + ' → ' + targetName(record.target_type, record.target_id) :
+        '#' + record.blocker_id + ' → #' + record.blocked_id;
+      return button(text, () => this.actions.reviewRelationship(record), {
+        className: 'judge-link' + (record.review?.stale ? ' dirty' : ''),
+        'aria-label': '关系判断 · ' + title + ' · ' + text,
+      });
+    };
+    const row = (label, link, remove, record) => element('li', {className: 'relation-row'},
       element('span', {className: 'muted', text: label}), link,
+      ...(!editing && record ? [judge(record)] : []),
       ...(editing && remove ? [button('移除', remove, {className: 'danger', 'aria-label': '移除与 ' + link.title + ' 的关系'})] : []));
     const rows = [];
     const subtasks = [];
@@ -577,17 +606,19 @@ export class Inspector {
         const upstream = blocked === target.id;
         rows.push(row(upstream ? '前置' : '后续', targetButton('ticket', upstream ? blocker : blocked),
           this.runAfterSave(async () => {
-            await store.mutate([this.edge(blocker, blocked, 'edge_remove')]);
+            if (!confirmRemoval(edge)) return;
+            await store.mutate([this.edge(blocker, blocked, 'edge_remove')], graph);
             await store.refresh();
-          })));
+          }), edge));
       }
     } else {
-      const {links, kind} = this.draft.values;
+      const {kind} = this.draft.values;
+      const links = editing ? this.draft.values.links : graph.note_links.filter(l => l.source_note_id === target.id);
       for (const [index, link] of links.entries()) {
         rows.push(row(relationLabels[link.relation], targetButton(link.target_type, link.target_id), () => {
-          this.draft.set('links', links.filter((_, i) => i !== index));
-          this.renderRelations();
-        }));
+          const record = graph.note_links.find(l => l.source_note_id === target.id && sameLink(l, link));
+          if (confirmRemoval(record)) this.setLinks(links.filter((_, i) => i !== index));
+        }, link));
       }
       if (editing && (kind === 'claim' || kind === 'inference')) {
         rows.push(element('li', {className: 'muted', text: kind === 'claim' ?
@@ -608,15 +639,17 @@ export class Inspector {
     }
     const inference = this.draft.values.kind === 'inference';
     const backlinks = graph.note_links.filter(link => link.target_type === target.type && link.target_id === target.id)
-      .map(({relation, source_note_id: id}) => {
+      .map(record => {
+        const {relation, source_note_id: id} = record;
         let label = relationLabels[relation];
         if (relation === 'supports' && current?.pending_supports?.includes(id)) label = '待纳入依据';
         if (relation === 'challenges' && Object.hasOwn(current?.challenge_reviews || {}, id)) {
           return element('li', {className: 'reviewed-challenge'},
             targetButton('note', id),
-            element('span', {className: 'muted', text: reviewedLabel(current.challenge_reviews[id])}));
+            element('span', {className: 'muted', text: reviewedLabel(current.challenge_reviews[id])}),
+            ...(!editing ? [judge(record)] : []));
         }
-        return row(label, targetButton('note', id));
+        return row(label, targetButton('note', id), null, record);
       });
     relations.replaceChildren();
     const jumps = [];
@@ -635,6 +668,12 @@ export class Inspector {
     relations.hidden = !relations.childElementCount;
   }
 
+  setLinks(links) {
+    if (!this.draft.patch.links) this.linksRevision = this.draft.base.revision;
+    this.draft.set('links', links);
+    this.renderRelations();
+  }
+
   linkEditor(graph, kind, links) {
     const relation = options(element('select', {'aria-label': '链接类型'}),
       outgoingRelations(kind).map(key => [key, relationLabels[key]]));
@@ -643,8 +682,7 @@ export class Inspector {
       const {type, id} = readTarget(other.value);
       const link = {relation: relation.value, target_type: type, target_id: id};
       if (this.draft.values.links.some(existing => sameLink(existing, link))) return;
-      this.draft.set('links', [...this.draft.values.links, link]);
-      this.renderRelations();
+      this.setLinks([...this.draft.values.links, link]);
     });
     const updateTargets = () => {
       const valid = (type, item) => item.id !== this.target.id && canLink(kind, relation.value, type, item.kind) &&

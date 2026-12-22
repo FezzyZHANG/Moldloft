@@ -8,11 +8,16 @@ are in the [user guide](README.md).
 
 ## Persistence and identity
 
-`db.py` owns schema version **3** (`PRAGMA user_version`). Opening a version 1
-or 2 database upgrades it in place and prints an upgrade notice. Earlier releases refuse
-the upgraded file. A new workspace starts
+`db.py` creates schema **3** (`PRAGMA user_version`). Opening a version 1
+or 2 database upgrades it to 3 in place and prints an upgrade notice. A new workspace starts
 with a graph named Default whose ID is `default`. Connections enable foreign keys,
 and initialization enables WAL. Each graph snapshot reads from one transaction.
+
+**Before the first relationship review or an import containing reviews**, stop
+older writers sharing the database or mirror and back up both. That first write
+adds a nullable `review_json` column to `note_links` and `ticket_edges` and
+sets schema **4** in the same transaction. Older builds refuse to open schema 4.
+Reading a schema 3 database leaves it at 3. Clearing reviews leaves schema 4 in place.
 
 | Table | Authority |
 | --- | --- |
@@ -58,6 +63,14 @@ Snapshot enrichment derives blockers, readiness, review hints and challenge
 notices. They never change an authored state, a blocker or readiness. Traversal
 stops at off-graph notes and tracks visited items. Claims and inferences use the
 existing note IDs, version checks, search index and Git anchors.
+
+**Relationship reviews.** A human can record a judgment on an existing note
+link or ticket dependency at the graph revision they inspected. Each link
+stores its latest judgment, rationale, timestamp and both endpoint versions.
+The graph revision advances while item versions stay unchanged. Reads mark a
+review stale if either version has changed. Clearing the judgment or removing
+the link removes that record. The judgment has no effect on the underlying
+relation, confirmation records, review propagation or ticket readiness.
 
 **Confirmation.** Choosing `adopted` for an assumption, `supported` for a claim
 or `accepted` for an inference confirms it. `adopted_body_hash` stores the
@@ -127,8 +140,11 @@ technical notes change while it is being asked, which leaves ordinary ticket
 edits silent. `upstream_changes` lists the open requests for agents.
 
 Direct ticket and note PATCH requests require the item's `version`. Changing a
-ticket's parent or group also requires the graph's `revision`. Deleting a ticket
-reparents its children to its former parent. A cross-graph move detaches the
+ticket's parent or group also requires the graph's `revision`. Any direct edit,
+item deletion or move that removes a reviewed relationship requires the
+inspected source graph revision, even when the item version still matches.
+Deleting a ticket reparents its children to its former parent.
+A cross-graph move detaches the
 moved root and takes its descendants and their anchors. A dependency crossing
 the move boundary blocks the move. A successful move drops incoming note links
 to moved tickets and increments both graph revisions in one transaction.
@@ -208,15 +224,24 @@ also updates the checkpoint for an already tracked directory.
 An explicit mirror status request checks the content, while event polling
 checks for changed revisions before comparing files. A safe retry repairs
 empty directories and their Git markers even when no document changed.
-The root key `min_writer_version: 2` makes version 1 writers fail their key
-check before pruning files. Startup adds the key to an otherwise identical
-early format 2 mirror. The default graph can produce these files.
+Exports without relationship reviews keep format 2 and its original bytes,
+even from a schema 4 database. The root key `min_writer_version: 2` makes
+version 1 writers fail their key check before pruning files. Startup adds the
+key to an otherwise identical early format 2 mirror.
+
+An export containing any relationship review uses `format_version: 3` and
+`min_writer_version: 3`. A reviewed note link carries a `review` mapping in
+the source note's frontmatter. A reviewed ticket edge becomes a mapping with
+`blocker_id`, `blocked_id`, an optional `seen_text` and the same `review` shape.
+Unreviewed edges keep the positional format. Import checks the review and both
+endpoint versions before writing. Staleness is recomputed on read. Clearing
+the last review returns the next export to format 2 without downgrading SQLite.
 
 ```text
-manifest.yaml                      # format version 2, graphs, ID sequences
+manifest.yaml                      # format, minimum writer, graphs, ID sequences
 graphs/default/tickets/0001.md     # identity and fields, description, technical notes
 graphs/default/notes/n-window.md   # identity and fields, outgoing links, Markdown body
-graphs/default/edges.yaml          # [blocker_id, blocked_id] pairs, plus any seen_text
+graphs/default/edges.yaml          # dependencies and optional review metadata
 graphs/default/anchors.yaml        # saved pins, hashes and excerpts
 graphs/default/proposals.yaml      # review records and decisions
 ```
@@ -225,7 +250,8 @@ Graph directory names normally use the graph ID. Unsafe or colliding names use
 a tilde and a SHA-256 digest. UTF-8 Markdown files start with YAML frontmatter.
 The line `<!-- moldloft:tech_notes -->` separates ticket description from
 technical notes. Escaping preserves literal separators and carriage returns.
-Import accepts format versions 1 and 2, and a mirror never overwrites a newer format.
+Import accepts format versions 1 through 3. Writers reject unsupported manifests
+before replacing or pruning files.
 Import checks identities, both DAGs, typed relations and stored pin metadata
 offline, then restores rows, ID sequences and FTS in a transaction. `edit`
 checks the original item identity and version and retains the temporary file

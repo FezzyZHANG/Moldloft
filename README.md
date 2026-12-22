@@ -142,6 +142,8 @@ matching tickets and their linked canvas notes.
 
 - An edge `A → B` means B depends on A. An `open` ticket is ready when every
   direct blocker is `done`. A `closed` blocker still blocks.
+- Click a single note link or ticket dependency, or choose **评议** in either
+  endpoint's inspector, to record a judgment and optional reason for that link.
 - A parent groups its descendants. Children inherit their root's group name.
   Add a dependency explicitly when one ticket must wait for another.
 - Write a `claim` (命题) for a testable statement and an `inference` (论证)
@@ -316,10 +318,12 @@ Import validates the archive and restores it in one transaction. On an occupied 
 `import DIR --replace` replaces the entire target's graph data.
 
 **Before upgrading**, stop all processes sharing the database or mirror and
-back up the database. First open upgrades schema 1 or 2 to schema 3 in place.
+back up both. First open upgrades schema 1 or 2 to schema 3 in place.
+Saving or importing the first relationship review upgrades the database to schema 4.
 Older builds cannot open the upgraded database. Upgrade all writers together.
-The archive format remains 2 and format 1 archives still import. Manifests
-include `min_writer_version: 2` to keep version 1 writers out. Direct evidence
+Exports with relationship reviews use format 3. Other exports use format 2.
+Each manifest sets `min_writer_version` to its format version to keep older
+writers out. Format 1 archives still import. Direct evidence
 without a saved review record appears as pending after migration.
 
 ## Connect an MCP client

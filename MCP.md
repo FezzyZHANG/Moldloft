@@ -60,8 +60,14 @@ proposal receipt has just the three keys listed below.
   the stored row, plus `blockers`, `ready`, `assumptions`, `review_notes` and
   `upstream_changes` for a ticket. A note has `adoption_stale`, `review_notes`,
   `pending_supports`, `open_challenges`, `challenge_reviews` and `upstream_changes`.
-  Outgoing note links appear in
-  `neighbors`. Saved `anchors` carry the authored and computed fields described
+  Outgoing note links appear in `neighbors`. A reviewed note link or ticket
+  dependency in either direction includes a read-only
+  `review` with `state` (`accepted`, `disputed`, `rejected`), `rationale`,
+  `source_version`, `target_version`, `reviewed_at` and `stale`. Versions follow
+  link direction (blocker to blocked for dependencies) even on incoming rows.
+  A judgment applies only to that relationship. It does not change a claim,
+  acknowledge evidence or unblock a ticket. MCP cannot write these judgments.
+  Saved `anchors` carry the authored and computed fields described
   below, plus `id`, `graph_id`, `target_type`, `target_id` and `created_at`.
 - **Search.** Use `kind` of `"ticket"`, `"note"` or `null`. ID, full-text prefix
   and literal substring matches return `item_type`, `item_id` (text), `title`
@@ -188,7 +194,8 @@ Titles must contain non-whitespace text. Limits in characters are 200 for
 Each entry in `fields.links` requires `relation`, `target_type` (`ticket` or
 `note`) and `target_id`. Targets must exist in the resulting graph. Duplicate
 and self links are invalid. On update, omitting `links` preserves the list.
-Supplying `[]` clears it.
+Supplying `[]` clears it. Removing a link discards its judgment, even if the
+same batch recreates the link. Leave `review` out of `fields.links`.
 
 A claim's `assumes` link points to a ticket or inference using it as a
 premise. Use `relates` for a quick association. To make a claim depend on
@@ -330,7 +337,12 @@ pinned claim. Verification leaves the binding unchanged.
 
 For direct workbench item PATCH requests, `version` is a required top-level
 item precondition. Editing a ticket's `parent_id` or `group_name` also requires
-its graph's `revision`. A direct `mutate` request with `basis_accept` or
+its graph's `revision`. Direct edits that remove a reviewed relationship
+require the source graph's `revision`, including endpoint deletion and moves.
+The CLI editor sends the revision it opened when outgoing links change and
+keeps the draft on conflict.
+
+A direct `mutate` request with `basis_accept` or
 `challenge_ack` takes either the graph `revision` or a `versions` map covering
 both notes, such as `{"note:n-transfer": 3, "note:n-audit": 1}`. MCP proposal clients supply only `base_revision` as a
 precondition. A `version` key inside an operation or its `fields` fails validation.

@@ -9,10 +9,36 @@ import {GraphGrid} from './graph-grid.js';
 import {Emblem} from './emblem.js';
 import {Glass} from './glass.js';
 import {ticketKey, viaLabels} from './layout.js';
+import {judgmentLabel} from './relationship.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
 
 const statusNames = Object.fromEntries(statuses);
+
+// Bundles and folded paths are navigation aids. Never assign a judgment
+// to a representative row or to one of the proposal's hypothetical links.
+export function bindEdge(group, type, items, label, actions, {connect, preview}) {
+  const first = items?.[0];
+  if (!first) return;
+  const via = viaLabels[type];
+  const reviewable = !via && !preview && !first._proposal && !connect && items.length === 1;
+  const follow = event => {
+    event.stopPropagation();
+    if (reviewable) actions.reviewRelationship(first);
+    else if (via) actions.pickNode('note', first.via);
+    else if (type === 'requires') actions.pickNode('ticket', first.blocked_id);
+    else actions.pickNode('note', first.source_note_id);
+  };
+  group.addEventListener('click', follow);
+  if (via || reviewable) {
+    group.setAttribute('tabindex', 0);
+    group.setAttribute('role', 'button');
+    group.setAttribute('aria-label', via ? '查看论证 ' + first.via : '关系判断 · ' + label);
+    group.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); follow(event); }
+    });
+  }
+}
 
 function noteAccentDashes(height) {
   let d = '';
@@ -721,7 +747,9 @@ export class Canvas {
       const desc = (items || []).map(row => viaLabels[type] ? `${viaLabels[type]} ${row.via}` : type === 'requires'
         ? `#${row.blocker_id} → #${row.blocked_id}`
         : `${row.source_note_id} → ${row.target_type === 'ticket' ? `#${row.target_id}` : row.target_id}`);
-      if (desc.length) group.append(svg('title', {}, `${label}\n${desc.join('\n')}`));
+      const judgment = !preview && items?.length === 1 && items[0].review;
+      const title = label + (judgment ? ' · ' + judgmentLabel(judgment) : '') + '\n' + desc.join('\n');
+      if (desc.length) group.append(svg('title', {}, title));
       const outgoing = type === 'relates' ? {} : {'marker-end': `url(#arrow-${type}-${markerTone})`};
       const geometry = routeGeometry(edge.sections || [], origin, from, to);
       for (const [i, points] of geometry.entries()) {
@@ -733,23 +761,7 @@ export class Canvas {
         binding.sections.push({points, paths});
         group.append(...paths);
       }
-      const follow = event => {
-        event.stopPropagation();
-        const first = items?.[0];
-        if (!first) return;
-        if (viaLabels[type]) this.actions.pickNode('note', first.via);
-        else if (type === 'requires') this.actions.pickNode('ticket', first.blocked_id);
-        else this.actions.pickNode('note', first.source_note_id);
-      };
-      group.addEventListener('click', follow);
-      if (viaLabels[type]) {
-        group.setAttribute('tabindex', 0);
-        group.setAttribute('role', 'button');
-        group.setAttribute('aria-label', '查看论证 ' + items[0].via);
-        group.addEventListener('keydown', event => {
-          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); follow(event); }
-        });
-      }
+      bindEdge(group, type, items, title, this.actions, request);
       for (const label of edge.labels || []) {
         const node = svg('text', {'text-anchor':'middle'}, label.text);
         binding.labels.push({node, center:{x:origin.x + label.x + label.width / 2, y:origin.y + label.y + 12, t:.5}});

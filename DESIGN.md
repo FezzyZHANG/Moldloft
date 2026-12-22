@@ -293,9 +293,23 @@ measure 7 × 7 stroke widths. Support arrows use 15 × 15 graph units
 so the two rails can change width independently of the arrowhead.
 They appear on terminal route sections. Open markers use a 1.85-unit stroke
 with round caps and joins. A transparent 12-unit stroke (24 with touch
-targets) gives every edge a continuous click target. Clicking a dependency selects its
-blocked ticket. Clicking a note link selects its source note. A bundled edge
-uses the first underlying relation. Hovering a connected card highlights
+targets) gives every edge a continuous click target. Click a single note link or
+ticket dependency, or press Enter or Space when it has focus, to open **关系判断**.
+Either endpoint's inspector offers the same action in reading mode. The dialog
+shows the link's stored direction, endpoint versions and text. Click an endpoint
+title to open it. A stale judgment keeps the reviewed versions visible for comparison.
+
+Saving records a judgment and optional reason for that relationship alone.
+It leaves evidence admission, challenge assessment and ticket readiness intact.
+The first save upgrades the database to schema 4. Stop older writers and back up
+first. A conflicting save keeps the draft open. **核对新版本** displays the
+latest endpoints and saved judgment alongside the draft for a separate save.
+Clearing a judgment requires confirmation and leaves the relationship in place.
+
+During proposal preview or ticket connection, dependency clicks select the
+blocked ticket and note-link clicks select the source note. A bundled edge
+navigates to its first underlying relation. A folded path opens the inference.
+Hovering a connected card highlights
 adjacent edges and dims other edges to opacity 0.23. At map scale the outline
 responds immediately. The caption and route emphasis wait 65 ms to avoid
 flashing across tiny cards during a sweep. Keyboard focus and clicks remain

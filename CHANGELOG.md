@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- People can record a judgment and rationale on an individual note link or
+  ticket dependency. Saving or importing the first review upgrades SQLite to
+  schema 4. Stop old writers and back up the database and mirror first.
+  Exports with relationship reviews require format 3 writers. Other exports
+  retain format 2.
 - MCP `get_proposal` now offers a compact summary and independent pages
   of applied operations and changes. Even a single oversized entry can be
   read in full. Existing calls without a section keep their response shape.

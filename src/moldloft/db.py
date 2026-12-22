@@ -9,6 +9,8 @@ import sys
 from .errors import DomainError
 
 SCHEMA_VERSION = 3
+REVIEW_SCHEMA_VERSION = 4
+_RELATION_TABLES = ("note_links", "ticket_edges")
 
 # Local coordination metadata. Archives still contain only the portable workspace.
 _LOCAL_TABLES = (
@@ -99,6 +101,18 @@ def write_tx(conn):
         raise
 
 
+def enable_relationship_reviews(conn):
+    """Upgrade only as part of the transaction writing the first link review."""
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version == REVIEW_SCHEMA_VERSION:
+        return
+    if version != SCHEMA_VERSION:
+        raise DomainError(f"Unsupported database schema version {version}")
+    for table in _RELATION_TABLES:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN review_json TEXT")
+    conn.execute(f"PRAGMA user_version={REVIEW_SCHEMA_VERSION}")
+
+
 def init_db(db_path: Path) -> Path:
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,6 +120,11 @@ def init_db(db_path: Path) -> Path:
         conn.execute("PRAGMA journal_mode=WAL")
         with write_tx(conn):
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version == REVIEW_SCHEMA_VERSION and all(
+                any(col["name"] == "review_json" for col in conn.execute(f"PRAGMA table_info({table})"))
+                for table in _RELATION_TABLES
+            ):
+                return db_path
             if version > SCHEMA_VERSION:
                 raise DomainError(f"Unsupported database schema version {version}")
             if version == 0:

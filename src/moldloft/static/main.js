@@ -7,6 +7,7 @@ import {Motion} from './motion.js';
 import {Overview} from './overview.js';
 import {readMode, Shell} from './shell.js';
 import {Review} from './review.js';
+import {RelationshipDialog} from './relationship.js';
 import {Sidebar} from './sidebar.js';
 import {findItem, localCenter, readTarget, targetName, targetParam, WorkbenchStore} from './store.js';
 import {ThemeManager, THEMES} from './theme.js';
@@ -43,6 +44,7 @@ const actions = {
   })),
   perspective: view => changeMode('graph', {perspective: view}),
   openGraph, select, pickNode, toggleLocal,
+  reviewRelationship: row => relationship.open(row),
   leaveReview: () => select(findItem(store.graph, store.reviewOrigin) ? store.reviewOrigin : store.view.local),
   reference: value => run(() => select(readTarget(value), {reveal: true})),
   collapse: key => {
@@ -62,6 +64,7 @@ const actions = {
 const sidebar = new Sidebar(store, actions);
 const inspector = new Inspector(store, actions);
 const review = new Review(store, actions);
+const relationship = new RelationshipDialog(store, actions);
 const overview = new Overview(store,actions);
 function retint() {
   overview.atlas.retint();
@@ -493,7 +496,7 @@ window.addEventListener('keydown', event => {
   }
 });
 window.addEventListener('beforeunload', event => {
-  if (inspector.unsaved) {
+  if (inspector.unsaved || relationship.unsaved) {
     event.preventDefault();
     event.returnValue = true;
   }

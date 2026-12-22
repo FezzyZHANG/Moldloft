@@ -1116,7 +1116,7 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
   font-weight: 600;
 }
 .edge.via_challenges text { fill: var(--danger); }
-.edge:is(.via, .via_challenges):focus-visible path.edge-main { stroke: var(--attn); }
+.edge[role="button"]:focus-visible path.edge-main { stroke: var(--attn); }
 
 .edge.relates path.edge-main {
   stroke-width: 1.6;
