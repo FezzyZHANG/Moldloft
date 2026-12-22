@@ -14,6 +14,29 @@ export const scopes = {
   engineering: [['tickets', '仅工单'], ['work', '执行相关'], ['linked', '全部关联']],
 };
 
+// Product presentation only. A design stays an ordinary note in storage.
+export const productDesignPrefixes = ['Design · ', '设计 · '];
+const productFaces = {
+  design:   {width:290, lines:4, order:0},
+  question: {width:248, lines:3, order:1},
+  decision: {width:248, lines:3, order:2},
+  source:   {width:176, lines:2, order:3},
+};
+
+function designTitle(note) {
+  if (note.kind !== 'note') return;
+  const prefix = productDesignPrefixes.find(text => note.title?.startsWith(text));
+  if (prefix) return note.title.slice(prefix.length).trim();
+}
+
+export const productTitle = note => designTitle(note) || note.title;
+
+export function productRole(note) {
+  if (note.kind === 'decision') return 'decision';
+  if (note.kind === 'question' && note.state === 'open') return 'question';
+  return designTitle(note) ? 'design' : 'source';
+}
+
 export function readPerspective(view, scope) {
   if (view === 'knowledge' && (scope === 'decisions' || scope === 'open')) return 'product';
   return perspectives.includes(view) ? view : 'all';
@@ -215,7 +238,7 @@ function scopedNoteIds(graph, filter) {
   const product = filter.perspective === 'product';
   if (!product && filter.knowledgeScope !== 'arguments') return null;
   const seeds = new Set((graph.notes || []).filter(n => n.in_graph !== false && (
-    product ? n.kind === 'decision' || (n.kind === 'question' && n.state === 'open') :
+    product ? productRole(n) !== 'source' :
       n.kind === 'claim' || n.kind === 'inference')).map(n => n.id));
   const ids = new Set(seeds);
   for (const link of graph.note_links || []) {
@@ -290,6 +313,7 @@ export function filterItems(graph, filter, local = null, rows = null) {
 }
 
 export function project(graph, collapsed = new Set(), filter = {}) {
+  const product = filter.perspective === 'product';
   // Use one orientation for all projections of a research graph, even if
   // its inferences are folded in the engineering view.
   const research = (graph.notes || []).some(n => n.in_graph !== false && ['claim', 'inference'].includes(n.kind));
@@ -350,15 +374,18 @@ export function project(graph, collapsed = new Set(), filter = {}) {
     }
   }
 
-  if (research) {
+  if (research || product) {
     for (const node of visible.values()) {
       const {ticket, note, drift} = node.data;
       if (!ticket && !note) continue;
       const badge = ticket?.ready || ticket?.blockers?.length || (note || ticket).review_notes?.length ||
         note?.adoption_stale || note?.open_challenges?.length || note?.pending_supports?.length;
       const detail = filter.focus || (filter.perspective === 'knowledge' && filter.knowledgeScope === 'arguments');
-      const lines = detail ? 3 : 2;
-      node.width = detail ? 248 : 202;
+      if (product) node.data.productRole = productRole(note);
+      const face = productFaces[node.data.productRole];
+      const lines = face?.lines ?? (detail ? 3 : 2);
+      node.width = face?.width ?? (detail ? 248 : 202);
+      if (badge || drift) node.width = Math.max(node.width, 202);
       node.height = 66 + (lines - 2) * 17 + (badge ? 21 : 0) + (drift ? 21 : 0);
       node.data.face = {width: node.width, height: node.height, lines};
     }
@@ -369,7 +396,12 @@ export function project(graph, collapsed = new Set(), filter = {}) {
     let source = owner.get(from);
     let target = owner.get(to);
     if (!source || !target || source === target) continue;
-    if (type === 'relates' && source > target) [source, target] = [target, source];
+    if (type === 'relates') {
+      // Orient only undirected associations for layout. Keep both authored endpoints intact.
+      const rank = key => productFaces[visible.get(key).data.productRole].order;
+      const order = product ? rank(source) - rank(target) : 0;
+      if ((order || compare(source, target)) > 0) [source, target] = [target, source];
+    }
     const change = row._proposal || '';
     const id = JSON.stringify(row.inference ? [source, target, type, change, row.via] : [source, target, type, change]);
     if (!bundles.has(id)) {

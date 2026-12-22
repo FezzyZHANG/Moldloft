@@ -1,7 +1,7 @@
 import {Canvas} from './canvas.js';
 import {Inspector} from './inspector.js';
 import {filterItems, groupKey, groupValue, matchesItem, matchesStatus, notesOnly, perspectives,
-  readNeighborhood, readPerspective, readScope, scopes, ticketKey, writeNeighborhood} from './layout.js';
+  productRole, readNeighborhood, readPerspective, readScope, scopes, ticketKey, writeNeighborhood} from './layout.js';
 import {Palette} from './palette.js';
 import {Motion} from './motion.js';
 import {Overview} from './overview.js';
@@ -290,10 +290,11 @@ function renderStats(graph, view, layout) {
   }
   if (notes.length) parts.push(`${notes.length} 笔记`);
   if (view.perspective === 'product') {
-    const decisions = notes.filter(n => n.kind === 'decision').length;
-    const questions = notes.filter(n => n.kind === 'question' && n.state === 'open').length;
-    if (decisions) parts.push(decisions + ' 决策');
-    if (questions) parts.push(questions + ' 未解问题');
+    const counts = {design:0, decision:0, question:0, source:0};
+    for (const note of notes) counts[productRole(note)]++;
+    for (const [role, label] of Object.entries({design:'设计', decision:'决策', question:'未解问题', source:'出处'})) {
+      if (counts[role]) parts.push(counts[role] + ' ' + label);
+    }
   }
   if (view.perspective === 'knowledge') {
     for (const kind of ['claim', 'inference', 'decision', 'question', 'evidence']) {

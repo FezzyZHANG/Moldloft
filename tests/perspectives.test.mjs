@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs} from '../src/moldloft/static/knowledge.js';
-import {edgeTypes, filterItems, foldedInferenceIds, previewOverlay, project, readNeighborhood, readPerspective,
+import {edgeTypes, filterItems, foldedInferenceIds, previewOverlay, productRole, productTitle, project, readNeighborhood, readPerspective,
   readScope, scopes, writeNeighborhood} from '../src/moldloft/static/layout.js';
 import {noteStates} from '../src/moldloft/static/ui.js';
 import {WorkbenchStore} from '../src/moldloft/static/store.js';
@@ -257,6 +257,33 @@ test('Product unites decisions and open questions with their one-hop sources in 
   assert.deepEqual(visible(show({focus:'n:n-old'})), ['n:n-choice','n:n-old']);
   assert.deepEqual(visible(show({search:'wireframe'})), ['n:n-choice']);
   assert.deepEqual(types(show({types:new Set(['supports'])})), []);
+});
+
+test('Product recognizes explicit bilingual design headings on general notes only', () => {
+  const design = {id:'n-new', kind:'note', title:'Design · Recovery'};
+  assert.equal(productRole(design), 'design');
+  assert.equal(productTitle(design), 'Recovery');
+  assert.equal(productRole({...design,kind:'decision'}), 'decision');
+  assert.equal(productRole({...design,kind:'question',state:'open'}), 'question');
+  assert.equal(productRole({...design,kind:'question',state:'resolved'}), 'source');
+  assert.equal(productTitle({...design,kind:'claim'}), design.title);
+  for (const title of ['Design · ', 'design · Recovery', 'Design: Recovery', '关于设计 · 恢复']) {
+    const item = {...design,title};
+    assert.equal(productRole(item), 'source');
+    assert.equal(productTitle(item), title);
+  }
+  const graph = fixture();
+  graph.notes.push(design, {...design,id:'n-copy',title:'设计 · 恢复'}, {...design,id:'n-hidden',in_graph:false});
+  graph.note_links.push({source_note_id:'n-a',relation:'relates',target_id:'n-copy',target_type:'note'});
+  const saved = structuredClone(graph);
+  const output = project(graph,new Set(),{perspective:'product'});
+  assert.deepEqual(visible(output),['n:n-a','n:n-copy','n:n-extra','n:n-new']);
+  assert.equal(productTitle(output.children.find(n => n.id === 'n:n-copy').data.note),'恢复');
+  for (const perspective of ['knowledge','all','engineering']) {
+    const view = project(graph,new Set(),{perspective,engineeringScope:'linked'});
+    assert.ok(view.children.every(n => !n.data.productRole));
+  }
+  assert.deepEqual(graph,saved);
 });
 
 test('joint challenges keep all premise identities and state even when a relation type is hidden', () => {

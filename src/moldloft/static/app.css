@@ -1245,6 +1245,22 @@ html[data-motion=on] .edge:focus-visible .judgment-icon { transform: scale(1.12)
 .item-table .item-id { max-width: 26%; min-width: 34px; }
 .item-table .item-status { padding: 2px 6px; font-size: 12px; }
 
+.item-button:is(.product-design,.product-decision,.product-question) {
+  --flag:var(--product-tone);
+  font-weight:650;
+}
+.item-button.product-design:not([aria-current]) {
+  background:color-mix(in srgb,var(--attn) 12%,var(--panel));
+  box-shadow:inset 3px 0 var(--attn);
+  padding-left:10px;
+}
+.note-item:is(.product-design,.product-decision,.product-question):not([aria-current]) .item-kind {
+  background:var(--product-tone);
+  border-color:var(--product-tone);
+  color:var(--accent-ink);
+}
+.item-button.product-source:not([aria-current],:hover,:focus-visible) { color:var(--ink2); }
+
 @container (max-width: 650px) {
   .item-table thead { position: absolute; clip-path: inset(100%); }
   .item-table tr {

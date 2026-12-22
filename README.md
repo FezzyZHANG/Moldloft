@@ -108,8 +108,10 @@ still demonstrates Git verification.
 1. Open **图谱** and select **校正也能改善新站的预测** in **全量** (all).
    The graph and table share the same data. The inspector keeps your
    selection as you switch views.
-2. **产品** (product) brings together decisions, open questions and their
-   directly linked notes. Find **校正能迁移到新站吗？** beside the claim.
+2. **产品** (product) highlights designs, decisions and open questions.
+   Find **校正能迁移到新站吗？** beside the claim. To show a design, start
+   a general note's title with `Design · ` or `设计 · `. The prefix affects
+   only the Product view. Linked sources stay visible on smaller cards.
    **工程** (engineering) starts with **仅工单** (tickets only). Choose
    **执行相关** to inspect the dashed **经论证** connection or **全部关联**
    for all notes linked to tickets.

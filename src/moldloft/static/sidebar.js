@@ -1,4 +1,4 @@
-import {filterItems, foldedInferenceIds, groupKey, groupValue, notesOnly} from './layout.js';
+import {filterItems, foldedInferenceIds, groupKey, groupValue, notesOnly, productRole, productTitle} from './layout.js';
 import {addNoteLink} from './knowledge.js';
 import {api, graphPath, targetName} from './store.js';
 import {bindForm, button, byId, element, kindNames, noteKinds, options, priorities, showDialog, stateNames, statuses} from './ui.js';
@@ -7,16 +7,13 @@ const empty = text => element('p', {className: 'empty', text});
 const statusText = new Map(statuses);
 const priorityText = new Map(priorities);
 
-function productOrder(note) {
-  if (note.kind === 'decision' || (note.kind === 'question' && note.state === 'open')) return 0;
-  return note.kind === 'note' ? 1 : 2;
-}
+const productOrder = {design:0, decision:1, question:2, source:3};
 
 // Keep the source notes searchable even when the canvas draws their arguments as paths.
 export function indexItems(graph, view) {
   const items = filterItems(graph, view);
   if (view.perspective === 'product') {
-    items.notes.sort((a, b) => productOrder(a) - productOrder(b));
+    items.notes.sort((a, b) => productOrder[productRole(a)] - productOrder[productRole(b)]);
   } else if (view.perspective === 'knowledge' && !view.search?.trim()) {
     const folded = foldedInferenceIds(graph, view);
     items.notes = items.notes.filter(note => !folded.has(note.id));
@@ -181,9 +178,12 @@ export class Sidebar {
 
   itemButton(type, row, {table = false} = {}) {
     const key = targetName(type, row.id);
+    const role = type === 'note' && this.store.view.perspective === 'product' && productRole(row);
+    const caption = role === 'design' ? productTitle(row) : row.title;
+    const style = role ? ' product-' + role : '';
     if (table) {
-      const node = button(row.title, () => this.actions.pickNode(type, row.id), {
-        className: 'item-button', title: `${row.title} (${key})`,
+      const node = button(caption, () => this.actions.pickNode(type, row.id), {
+        className: 'item-button' + style, title: `${row.title} (${key})`,
         'data-item': `${type}:${row.id}`,
       });
       node.prepend(element('span', {className: 'item-id', text: key, title:key}));
@@ -204,15 +204,16 @@ export class Sidebar {
       return node;
     }
     const node = button(null, () => this.actions.pickNode(type, row.id), {
-      className: 'item-button note-item',
+      className: 'item-button note-item' + style,
       title: `${row.title} (${key})`, 'data-item': `${type}:${row.id}`,
     });
     node.append(
-      element('span', {className: 'item-title', text: row.title}),
+      element('span', {className: 'item-title', text: caption}),
       element('span', {className: 'item-id', text: key, title: key}),
       element('span', {className: 'item-note-meta'},
         element('span', {className: `item-state state-${row.state}`, text: stateNames[row.state] || row.state}),
-        element('span', {className: `item-kind kind-${row.kind}`, text: kindNames[row.kind], title: row.kind})),
+        element('span', {className: `item-kind kind-${row.kind}`,
+          text: role === 'design' ? '设计' : kindNames[row.kind], title: row.kind})),
     );
     return node;
   }
@@ -340,7 +341,8 @@ export class Sidebar {
     const list = byId('list-view');
     const rows = [
       ...tickets.map(row => ['ticket', row, statusText.get(row.status), priorityText.get(row.priority), row.group_name || '未分组']),
-      ...notes.map(row => ['note', row, stateNames[row.state] || row.state, kindNames[row.kind],
+      ...notes.map(row => ['note', row, stateNames[row.state] || row.state,
+        this.store.view.perspective === 'product' && productRole(row) === 'design' ? '设计' : kindNames[row.kind],
         row.in_graph ? '图谱笔记' : '概览 / 参考']),
     ];
     if (!rows.length) {

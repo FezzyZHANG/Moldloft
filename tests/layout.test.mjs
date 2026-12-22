@@ -223,6 +223,32 @@ test('parallel arguments keep separate routes, labels and cache identities besid
   assert.notEqual(geometryKey(show()),key);
 });
 
+test('Product gives design and open work more space without reversing directed links or losing badges', async () => {
+  const input = graph([],[],[
+    {...note('n-first'),kind:'decision'}, {...note('n-last'),title:'Design · Feedback'},
+    {...note('n-ask'),kind:'question',state:'open'}, {...note('n-data'),kind:'evidence'},
+    {...note('n-review'),review_notes:['n-data']},
+  ],[link('n-first','relates','note','n-last'),link('n-data','supports','note','n-first'),
+    link('n-first','relates','note','n-ask'),link('n-review','relates','note','n-ask')]);
+  const show = drift => project(input,new Set(),{perspective:'product',drift});
+  const output = await compute(show());
+  verifyGeometry(output);
+  const face = id => output.children.find(n => n.id === noteKey(id)).data.face;
+  const design = face('n-last'), source = face('n-data');
+  for (const key of ['n-first','n-ask']) {
+    const primary = face(key);
+    assert.ok(design.width > primary.width && primary.width > source.width);
+    assert.ok(design.height > primary.height && primary.height > source.height);
+  }
+  const route = row => output.edges.find(edge => edge.data.edges[0] === row);
+  assert.deepEqual(route(input.note_links[0]).sources, [noteKey('n-last')]);
+  assert.deepEqual(route(input.note_links[1]).sources, [noteKey('n-data')]);
+  assert.deepEqual(route(input.note_links[1]).targets, [noteKey('n-first')]);
+  assert.ok(face('n-review').height > source.height && face('n-review').width > source.width);
+  const drift = new Map([[1,{target_type:'note',target_id:'n-review',status:'missing'}]]);
+  assert.ok(show(drift).children.find(n => n.id === noteKey('n-review')).height > face('n-review').height);
+});
+
 test('a collapsed-group cycle keeps both routed dependencies', async () => {
   const input = graph([ticket(1, null, 'A'), ticket(2, null, 'B'), ticket(3, null, 'B'), ticket(4, null, 'A')],
     [edge(1, 2), edge(3, 4)]);

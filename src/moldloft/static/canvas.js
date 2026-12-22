@@ -8,7 +8,7 @@ import {reviewAnchor, routeGeometry} from './connectors.js';
 import {GraphGrid} from './graph-grid.js';
 import {Emblem} from './emblem.js';
 import {Glass} from './glass.js';
-import {perspectives, ticketKey, viaLabels} from './layout.js';
+import {perspectives, productTitle, ticketKey, viaLabels} from './layout.js';
 import {judgmentIcon, judgmentLabel} from './relationship.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
@@ -59,6 +59,8 @@ function noteAccentDashes(height) {
 export const EDGE_TONES = Object.freeze(['info', 'info-soft', 'attn', 'danger', 'struct', 'muted', 'neutral']);
 
 export function nodeTone(data) {
+  if (data?.productRole === 'design') return 'attn';
+  if (data?.productRole === 'source') return 'muted';
   if (data?.ticket) {
     const {status, blockers, ready} = data.ticket;
     if (status === 'closed') return 'muted';
@@ -851,11 +853,13 @@ export class Canvas {
   }
 
   card(node, {x, y, width, height}, data, selected, connect, center, proposalPreview) {
-    const {ticket, note, hasChildren, collapsed, drift} = data;
+    const {ticket, note, hasChildren, collapsed, drift, productRole: role} = data;
     const item = ticket || note;
-    const caption = item?.title ?? data.label;
+    const design = role === 'design';
+    const primary = role && role !== 'source';
+    const caption = design ? productTitle(note) : item?.title ?? data.label;
     const isNew = ticket && typeof ticket.id === 'string' && ticket.id.startsWith('new:');
-    const index = isNew ? '新增' : ticket ? `#${ticket.id}` : kindNames[note?.kind] ?? '分组';
+    const index = isNew ? '新增' : ticket ? `#${ticket.id}` : design ? '设计' : kindNames[note?.kind] ?? '分组';
     const state = ticket ? statusNames[ticket.status] : stateNames[note?.state];
     const meta = [center && '中心', index, state].filter(Boolean).join(' · ');
     const classes = [
@@ -865,6 +869,7 @@ export class Canvas {
       ticket?.blockers?.length ? 'is-blocked' : '',
       ticket && ['done', 'closed'].includes(ticket.status) ? 'is-terminal' : '',
       note ? `kind-${note.kind}` : '', note ? `state-${note.state}` : '',
+      role ? 'product-' + role : '',
       selected === node.id ? 'selected' : '', connect?.key === node.id ? 'connect-source' : '',
       center ? 'local-center' : '', isNew ? 'preview-item' : '',
     ].filter(Boolean);
@@ -877,14 +882,15 @@ export class Canvas {
     if (item) {
       card.append(svg('path', {class: 'node-sights', 'aria-hidden': 'true',
         d: `M-5 6V-5H6 M${width - 6} -5h11V6 M${width + 5} ${height - 6}v11h-11 M6 ${height + 5}H-5v-11`}));
-      card.append(note ? noteAccentDashes(height) : svg('rect', {class: 'node-accent', x: 0, y: 0, width: 4, height}));
+      card.append(note && !primary ? noteAccentDashes(height) :
+        svg('rect', {class: 'node-accent', x: 0, y: 0, width: 4, height}));
       const shortLabel = center ? '中心 ' + index : index;
       const available = width - (hasChildren ? 60 : 30);
       card.append(svg('text', {x: 14, y: 19, class: 'node-meta'}, meta),
         svg('text', {x: 22, y: 46, class: 'node-index', 'aria-hidden': 'true',
           'font-size': Math.min(36, Math.floor(available / shortLabel.length))}, shortLabel));
     }
-    this.context.font = '600 14px system-ui, sans-serif';
+    this.context.font = primary ? '700 16px system-ui, sans-serif' : '600 14px system-ui, sans-serif';
     const maxLines = data.face?.lines || (item ? 2 : 1);
     const measure = text => this.context.measureText(text).width;
     const lines = wrapText(caption, width - (hasChildren ? 60 : 29), measure, maxLines);
@@ -894,12 +900,26 @@ export class Canvas {
       const measured = Math.max(1, measure(lines[0]));
       card.style.setProperty('--label-limit', Math.floor(14 * (width - 60) / measured) + 'px');
     } else {
-      const [short] = wrapText(caption, (width - 36) * 14 / 22, measure, 1);
-      card.append(svg('text', {class: 'node-summary', x: 21, y: 54, 'font-size': 22, 'aria-hidden': 'true'}, short));
+      const available = width - 36;
+      // Avoid an orphan on near-fits. Longer primary titles get two full-size lines.
+      const fit = primary ? Math.floor(available * 16 / measure(caption)) : 22;
+      const size = fit >= 20 ? Math.min(fit, 22) : 22;
+      const short = wrapText(caption, available * (primary ? 16 : 14) / size, measure, primary ? 2 : 1);
+      const baseline = primary && short.length === 2 ? 49 : 54;
+      short.forEach((line, i) => card.append(svg('text', {
+        class: 'node-summary', x: 21, y: baseline + i * 24, 'font-size': size, 'aria-hidden': 'true',
+      }, line)));
     }
     lines.forEach((line, i) => card.append(svg('text', {
       class: 'node-title', x: item ? 14 : 12, y: (item ? 41 : 25) + 17 * i,
     }, line)));
+    if (design && note.summary && lines.length < maxLines) {
+      this.context.font = '400 13px system-ui, sans-serif';
+      const summary = wrapText(note.summary, width - 29, measure, maxLines - lines.length);
+      summary.forEach((line, i) => card.append(svg('text', {
+        class: 'design-summary', x:14, y:44 + (i + lines.length) * 17, 'aria-hidden':'true',
+      }, line)));
+    }
     const count = ticket?.blockers?.length || 0;
     const premise = item?.review_notes?.length || note?.adoption_stale;
     const challenge = note?.open_challenges?.length;
@@ -915,7 +935,7 @@ export class Canvas {
       ['drifted', drift?.drifted ? `代码已漂移 ${drift.drifted}` : ''],
       ['missing', drift?.missing ? `锚点缺失 ${drift.missing}` : ''],
     ]);
-    card.setAttribute('aria-label', [meta, ...hints, ...code, caption].join(' · '));
+    card.setAttribute('aria-label', [meta, ...hints, ...code, item?.title ?? caption].join(' · '));
     if (!item && proposalPreview) return card;
     if (hasChildren && !proposalPreview) {
       const control = svg('g', {class: 'node-toggle', transform: `translate(${width - 29} 8)`,

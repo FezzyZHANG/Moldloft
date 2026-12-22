@@ -140,14 +140,20 @@ different perspective.
 | --- | --- | --- |
 | 全量 | default | Tickets, containment, dependencies, notes and note links, with the existing filters. |
 | 知识 | `?view=knowledge` | All note kinds (**全部知识**) or claims and their arguments (**命题**, `scope=arguments`). |
-| 产品 | `?view=product` | Decisions, open questions and their immediate note neighbors in either direction. |
+| 产品 | `?view=product` | Designs, decisions, open questions and their immediate note neighbors in either direction. |
 | 工程 | `?view=engineering` | Tickets and dependencies by default (**仅工单**), with optional notes. |
 
 The range selector applies to both canvas and table. **知识** and **产品**
 set aside tickets, status and group filters, and the show-notes toggle.
 Older knowledge URLs with `scope=decisions` or `scope=open` open **产品**.
-The Product index and table list decisions and open questions first, then
-general notes, then other sources. Links retain their original meaning.
+
+In **产品**, give a general note a title beginning with `Design · ` or `设计 · `
+followed by the design name. These exact [title prefixes](src/moldloft/static/layout.js)
+control presentation only. The original title and note kind stay intact.
+Designs get the largest cards. Decisions and open questions follow, with
+smaller cards for sources. The index and table put these three primary roles
+first. The layout places designs and open questions before decisions and
+sources on undirected associations. Directed links keep their original direction.
 
 In **知识**, a complete argument can appear as paths from its inputs to
 its conclusion. Paths sharing an inference count as one argument. Open a
