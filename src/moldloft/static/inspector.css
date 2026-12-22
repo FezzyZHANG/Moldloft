@@ -229,6 +229,9 @@ button.text-link.related-item {
 }
 .reviewed-challenge { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
 .judge-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
   margin-left: auto;
   padding: 3px 6px;
@@ -344,4 +347,5 @@ button.text-link.related-item {
   .inspector-heading button, .inspector-heading .badge { margin-left: auto; }
   .editor-fields .field-grid { grid-template-columns: 1fr; }
   .relation-row { gap: 6px; }
+  .judge-link .judgment-icon { display: none; }
 }

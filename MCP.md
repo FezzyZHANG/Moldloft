@@ -65,6 +65,8 @@ proposal receipt has just the three keys listed below.
   `review` with `state` (`accepted`, `disputed`, `rejected`), `rationale`,
   `source_version`, `target_version`, `reviewed_at` and `stale`. Versions follow
   link direction (blocker to blocked for dependencies) even on incoming rows.
+  An absent `review` means accepted by default. Only an explicit save records
+  a timestamp. Clearing the judgment restores the default and omits `review`.
   A judgment applies only to that relationship. It does not change a claim,
   acknowledge evidence or unblock a ticket. MCP cannot write these judgments.
   Saved `anchors` carry the authored and computed fields described

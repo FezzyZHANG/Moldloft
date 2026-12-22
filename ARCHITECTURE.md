@@ -64,9 +64,10 @@ notices. They never change an authored state, a blocker or readiness. Traversal
 stops at off-graph notes and tracks visited items. Claims and inferences use the
 existing note IDs, version checks, search index and Git anchors.
 
-**Relationship reviews.** A human can record a judgment on an existing note
-link or ticket dependency at the graph revision they inspected. Each link
-stores its latest judgment, rationale, timestamp and both endpoint versions.
+**Relationship reviews.** Note links and ticket dependencies are accepted by
+default (`review_json` is absent or NULL). A human can save an explicit
+judgment at the graph revision they inspected. Each reviewed link stores its
+latest judgment, rationale, timestamp and both endpoint versions.
 The graph revision advances while item versions stay unchanged. Reads mark a
 review stale if either version has changed. Clearing the judgment or removing
 the link removes that record. The judgment has no effect on the underlying

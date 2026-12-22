@@ -7,11 +7,11 @@ import {Motion} from './motion.js';
 import {Overview} from './overview.js';
 import {readMode, Shell} from './shell.js';
 import {Review} from './review.js';
-import {RelationshipDialog} from './relationship.js';
+import {judgmentIcon, judgmentLabel, RelationshipDialog} from './relationship.js';
 import {Sidebar} from './sidebar.js';
 import {findItem, localCenter, readTarget, targetName, targetParam, WorkbenchStore} from './store.js';
 import {ThemeManager, THEMES} from './theme.js';
-import {button, byId, kindNames, options} from './ui.js';
+import {button, byId, element, kindNames, options} from './ui.js';
 
 function report(error) {
   byId('notice-text').textContent = error.message || String(error);
@@ -79,7 +79,7 @@ matchMedia('(prefers-color-scheme: dark)').onchange = retint;
 actions.themes = THEMES;
 actions.setTheme = id => theme.set(id);
 const canvas = new Canvas(actions);
-new Palette(store, actions);
+const palette = new Palette(store, actions);
 const shell = new Shell(store, actions);
 const motion = new Motion(overview.atlas,canvas);
 let navigation = 0;
@@ -301,7 +301,8 @@ function renderStats(graph, view, layout) {
     if (count) parts.push(`${count} 条${label}`);
   }
   if (!parts.length) parts.push('0 笔记');
-  byId('graph-stats').textContent = [...parts, 'r' + graph.revision].join(' · ');
+  byId('graph-counts').textContent = [...parts, 'r' + graph.revision].join(' · ');
+  palette.updateRelationships(layout);
 }
 
 function renderMessage(message, view, inspection) {
@@ -484,6 +485,9 @@ for (const [id, key, read] of [
   });
 }
 const legend = document.querySelector('.legend');
+for (const review of [{state:'accepted'}, {state:'disputed'}, {state:'rejected'}, {state:'accepted', stale:true}]) {
+  byId('judgment-key').append(element('span', {}, judgmentIcon(review), review.stale ? '需复核' : judgmentLabel(review)));
+}
 legend.addEventListener('change', () => store.updateView({
   types: new Set([...legend.querySelectorAll(':checked')].map(input => input.value)),
 }));

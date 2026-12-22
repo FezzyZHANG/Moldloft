@@ -2,7 +2,7 @@ import {AnchorPanel} from './anchors.js';
 import {AttentionSaver, ItemDraft} from './draft.js';
 import {inputReviews, reviewedLabel} from './input-review.js';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs, sameLink} from './knowledge.js';
-import {judgmentLabel} from './relationship.js';
+import {judgmentIcon, judgmentLabel} from './relationship.js';
 import {markdown} from './markdown.js';
 import {api, findItem, graphPath, readTarget, targetName} from './store.js';
 import {bindForm, button, byId, element, field, fieldLabels, kindNames, noteKinds, noteStates, options, priorities,
@@ -585,10 +585,12 @@ export class Inspector {
       const title = record.relation ?
         record.source_note_id + ' · ' + relationLabels[record.relation] + ' → ' + targetName(record.target_type, record.target_id) :
         '#' + record.blocker_id + ' → #' + record.blocked_id;
-      return button(text, () => this.actions.reviewRelationship(record), {
+      const action = button(text, () => this.actions.reviewRelationship(record), {
         className: 'judge-link' + (record.review?.stale ? ' dirty' : ''),
         'aria-label': '关系判断 · ' + title + ' · ' + text,
       });
+      if (record.review) action.append(judgmentIcon(record.review));
+      return action;
     };
     const row = (label, link, remove, record) => element('li', {className: 'relation-row'},
       element('span', {className: 'muted', text: label}), link,

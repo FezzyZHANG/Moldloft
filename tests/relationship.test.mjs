@@ -3,6 +3,8 @@ import test from 'node:test';
 import {bindEdge} from '../src/moldloft/static/canvas.js';
 import {judgmentLabel, relationship, RelationshipDialog} from '../src/moldloft/static/relationship.js';
 import {Inspector} from '../src/moldloft/static/inspector.js';
+import {Palette} from '../src/moldloft/static/palette.js';
+import {project} from '../src/moldloft/static/layout.js';
 
 const note = {source_note_id:'n-z', relation:'relates', target_type:'note', target_id:'n-a'};
 const ticket = {blocker_id:10, blocked_id:2};
@@ -61,7 +63,7 @@ test('single real edges support click and keyboard, bundles and virtual paths re
 });
 
 test('inspector opens each real relationship from either end, excluding containment and review hints', t => {
-  globalThis.document = {createElement: () => new Node()};
+  globalThis.document = {createElement: () => new Node(), createElementNS: () => new Node()};
   t.after(() => { delete globalThis.document; });
   const graph = fixture();
   graph.tickets.push({id:11, parent_id:10});
@@ -79,7 +81,14 @@ test('inspector opens each real relationship from either end, excluding containm
     });
     inspector.renderRelations();
     for (const list of inspector.relations.children) for (const item of list.children) {
-      for (const child of item.children) if (child.className?.includes('judge-link')) child.dispatchEvent(new Event('click'));
+      for (const child of item.children) if (child.className?.includes('judge-link')) {
+        child.dispatchEvent(new Event('click'));
+        const saved = clicked.at(-1).review;
+        assert.equal(child.textContent, saved ? '需复核 · 存疑' : '默认认可');
+        assert.ok(child['aria-label'].endsWith(child.textContent));
+        assert.equal(child.children.length, saved ? 1 : 0);
+        if (saved) assert.equal(child.children[0]['aria-hidden'], true);
+      }
     }
     return clicked;
   }
@@ -87,6 +96,45 @@ test('inspector opens each real relationship from either end, excluding containm
   assert.deepEqual(reviews('note','n-a'),[graph.note_links[0],challenge]);
   assert.deepEqual(reviews('ticket',10),[graph.edges[0]]);
   assert.deepEqual(reviews('ticket',2),[graph.edges[0],verification]);
+});
+
+test('footer checks visible links inside bundles without changing ordinary palette search', t => {
+  const doc = new Node();
+  globalThis.document = Object.assign(doc, {createElement: () => new Node(), getElementById: id => doc.querySelector(id)});
+  t.after(() => { delete globalThis.document; });
+  const graph = fixture();
+  graph.edges[0].review = {...review, state:'accepted'};
+  const reversed = {...note, source_note_id:'n-a', target_id:'n-z', review:{state:'rejected'}};
+  graph.note_links.push(reversed, {...note, relation:'supports', review:{state:'accepted'}},
+    {...note, relation:'challenges'});
+  const store = {graph, graphs:[], view:{}};
+  const clicked = [];
+  const palette = new Palette(store, {run: fn => fn(), reviewRelationship: row => clicked.push(row)});
+  palette.list.querySelectorAll = () => palette.list.children;
+  palette.query.removeAttribute = name => delete palette.query[name];
+  const layout = project(graph);
+  palette.updateRelationships(layout);
+  assert.equal(palette.check.textContent, '3 条关系待核对');
+  palette.check.onclick();
+  assert.equal(palette.rows.length, 3);
+  assert.ok(palette.rows.some(row => row.title === 'Measure → Publish' && row.detail.includes('需复核')));
+  palette.query.value = '不认可';
+  palette.search();
+  assert.deepEqual(palette.rows.map(row => row.title), ['New stations → Existing stations']);
+  palette.choose(0);
+  assert.deepEqual(clicked, [reversed]);
+  palette.open();
+  assert.ok(palette.rows.some(row => row.title === '新建工单'));
+  palette.dialog.close();
+  palette.updateRelationships(project(graph, new Set(), {types:new Set(['supports'])}));
+  assert.equal(palette.check.hidden, true);
+  store.preview = {};
+  palette.updateRelationships(layout);
+  assert.equal(palette.check.hidden, true);
+  store.preview = null;
+  store.view.connect = {id:10};
+  palette.updateRelationships(layout);
+  assert.equal(palette.check.hidden, true);
 });
 
 function setup(t) {
@@ -108,7 +156,7 @@ function setup(t) {
   return {store,editor,actions,requests,refreshes,server};
 }
 
-test('opening waits for the inspector, never guesses a state, and an IME cannot commit partial text', async t => {
+test('implicit acceptance stays unwritten until save, after the inspector and IME finish', async t => {
   const {store,editor,actions,requests,refreshes} = setup(t);
   delete store.graph.note_links[0].review;
   actions.guard = async () => { throw new Error('item save failed'); };
@@ -116,10 +164,17 @@ test('opening waits for the inspector, never guesses a state, and an IME cannot 
   assert.ok(!editor.dialog.open);
   actions.guard = fn => { store.graph.revision++; return fn(); };
   await editor.open(note);
-  assert.equal(editor.state.value,'');
+  assert.equal(editor.state.value,'accepted');
+  assert.equal(judgmentLabel(editor.current.review),'默认认可');
+  assert.ok(editor.context.children.some(node => node.textContent === '默认认可 · 尚未单独评议'));
   assert.equal(editor.clear.hidden,true);
-  await editor.save(false);
-  editor.state.value = 'accepted';
+  assert.equal(editor.unsaved,false);
+  assert.equal(editor.canLeave(),true);
+  editor.dialog.close();
+  assert.equal(requests.length,0);
+  assert.equal(store.graph.note_links[0].review,undefined);
+  actions.guard = fn => fn();
+  await editor.open(note);
   editor.rationale.oncompositionstart();
   editor.rationale.value = 'a';
   await editor.save(false);
@@ -133,6 +188,18 @@ test('opening waits for the inspector, never guesses a state, and an IME cannot 
     body:{link:note,revision:8,state:'accepted',rationale:'保留 original'}}]);
   assert.deepEqual(refreshes,['my.graph']);
   assert.equal(editor.dialog.open,false);
+
+  await editor.open(note);
+  await editor.save(false);
+  assert.deepEqual(requests[1].body,{link:note,revision:8,state:'accepted',rationale:''});
+  for (const state of ['disputed','rejected']) {
+    store.graph.note_links[0].review = {...review,state};
+    await editor.open(note);
+    assert.equal(editor.state.value,state);
+    assert.equal(editor.unsaved,false);
+    assert.equal(editor.clear.hidden,false);
+    editor.dialog.close();
+  }
 });
 
 test('the upgrade warning follows the inspected schema on open and recheck', async t => {
@@ -175,7 +242,7 @@ test('a conflict keeps the inspected revision and both draft fields, clearing is
   assert.equal(editor.current.revision,7);
   assert.match(editor.error.textContent,/未保存/);
   assert.ok(editor.unsaved);
-  globalThis.confirm = () => false;
+  globalThis.confirm = message => { assert.match(message,/默认认可/); return false; };
   t.after(() => { delete globalThis.confirm; });
   editor.clear.onclick();
   assert.equal(requests.length,1);

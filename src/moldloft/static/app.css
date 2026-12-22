@@ -1118,6 +1118,24 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
 .edge.via_challenges text { fill: var(--danger); }
 .edge[role="button"]:focus-visible path.edge-main { stroke: var(--attn); }
 
+.edge .judgment-icon {
+  overflow: visible;
+  pointer-events: all;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+:where(html:not(.touch-active)) .edge:hover .judgment-icon > circle:first-child,
+.edge:focus-visible .judgment-icon > circle:first-child {
+  stroke: var(--ink);
+  stroke-width: 2;
+  paint-order: stroke fill;
+}
+
+html[data-motion=on] .edge .judgment-icon { transition: transform .12s ease-out; }
+html[data-motion=on]:not(.touch-active) .edge:hover .judgment-icon,
+html[data-motion=on] .edge:focus-visible .judgment-icon { transform: scale(1.12); }
+
 .edge.relates path.edge-main {
   stroke-width: 1.6;
   stroke-dasharray: 2 5;
@@ -1159,7 +1177,8 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
   font: 11px var(--mono);
 }
 
-.has-highlight > .edge:not(.highlighted) {
+/* Keep judgments legible and the canvas-colored gap in double lines opaque. */
+.has-highlight > .edge:not(.highlighted) > :is(.edge-main, text) {
   opacity: .23;
 }
 

@@ -4,12 +4,12 @@ import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
 import {button, byId, element, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
 import {cardElevation, FloatingGraph} from './relief.js';
-import {routeGeometry} from './connectors.js';
+import {reviewAnchor, routeGeometry} from './connectors.js';
 import {GraphGrid} from './graph-grid.js';
 import {Emblem} from './emblem.js';
 import {Glass} from './glass.js';
 import {ticketKey, viaLabels} from './layout.js';
-import {judgmentLabel} from './relationship.js';
+import {judgmentIcon, judgmentLabel} from './relationship.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
 
@@ -17,11 +17,15 @@ const statusNames = Object.fromEntries(statuses);
 
 // Bundles and folded paths are navigation aids. Never assign a judgment
 // to a representative row or to one of the proposal's hypothetical links.
+function singleLink(type, items, preview) {
+  if (!preview && !viaLabels[type] && items?.length === 1 && !items[0]._proposal) return items[0];
+}
+
 export function bindEdge(group, type, items, label, actions, {connect, preview}) {
   const first = items?.[0];
   if (!first) return;
   const via = viaLabels[type];
-  const reviewable = !via && !preview && !first._proposal && !connect && items.length === 1;
+  const reviewable = !connect && singleLink(type, items, preview);
   const follow = event => {
     event.stopPropagation();
     if (reviewable) actions.reviewRelationship(first);
@@ -747,8 +751,8 @@ export class Canvas {
       const desc = (items || []).map(row => viaLabels[type] ? `${viaLabels[type]} ${row.via}` : type === 'requires'
         ? `#${row.blocker_id} → #${row.blocked_id}`
         : `${row.source_note_id} → ${row.target_type === 'ticket' ? `#${row.target_id}` : row.target_id}`);
-      const judgment = !preview && items?.length === 1 && items[0].review;
-      const title = label + (judgment ? ' · ' + judgmentLabel(judgment) : '') + '\n' + desc.join('\n');
+      const link = singleLink(type, items, preview);
+      const title = label + (link ? ' · ' + judgmentLabel(link.review) : '') + '\n' + desc.join('\n');
       if (desc.length) group.append(svg('title', {}, title));
       const outgoing = type === 'relates' ? {} : {'marker-end': `url(#arrow-${type}-${markerTone})`};
       const geometry = routeGeometry(edge.sections || [], origin, from, to);
@@ -760,6 +764,16 @@ export class Canvas {
         ];
         binding.sections.push({points, paths});
         group.append(...paths);
+      }
+      const anchor = link?.review && reviewAnchor(geometry, type !== 'relates');
+      if (anchor) {
+        const node = svg('g', {class:'edge-judgment'});
+        const icon = judgmentIcon(link.review);
+        icon.setAttribute('x', -9);
+        icon.setAttribute('y', -9);
+        node.append(icon);
+        binding.labels.push({node, anchor});
+        group.append(node);
       }
       bindEdge(group, type, items, title, this.actions, request);
       for (const label of edge.labels || []) {

@@ -142,8 +142,11 @@ matching tickets and their linked canvas notes.
 
 - An edge `A → B` means B depends on A. An `open` ticket is ready when every
   direct blocker is `done`. A `closed` blocker still blocks.
-- Click a single note link or ticket dependency, or choose **评议** in either
-  endpoint's inspector, to record a judgment and optional reason for that link.
+- Each note link or ticket dependency starts at **默认认可** (accepted by
+  default). Click the link or its judgment in either endpoint's inspector
+  to save an explicit judgment and optional reason. **恢复默认认可** clears
+  that record. Click **关系待核对** in the graph footer to find disputed,
+  rejected or stale relationships in the current view.
 - A parent groups its descendants. Children inherit their root's group name.
   Add a dependency explicitly when one ticket must wait for another.
 - Write a `claim` (命题) for a testable statement and an `inference` (论证)

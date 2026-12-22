@@ -66,3 +66,30 @@ export function routePath(points, a, b, origin) {
   }
   return d;
 }
+
+// t is cumulative route length, even for unordered compound sections.
+// Pick once per layout so a change of viewpoint never moves the mark to a different leg.
+export function reviewAnchor(parts, directed) {
+  let longest = 0, anchor;
+  for (const points of parts) {
+    for (let i = 1; i < points.length; i++) {
+      const start = points[i-1], end = points[i];
+      if (end.t - start.t <= longest) continue;
+      longest = end.t - start.t;
+      anchor = {start, end, arrow: directed && end.t === 1};
+    }
+  }
+  return anchor;
+}
+
+// Keep the glyph at 18 CSS pixels where space permits. In a short gap
+// place it beside the arrowhead instead of covering the direction of travel.
+export function reviewPose({start, end, arrow}, a, b, origin, zoom) {
+  const p = routePoint(start, a, b, origin), q = routePoint(end, a, b, origin);
+  const vertical = start.x === end.x;
+  const span = Math.abs(vertical ? q.y - p.y : q.x - p.x);
+  const radius = Math.min(9 / zoom, 13, Math.max(1, span/2 - 1));
+  const offset = arrow && Math.hypot(end.x-start.x, end.y-start.y) < 64 ? radius + 6 : 0;
+  return {x:(p.x + q.x)/2 + (vertical ? offset : 0),
+    y:(p.y + q.y)/2 - (vertical ? 0 : offset), k:radius/9};
+}

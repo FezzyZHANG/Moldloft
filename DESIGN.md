@@ -299,12 +299,23 @@ Either endpoint's inspector offers the same action in reading mode. The dialog
 shows the link's stored direction, endpoint versions and text. Click an endpoint
 title to open it. A stale judgment keeps the reviewed versions visible for comparison.
 
-Saving records a judgment and optional reason for that relationship alone.
+**图层 → 关系判断** explains the marks on individual links. A plain line
+means **默认认可** (accepted by default). A circle with a check marks explicit
+acceptance, a diamond with a question mark indicates doubt, and a clipped
+square with a cross indicates rejection. A broken ring around any mark means
+an endpoint has changed and the judgment needs review (**需复核**).
+
+Click **关系待核对** in the graph footer to search disputed, rejected and
+stale relationships in the current view. The count includes each underlying
+link in a bundle once. Select a result to open its judgment. The shortcut
+stays hidden during connection and proposal preview.
+
+Saving records a timestamp, judgment and optional reason for that relationship alone.
 It leaves evidence admission, challenge assessment and ticket readiness intact.
 The first save upgrades the database to schema 4. Stop older writers and back up
 first. A conflicting save keeps the draft open. **核对新版本** displays the
 latest endpoints and saved judgment alongside the draft for a separate save.
-Clearing a judgment requires confirmation and leaves the relationship in place.
+**恢复默认认可** asks for confirmation, clears the record and leaves the link in place.
 
 During proposal preview or ticket connection, dependency clicks select the
 blocked ticket and note-link clicks select the source note. A bundled edge
