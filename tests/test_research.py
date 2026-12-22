@@ -308,10 +308,10 @@ class ResearchTests(StoreCase):
         manifest = archive / "manifest.yaml"
         current = manifest.read_text(encoding="utf-8")
         self.assertIn("format_version: 2\n", current)
-        manifest.write_text(current.replace("format_version: 2", "format_version: 3"), encoding="utf-8")
+        manifest.write_text(current.replace("format_version: 2", "format_version: 4"), encoding="utf-8")
         for action in (lambda: import_workspace(self.root / "new.db", archive),
                        lambda: export_workspace(self.store, archive)):
-            with self.assertRaisesRegex(DomainError, "Unsupported workspace format 3"):
+            with self.assertRaisesRegex(DomainError, "Unsupported workspace format 4"):
                 action()
         note = archive / "graphs" / "default" / "notes" / "n-e.md"
         text = note.read_text(encoding="utf-8")

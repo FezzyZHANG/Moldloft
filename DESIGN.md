@@ -293,9 +293,34 @@ measure 7 × 7 stroke widths. Support arrows use 15 × 15 graph units
 so the two rails can change width independently of the arrowhead.
 They appear on terminal route sections. Open markers use a 1.85-unit stroke
 with round caps and joins. A transparent 12-unit stroke (24 with touch
-targets) gives every edge a continuous click target. Clicking a dependency selects its
-blocked ticket. Clicking a note link selects its source note. A bundled edge
-uses the first underlying relation. Hovering a connected card highlights
+targets) gives every edge a continuous click target. Click a single note link or
+ticket dependency, or press Enter or Space when it has focus, to open **关系判断**.
+Either endpoint's inspector offers the same action in reading mode. The dialog
+shows the link's stored direction, endpoint versions and text. Click an endpoint
+title to open it. A stale judgment keeps the reviewed versions visible for comparison.
+
+**图层 → 关系判断** explains the marks on individual links. A plain line
+means **默认认可** (accepted by default). A circle with a check marks explicit
+acceptance, a diamond with a question mark indicates doubt, and a clipped
+square with a cross indicates rejection. A broken ring around any mark means
+an endpoint has changed and the judgment needs review (**需复核**).
+
+Click **关系待核对** in the graph footer to search disputed, rejected and
+stale relationships in the current view. The count includes each underlying
+link in a bundle once. Select a result to open its judgment. The shortcut
+stays hidden during connection and proposal preview.
+
+Saving records a timestamp, judgment and optional reason for that relationship alone.
+It leaves evidence admission, challenge assessment and ticket readiness intact.
+The first save upgrades the database to schema 4. Stop older writers and back up
+first. A conflicting save keeps the draft open. **核对新版本** displays the
+latest endpoints and saved judgment alongside the draft for a separate save.
+**恢复默认认可** asks for confirmation, clears the record and leaves the link in place.
+
+During proposal preview or ticket connection, dependency clicks select the
+blocked ticket and note-link clicks select the source note. A bundled edge
+navigates to its first underlying relation. A folded path opens the inference.
+Hovering a connected card highlights
 adjacent edges and dims other edges to opacity 0.23. At map scale the outline
 responds immediately. The caption and route emphasis wait 65 ms to avoid
 flashing across tiny cards during a sweep. Keyboard focus and clicks remain

@@ -9,11 +9,21 @@ knows, why it made a decision and which work depends on it.
 one SQLite database. The workbench has a Chinese interface and accepts content
 in English and Chinese.
 
+Each note link and ticket dependency starts at **默认认可** (accepted by
+default), with no saved judgment. Click a single link to accept, dispute
+or reject it and add an optional reason. These judgments leave evidence
+checks and ticket readiness unchanged.
+
+When either endpoint changes version, the saved judgment is marked
+**需复核**. Click the **关系待核对** count in the graph footer to review
+disputed, rejected or stale links in this view.
+
 ## Proposal for the next major version
 
 ### One graph, three perspectives
 
-What deserves attention depends on the question you are trying to answer.
+We propose adding Product alongside Knowledge and Engineering. The question
+you want to answer determines what comes first.
 
 | Perspective | Focus | Question |
 | --- | --- | --- |
@@ -21,34 +31,30 @@ What deserves attention depends on the question you are trying to answer.
 | Product | Design | What should someone experience, and at what cost? |
 | Engineering | Ticket | What can we do next, and what stands in the way? |
 
-Explore a need in Codex. An agent brings the goal, alternatives and tradeoffs
-into Moldloft as a design. You choose what to try. The agent can then break
-that choice into tickets. Switching perspectives keeps your place and leaves
-critical objections visible.
+Explore a need in Codex. An agent would bring the goal, alternatives and
+tradeoffs into Moldloft as a design. You decide what to try before the agent
+breaks it into tickets. Switching perspectives would keep your place and
+leave critical objections visible.
 
-### What belongs on the graph?
+### When does reasoning need its own item?
 
-Give an idea its own node when it deserves independent review or reuse.
-Keep the details together in a readable document.
-
-Relationships can have their own state. A team might accept a study as
-evidence about the stations it tested and dispute its use for unseen stations.
-Each judgment belongs to the link, along with its reasoning and the versions
-reviewed. Keep a joint argument intact when it depends on several premises.
+An `inference` already lets you review an argument whose premises must hold
+together. We propose keeping a reason on the link it explains unless the
+argument needs independent review or reuse. Related details can stay together
+in one readable note.
 
 ### English-first notes, bilingual conversations
 
-Speak or write in English, Chinese or both. Treat speech transcripts as drafts.
-Agents should fix obvious grammar and recognition errors, ask when different
-readings would change the work, and challenge claims that go beyond the evidence.
+We propose keeping the clarified English note in SQLite as the shared source
+for engineering and agent collaboration. Speak, write and suggest corrections
+in English, Chinese or both. Agents should treat transcripts as drafts, fix
+obvious grammar and recognition errors, ask when different readings would
+change the work and challenge claims that go beyond the evidence.
 
-The clarified English note in SQLite is the shared source for engineering
-and agent collaboration. Readers can propose corrections in either language.
-
-Use reviewed translations for interface labels. A client could use a small
-model to draft Chinese titles and summaries on demand. Each translation
-belongs to the same note and source revision. Editing can continue during
-translation. A late result must never overwrite newer text or human corrections.
+Interface labels would use reviewed translations. A client could ask a small
+model to draft Chinese titles and summaries on demand. Each translation would
+belong to the same note and English revision. Editing could continue during
+translation without a late result overwriting newer text or human corrections.
 
 ## Install and run
 
@@ -88,8 +94,10 @@ first. Run `moldloft serve` and open <http://127.0.0.1:8787>.
 
 ### Export and restore
 
-Stop all writers and back up older databases before opening them. The first
-open upgrades schema 1 or 2 to schema 3 in place.
+Before upgrading, stop all writers and back up the database and its mirror.
+Opening schema 1 or 2 upgrades it to schema 3. Saving or importing the first
+relationship judgment upgrades the database to schema 4. Older builds cannot
+open it. Exports containing judgments use format 3. Other exports use format 2.
 [Markdown and YAML archives](docs/v2-guide.md#export-and-restore)
 
 ### Development checks

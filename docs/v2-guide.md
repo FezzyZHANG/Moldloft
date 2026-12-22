@@ -175,6 +175,23 @@ matching tickets and their linked canvas notes.
   changed during review, check the latest inputs before confirming again.
   [Propagation rules](../ARCHITECTURE.md#graph-reduction)
 
+### Review a relationship
+
+Each note link or ticket dependency starts at **默认认可** (accepted by
+default), with no saved judgment or timestamp. Before the first save, follow
+the [upgrade steps](#export-and-restore).
+
+Click a single link or its judgment in either endpoint's inspector. Choose
+**认可** (accept), **存疑** (dispute) or **不认可** (reject), add an optional
+reason and save. The judgment applies only to that link. It leaves evidence
+admission, challenge assessment and ticket readiness unchanged.
+
+Open **图层** for the icon key. A check, question mark or cross shows the
+saved judgment. A broken ring means an endpoint changed (**需复核**).
+Click **关系待核对** in the graph footer to find disputed, rejected or stale
+links in the current view, including individual links in bundles.
+**恢复默认认可** clears the judgment and reason while keeping the link.
+
 ### Create and edit items from the CLI
 
 On a fresh workspace, the first ticket gets ID 1. In an existing workspace,
@@ -321,12 +338,17 @@ sync in the workbench. Avoid switching Git branches during a publication.
 Import validates the archive and restores it in one transaction. On an occupied workspace,
 `import DIR --replace` replaces the entire target's graph data.
 
-**Before upgrading**, stop all processes sharing the database or mirror and
-back up the database. First open upgrades schema 1 or 2 to schema 3 in place.
-Older builds cannot open the upgraded database. Upgrade all writers together.
-The archive format remains 2 and format 1 archives still import. Manifests
-include `min_writer_version: 2` to keep version 1 writers out. Direct evidence
-without a saved review record appears as pending after migration.
+**Before upgrading**, stop all processes sharing the database or mirror,
+back up both and update all writers together. First open upgrades schema 1
+or 2 to schema 3 in place. Reading schema 3 leaves it unchanged. Saving or
+importing the first [relationship judgment](#review-a-relationship) upgrades
+the database to schema 4. Older builds cannot open that database.
+
+Exports containing saved judgments use format 3. All other exports use
+format 2. Clearing the last judgment returns the next full export to format 2
+while the database stays at schema 4. Each manifest sets `min_writer_version`
+to its format version to keep older writers out. Format 1 archives still
+import. Imported adoptions without a saved basis show direct evidence as pending.
 
 ## Connect an MCP client
 

@@ -1,4 +1,4 @@
-import {routePath} from './connectors.js';
+import {reviewPose, routePath} from './connectors.js';
 
 // Only the canvas visits the intermediate layout. The store, inspector and
 // history already describe the requested destination.
@@ -44,11 +44,16 @@ export function animateView(before, after, duration) {
   // Keep the new routes attached even while the cards are travelling.
   // Both keyframes use the same bends, number of points and easing.
   before.layer.children[1].setAttribute('visibility', 'hidden');
-  for (const {from, to, origin, sections} of after.floating?.edges || []) {
+  for (const {from, to, origin, sections, labels} of after.floating?.edges || []) {
     if (!startPlanes.has(from) && !startPlanes.has(to)) continue;
+    const a = startPlanes.get(from) || from.plane, b = startPlanes.get(to) || to.plane;
     for (const {points, paths} of sections) {
-      const d = routePath(points, startPlanes.get(from) || from.plane, startPlanes.get(to) || to.plane, origin);
+      const d = routePath(points, a, b, origin);
       for (const path of paths) play(path, [{d:`path("${d}")`}, {d:`path("${path.getAttribute('d')}")`}]);
+    }
+    for (const {node, anchor} of labels) if (anchor) {
+      const pose = (u,v) => translate(reviewPose(anchor, u, v, origin, after.camera.k));
+      play(node, [{transform:pose(a,b)}, {transform:pose(from.plane,to.plane)}]);
     }
   }
   play(after.layer.children[0], enter);
