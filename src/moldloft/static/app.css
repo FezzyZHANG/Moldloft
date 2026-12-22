@@ -836,6 +836,8 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
   outline-offset: -2px;
 }
 
+#dag [role="button"]:focus:not(:focus-visible) { outline: none; }
+
 #graph-surface {
   position: absolute;
   inset: 0;

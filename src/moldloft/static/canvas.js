@@ -142,7 +142,8 @@ export class Canvas {
     this.svg.append(defs, this.edgeDefs, this.layer);
     this.context = document.createElement('canvas').getContext('2d');
     this.camera = {x: 0, y: 0, k: 1};
-    this.movement = new CameraMotion(byId('graph-surface'), () => this.transform(), pose => this.drawGuides(pose));
+    this.movement = new CameraMotion(byId('graph-surface'), () => this.transform(),
+      (camera, time) => this.drawGuides(camera, time));
     this.landmarks = element('div', {className: 'graph-landmarks'});
     this.pins = [];
     this.movement.surface.prepend(this.landmarks);
@@ -169,11 +170,16 @@ export class Canvas {
     this.u = u;
     this.v = v;
     if (!this.size || this.motion) return;
-    const pose = this.pose = graphPose(u, v, this.size);
-    const [x,y] = pose.grid;
-    const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
-    this.grid.canvas.style.transform = shift;
-    this.emblem.paint(pose, shift);
+    // On a camera-only tick keep the pose object so unchanged elevation
+    // planes and their incident routes can reuse the previous projection.
+    if (time == null || u !== this.pose?.u || v !== this.pose?.v) {
+      const pose = this.pose = graphPose(u, v, this.size);
+      const [x,y] = pose.grid;
+      const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
+      this.grid.canvas.style.transform = shift;
+      this.emblem.paint(pose, shift);
+    }
+    if (this.movement.latest) return this.movement.flush(time);
     return this.project(time);
   }
 
@@ -277,6 +283,14 @@ export class Canvas {
       }
       this.zoom(Math.exp(-event.deltaY * 0.0015), event.clientX - rect.left, event.clientY - rect.top);
     }, {passive: false});
+    // A native focus ring around a transformed SVG group can lag behind its
+    // artwork in Chrome. Pointer navigation belongs to the stationary frame.
+    // A Tab stop and keyboard activation still belong to the actual control.
+    this.frame.addEventListener('mousedown', event => {
+      if (event.button !== 0 || !event.target.closest('[data-node], .edge')) return;
+      event.preventDefault();
+      this.frame.focus({preventScroll:true});
+    });
     this.frame.addEventListener('click', event => {
       if (!this.suppressClick) return;
       this.suppressClick = false;
@@ -362,11 +376,12 @@ export class Canvas {
     this.empty.hidden = !text;
   }
 
-  drawGuides(camera) {
-    if (this.movement?.base) this.project();
+  drawGuides(camera, time) {
+    const lifting = this.movement?.base && this.project(time);
     this.grid.paint(camera);
     const percent = (camera.k * 100).toFixed(camera.k < .1 ? 1 : 0) + '%';
     if (this.zoomLevel.textContent !== percent) this.zoomLevel.textContent = percent;
+    return lifting;
   }
 
   transform() {
@@ -379,7 +394,7 @@ export class Canvas {
     this.peek.hidden = true;
     const pose = `translate(${x} ${y}) scale(${k})`;
     this.layer.setAttribute('transform', pose);
-    this.project();
+    this.project(this.requestPose ? performance.now() : undefined);
     this.drawGuides(this.camera);
     this.renderLandmarks();
   }
@@ -442,7 +457,7 @@ export class Canvas {
     if (manual) this.manualCamera = true;
     this.camera.x += x;
     this.camera.y += y;
-    this.movement.update(this.camera);
+    this.movement.update(this.camera, this.requestPose);
   }
 
   zoom(factor, x = this.size?.cx, y = this.size?.cy) {
@@ -453,7 +468,7 @@ export class Canvas {
     this.camera.x = x - (x - this.camera.x) * next / k;
     this.camera.y = y - (y - this.camera.y) * next / k;
     this.camera.k = next;
-    this.movement.update(this.camera);
+    this.movement.update(this.camera, this.requestPose);
   }
 
   fit() {
@@ -507,6 +522,7 @@ export class Canvas {
     const cy = bounds.y + bounds.height / 2;
     const {w, h, cx: centerX, cy: centerY, top, bottom} = this.size;
     if (this.svg.dataset.detail !== 'text') {
+      this.movement?.finish();
       this.manualCamera = true;
       const nextK = 0.85;
       this.camera = {x: centerX - cx * nextK, y: centerY - cy * nextK, k: nextK};
