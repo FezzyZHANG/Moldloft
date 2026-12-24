@@ -152,8 +152,10 @@ Switch graphs in the top bar. Select a ticket or note to read it. Choose
 item as the center. Select any
 neighbor to inspect it while keeping the same neighborhood. Change direction
 or depth to explore from the original center. **还原视角** returns to the
-previous view and keeps the last item selected. In **全量** and **工程**,
-filter tickets by group and status, including active or ready work.
+previous view and keeps the last item selected. Switch to **工程 → 仅工单**
+with a note pinned to see its linked tickets without showing the note.
+In **全量** and **工程**, filter tickets by group and status, including
+active or ready work.
 
 - An edge `A → B` means B depends on A. An `open` ticket is ready when every
   direct blocker is `done`. A `closed` blocker still blocks.
@@ -200,9 +202,12 @@ admission, challenge assessment and ticket readiness unchanged.
 
 When **知识** folds an inference into paths, a judgment on a path applies
 to the stored link from the inference to the claim. Every path sharing
-that link shows the same judgment. Click the inference title in the dialog
-to open the original note and its Git anchors. You can also search for the
-note by title or ID, or switch to **全量** to see its card.
+that link shows the same judgment. Check the state of each premise and
+look for **依据待复核** before deciding. Sources marked **图谱外参考** are
+outside the current basis. Click the inference title to open the original
+note and its Git anchors. Search by title or ID to isolate an argument
+that shares endpoints with another one, or switch to **全量** to see its card.
+Both **知识** and **工程** keep the card when folding would add more lines.
 
 Open **图层** for the icon key. A check, question mark or cross shows the
 saved judgment. A broken ring means an endpoint changed (**需复核**).

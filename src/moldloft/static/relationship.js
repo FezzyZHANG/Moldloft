@@ -1,5 +1,5 @@
 import {api, findItem, graphPath, targetName} from './store.js';
-import {sameLink} from './knowledge.js';
+import {needsBasisReview, sameLink} from './knowledge.js';
 import {button, byId, element, kindNames, options, relationLabels, showDialog, stateNames, svg} from './ui.js';
 
 const verdicts = {accepted: '认可', disputed: '存疑', rejected: '不认可'};
@@ -24,20 +24,27 @@ export function judgmentLabel(review) {
   return review ? (review.stale ? '需复核 · ' : '') + verdicts[review.state] : '默认认可';
 }
 
-// Each projected branch belongs to the same argument. Show its entire basis,
-// including sources outside the visible canvas and any opposing evidence.
+function noteStatus(note) {
+  return [stateNames[note.state], note.in_graph === false && '图谱外参考',
+    needsBasisReview(note) && '依据待复核'].filter(Boolean).join(' · ');
+}
+
+// Keep filtered sources visible. Off-graph links remain inspectable but
+// do not participate in the argument's joint basis.
 function argumentInputs(graph, argument, follow) {
+  const notes = new Map(graph.notes.map(note => [note.id, note]));
   const inputs = graph.note_links.filter(row => row.target_type === 'note' && row.target_id === argument.id &&
     ['assumes', 'supports', 'challenges'].includes(row.relation));
-  const joint = inputs.filter(row => row.relation !== 'challenges').length > 1;
+  const basis = row => row.relation !== 'challenges' && notes.get(row.source_note_id).in_graph !== false;
+  const joint = inputs.filter(basis).length > 1;
   return inputs.map(row => {
-    const note = findItem(graph, {type:'note', id:row.source_note_id});
+    const note = notes.get(row.source_note_id);
+    const role = (joint && basis(row) ? '共同' : '') + relationLabels[row.relation];
     const pending = row.relation === 'supports' && argument.pending_supports?.includes(note.id);
-    const role = (joint && row.relation !== 'challenges' ? '共同' : '') + relationLabels[row.relation];
-    const label = pending ? role + ' · 待纳入依据' : role;
+    const label = [role, pending && '待纳入依据', note.title, noteStatus(note)].filter(Boolean).join(' · ');
     const text = [note.summary, note.body].filter(Boolean).join('\n\n');
     return element('details', {className:'argument-input'},
-      element('summary', {text:label + ' · ' + note.title}),
+      element('summary', {text:label}),
       button('查看' + kindNames[note.kind] + '与 Git 锚点', () => follow(note.id), {className:'text-link'}),
       ...(text ? [element('pre', {text})] : []),
       ...(row.review ? [element('p', {className:'muted',
@@ -146,10 +153,11 @@ export class RelationshipDialog {
       const name = targetName(ref.type, ref.id);
       const text = [item.summary, item.body, item.description, item.tech_notes].filter(Boolean).join('\n\n');
       const argument = item.kind === 'inference';
-      const status = argument ? '论证 · ' + stateNames[item.state] + ' · ' : '';
+      const status = argument ? '论证 · ' + noteStatus(item) + ' · ' : '';
       const title = argument ? '打开论证，编辑内容或查看 Git 锚点' : '查看详情';
       const card = element('div', {className:'relationship-end'},
-        element('code', {className:'muted', text:status + name + ' · v' + item.version}),
+        element('code', {className:argument && needsBasisReview(item) ? 'dirty' : 'muted',
+          text:status + name + ' · v' + item.version}),
         button(item.title, () => follow(name), {className:'text-link', title}));
       if (text) {
         const content = element('pre', {text});

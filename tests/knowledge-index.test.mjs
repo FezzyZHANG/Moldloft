@@ -47,6 +47,83 @@ test('two paths sharing a conclusion offer each original judgment once', () => {
   assert.deepEqual(graph, before);
 });
 
+test('search only brings in the matching argument and its own judgments on parallel paths', () => {
+  const graph = fixture();
+  const other = graph.notes.at(-1);
+  other.body = 'Separate calculation';
+  graph.note_links.push(
+    {...graph.note_links[0], target_id:other.id, review:null},
+    {...graph.note_links[2], source_note_id:other.id, review:null},
+    {...graph.note_links[0], target_id:'n-result'},
+  );
+  const palette = Object.assign(Object.create(Palette.prototype), {
+    store:{graph, view}, check:{}, dialog:{},
+  });
+  const show = search => {
+    const layout = project(graph, new Set(), {...view, search});
+    palette.updateRelationships(layout);
+    return layout.edges.map(edge => edge.data.edges[0].via);
+  };
+  assert.deepEqual(show('n-unfinished'), [other.id]);
+  assert.equal(palette.check.hidden, true);
+  assert.deepEqual(show('separate CALCULATION'), [other.id]);
+  assert.deepEqual(show('n-why'), ['n-why', 'n-why']);
+  assert.equal(palette.check.textContent, '2 条关系待核对');
+  assert.equal(show('  ').length, 4);
+  assert.equal(show('n-').length, 4);
+  const local = search => project(graph, new Set(),
+    {...view, search, focus:'n:n-result', direction:'upstream', depth:1});
+  assert.deepEqual(local('n-unfinished').edges.map(edge => edge.data.edges[0].via), [other.id]);
+  assert.deepEqual(local('n-right').children.map(card => card.id), ['n:n-right']);
+});
+
+test('a many-to-many argument stays a single indexed card with its original links', () => {
+  const {notes:[evidence, , argument, claim], note_links:[input, , output]} = fixture();
+  const graph = {tickets:[{id:1, title:'Task'}], edges:[], notes:[argument], note_links:[]};
+  for (let i = 0; i < 45; i++) {
+    const from = 'n-evidence-' + i, to = 'n-claim-' + i;
+    graph.notes.push({...evidence, id:from}, {...claim, id:to});
+    graph.note_links.push({...input, source_note_id:from}, {...output, target_id:to});
+  }
+  const check = filter => {
+    const layout = project(graph, new Set(), filter);
+    assert.equal(layout.edges.length, graph.note_links.length);
+    assert.ok(layout.children.some(card => card.data.note === argument));
+    assert.ok(indexItems(graph, filter).notes.includes(argument));
+    assert.deepEqual(new Set(layout.edges.flatMap(edge => edge.data.edges)), new Set(graph.note_links));
+  };
+  check(view);
+  for (const note of graph.notes.slice(1)) {
+    graph.note_links.push({source_note_id:note.id, relation:'relates', target_type:'ticket', target_id:1});
+  }
+  for (const engineeringScope of ['work','linked']) check({perspective:'engineering', engineeringScope});
+});
+
+test('an engineering argument needs both sides in scope and retains each original link once at the center', () => {
+  const graph = fixture();
+  graph.tickets = [{id:1, group_name:'Inputs'}, {id:2, group_name:'Claims'}];
+  for (const id of ['n-second', 'n-third']) {
+    graph.notes.push({...graph.notes[3], id});
+    graph.note_links.push({...graph.note_links[2], target_id:id});
+  }
+  for (const {id, kind} of graph.notes) {
+    if (kind === 'inference') continue;
+    graph.note_links.push({source_note_id:id, relation:'relates', target_type:'ticket',
+      target_id:kind === 'claim' ? 2 : 1});
+  }
+  const work = {perspective:'engineering', engineeringScope:'work'};
+  const show = options => project(graph, new Set(), {...work, ...options});
+  const center = show({focus:'n:n-why'});
+  assert.equal(center.edges.length, 5);
+  assert.ok(center.edges.every(edge => edge.data.edges.length === 1));
+  for (const group of ['Inputs','Claims']) {
+    assert.ok(!show({group}).children.some(card => card.id === 'n:n-why'));
+    assert.ok(!indexItems(graph, {...work, group}).notes.includes(graph.notes[2]));
+  }
+  graph.notes[1].in_graph = false;
+  assert.equal(show().edges.filter(edge => edge.data.type === 'via_challenges').length, 3);
+});
+
 test('Product lists decisions and open questions and keeps linked references searchable', t => {
   const graph = fixture();
   graph.notes.push(

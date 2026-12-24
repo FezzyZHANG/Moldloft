@@ -1,5 +1,6 @@
 import {projectPlane} from './camera.js';
 import {reviewPose, routePath, routePoint} from './connectors.js';
+import {needsBasisReview} from './knowledge.js';
 
 // Elevation is a reading aid derived from already visible facts. A closed
 // ticket stays low without satisfying any dependency. Explicit review cues
@@ -8,9 +9,8 @@ const settled = 2, reference = 6, available = 11, attention = 16, focus = 20;
 
 export function cardElevation({ticket, note, drift, collapsed}, center = false) {
   const item = ticket || note;
-  if (drift?.drifted || drift?.missing || item?.review_notes?.length || item?._proposal ||
-      note?.adoption_stale || note?.open_challenges?.length || note?.pending_supports?.length ||
-      center) return attention;
+  if (drift?.drifted || drift?.missing || needsBasisReview(item) || item?._proposal ||
+      note?.open_challenges?.length || note?.pending_supports?.length || center) return attention;
   if (ticket) {
     if (ticket.status === 'done' || ticket.status === 'closed') return settled;
     if (ticket.status === 'in_progress' || ticket.priority === 'high') return attention;

@@ -31,6 +31,7 @@ class Node extends EventTarget {
   replaceChildren(...nodes) { this.children = nodes; }
   setAttribute(key,value) { this[key] = value; }
   querySelector(key) { return this[key] ??= new Node(); }
+  focus() {}
   showModal() { this.open = true; }
   close() { this.open = false; }
 }
@@ -143,4 +144,46 @@ test('the judgment shows all premises and links back to the editable argument an
   await editor.save(false);
   assert.deepEqual(requests,[{link:output,revision:8,state:'disputed',rationale:'Needs replication'}]);
   assert.equal(graph.notes[2].state,'proposed');
+});
+
+test('rechecking an accepted argument exposes a refuted premise and keeps the judgment draft', async t => {
+  const graph = fixture(t);
+  const [evidence, premise, argument] = graph.notes;
+  argument.state = 'accepted';
+  const editor = new RelationshipDialog({graph, refresh:async () => {
+    graph.revision++;
+    premise.state = 'refuted';
+    argument.review_notes = [premise.id];
+  }}, {run:fn => fn(), guard:fn => fn()});
+  await editor.open(graph.note_links[2]);
+  const source = () => editor.context.children[0].children;
+  const summaries = () => source().filter(node => node.className === 'argument-input')
+    .map(node => node.children[0].textContent);
+  assert.match(summaries()[1], /已采纳/);
+  editor.state.value = 'disputed';
+  editor.rationale.value = 'Check evidence';
+  await editor.reload();
+  assert.equal(editor.error.textContent, '');
+  assert.equal(editor.current.revision, graph.revision);
+  assert.match(source()[0].textContent, /已接受.*依据待复核/);
+  assert.match(summaries()[1], /已否定/);
+  assert.equal(editor.state.value, 'disputed');
+  assert.equal(editor.rationale.value, 'Check evidence');
+
+  argument.review_notes = [];
+  argument.adoption_stale = true;
+  evidence.in_graph = false;
+  editor.inspect(graph.note_links[2]);
+  assert.match(source()[0].textContent, /依据待复核/);
+  assert.match(summaries()[0], /图谱外/);
+  assert.doesNotMatch(summaries().join(' '), /共同/);
+});
+
+test('an anchor warning does not mask a folded inference’s review warning', t => {
+  const graph = fixture(t);
+  graph.notes[2].adoption_stale = true;
+  const drift = new Map([[1, {target_type:'note', target_id:'n-i', status:'drifted'}]]);
+  const layout = project(graph, new Set(), {perspective:'knowledge', drift});
+  assert.equal(layout.edges.length, 2);
+  for (const edge of layout.edges) assert.match(edge.labels[0].text, /锚点异常 · 依据待复核/);
 });

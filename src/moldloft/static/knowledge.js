@@ -5,6 +5,9 @@ const sourceRelations = {
   evidence: ['supports', 'challenges'], inference: ['supports', 'challenges'],
 };
 
+// Use the snapshot's review hints independently of the authored verdict.
+export const needsBasisReview = item => !!(item?.adoption_stale || item?.review_notes?.length);
+
 // Confirming a note also records its incoming links, which have their own
 // versions. Bind the edit to the graph that supplied the draft.
 export function reviewsInputs(kind, state) {

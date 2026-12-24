@@ -8,6 +8,7 @@ import {reviewAnchor, routeGeometry} from './connectors.js';
 import {GraphGrid} from './graph-grid.js';
 import {Emblem} from './emblem.js';
 import {Glass} from './glass.js';
+import {needsBasisReview} from './knowledge.js';
 import {perspectives, productTitle, ticketKey, viaLabels} from './layout.js';
 import {judgmentIcon, judgmentLabel} from './relationship.js';
 import {wrapText} from './text-layout.js';
@@ -975,7 +976,7 @@ export class Canvas {
       }, line)));
     }
     const count = ticket?.blockers?.length || 0;
-    const premise = item?.review_notes?.length || note?.adoption_stale;
+    const premise = needsBasisReview(item);
     const challenge = note?.open_challenges?.length;
     const pending = note?.pending_supports?.length;
     const compact = premise && challenge && pending;

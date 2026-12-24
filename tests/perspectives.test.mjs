@@ -411,6 +411,30 @@ test('Engineering defaults to tickets in the store, canvas and index, independen
   assert.deepEqual(visible(store.canvasState().projectView('product')), ['n:n-extra']);
 });
 
+test('tickets only can start a neighborhood at a hidden note without drawing or traversing other notes', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  store.updateView({perspective:'knowledge'});
+  store.select({type:'note', id:'n-result'});
+  store.toggleLocal();
+  store.updateView({perspective:'engineering'});
+  assert.deepEqual(visible(canvas(store)), ['t:2']);
+  assert.deepEqual(types(canvas(store)), []);
+  store.updateView({direction:'upstream'});
+  assert.deepEqual(visible(canvas(store)), []);
+  store.updateView({direction:'both', types:new Set(['requires'])});
+  assert.deepEqual(visible(canvas(store)), []);
+
+  store.updateView({local:{type:'note', id:'n-a'}, types:new Set(edgeTypes), direction:'downstream'});
+  assert.deepEqual(visible(canvas(store)), ['t:1']);
+  store.updateView({depth:2});
+  assert.deepEqual(visible(canvas(store)), ['t:1', 't:2']);
+  assert.deepEqual(types(canvas(store)), ['requires']);
+  store.graph.edges = [];
+  store.graph.note_links.push({source_note_id:'n-a', relation:'relates', target_type:'note', target_id:'n-result'});
+  assert.deepEqual(visible(canvas(store)), ['t:1']);
+});
+
 test('review shows a disconnected deletion and leaves the pinned neighborhood intact', () => {
   const store = new WorkbenchStore();
   store.graph = {...fixture(), edges: [], note_links: []};

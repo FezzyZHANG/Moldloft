@@ -160,11 +160,18 @@ first. The layout places designs and open questions before decisions and
 sources on undirected associations. Directed links keep their original direction.
 
 In **知识**, a complete argument can appear as paths from its inputs to
-its conclusion. Paths sharing an inference count as one argument. Open a
+its conclusions. Paths sharing an inference count as one argument. Open a
 path to read the reasoning and inspect the stored conclusion link. Follow
 the inference title for its source note and Git anchors. The index and
-table omit folded notes until searched. Direct links still open the
-original notes, and **全量** keeps their cards.
+table omit folded notes until searched. Searching for an inference shows
+its paths and their endpoints. Other inferences sharing those endpoints
+must match the search to appear. Direct links still open the original
+notes, and **全量** keeps their cards.
+
+In **知识** and **工程**, each input would need a path to every conclusion.
+If that would draw more paths than the original links, the view keeps the
+inference card and its links. In **工程**, this also makes the inference
+available in the index and table when both sides have ticket links in scope.
 
 In **工程**, **执行相关** (`scope=work`) shows ticket links other than
 `relates`, plus linked accepted decisions, open questions and both endpoints
@@ -175,7 +182,9 @@ graph's show-notes preference is independent. If the selected graph note is
 outside the engineering range, choose **查看关联工单** to see its direct
 neighbors. The jump temporarily clears search, status, group and edge filters
 and expands folded tickets. **还原视角** restores those settings and the
-previous range, including any pinned center.
+previous range, including any pinned center. In **仅工单**, a pinned note
+can still reach its directly linked tickets in one step. Further steps
+follow ticket dependencies. The note and its links stay hidden.
 
 Select a ticket or on-graph note and press **局部图谱**. The **中心** label
 stays with that item as the inspector visits neighbors. **还原视角** keeps the
@@ -317,8 +326,11 @@ with round caps and joins. A transparent 12-unit stroke (24 with touch
 targets) gives every edge a continuous click target. Click a single note link or
 ticket dependency, or press Enter or Space when it has focus, to open **关系判断**.
 Either endpoint's inspector offers the same action in reading mode. The dialog
-shows the link's stored direction, endpoint versions and text. Click an endpoint
-title to open it. A stale judgment keeps the reviewed versions visible for comparison.
+shows the link's stored direction, endpoint versions and text. For an inference
+it also shows the current state and any **依据待复核** warning. Each input
+shows its own state. Off-graph sources are labeled **图谱外参考** and excluded
+from the joint basis. Click an endpoint title to open it. A stale judgment
+keeps the reviewed versions visible for comparison.
 
 **图层 → 关系判断** explains the marks on individual links. A plain line
 means **默认认可** (accepted by default). A circle with a check marks explicit
