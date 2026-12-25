@@ -116,14 +116,63 @@ in the upper left of the viewport.
 Only the graph and its grid track pan and zoom. The emblem casts its shadow
 onto the grid and never intercepts a click.
 
+### Interaction sounds
+
 **交互音效** has a separate local switch. Audio starts on a gesture. The
 browser remembers the switch and level under `moldloft.sound.v1`. The
 initial level is −12 dB. The slider advances in 1 dB steps from −48 to
 0 dB and applies `10 ** (dB / 20)` to the master gain. Muting stops the
 active voices and preserves the level. **试听** plays the completion cue.
 
-[Short synthesized sounds](src/moldloft/static/cues.js) distinguish a control,
-a ticket and a note. Mouse position affects stereo placement. A rapid sweep
+The tuning values below record the current mix for listening comparisons.
+Use the [listening guide](docs/UI-GUIDE.md#交互音效) to judge changes by ear.
+
+The [11 base cues](src/moldloft/static/cues.js) combine the gesture
+with [surface sounds](src/moldloft/static/cue-materials.js). Glass gives
+controls a light tap, notes have paper friction and tickets have a mechanical
+latch with a short electronic accent. The mixer uses each original cue's
+K-weighted energy as its reference before bass compression.
+
+Tickets and notes share an [accent pitch map](docs/UI-GUIDE.md#工单和笔记的色条与音高)
+centered on the blue 622 Hz click. Endfield starts from stacked fourths and
+Loft and Monokai from B6. Notes use these intervals directly. Tickets widen
+them by 40%. Hover is eight semitones above the corresponding click. Only
+the note's pitched gesture and overtones move, leaving paper friction intact.
+Only tickets add a noise burst, lasting 33 ms on hover and 98 ms on click.
+Closed or unclassified tickets retain the base cue. Switching themes takes
+effect on the next interaction without replaying any sound.
+
+Activating a graph edge uses the two visible endpoints' state colors.
+Matching colors, a missing endpoint or an unmapped tone retain the original
+`open` cue. Each of the ten unequal pairs of red, blue, green, yellow and gray
+has a [three-note voicing](docs/UI-GUIDE.md#连线点击) per theme. When one
+endpoint is gray, the other supplies the main pitch and the theme supplies
+two softer supporting notes.
+Reversing the endpoints leaves the sound unchanged. Review stripes, edge
+highlights and judgments do not retune it. Edge hover stays silent.
+
+The output stage runs on each summed cue after loudness matching, before
+caching and panning. A phase-aligned 305 Hz crossover isolates the bass.
+Compression starts around −24 dB with a 6 dB knee, 5.5:1 ratio and 4 dB
+maximum reduction. The detector reads 1.5 ms ahead with a 4.2 ms attack
+and 48 ms release. Delay is off. The upper bands bypass the compressor.
+After compression the blue note gains 3 dB. Match all note variants to
+the full-buffer RMS of the corresponding blue action before master volume.
+The targets are −22.05 dBFS for clicks and −29.22 dBFS for hovers.
+Gray notes use fingertip contact without the pitched voice or glass.
+The 126 ms click keeps a soft impact. The 44 ms hover is friction alone.
+Edge chords replace only the pitched gesture and ring of `open`. They share
+one impact, contact and glass layer. After the same bass compression,
+each 156 ms chord matches the full-buffer RMS of `open` (−24.70 dBFS).
+Overlapping cues retain their own envelopes.
+
+One shared 220 Hz low shelf follows the volume slider. The default −12 dB
+setting is flat. Each 4 dB increase in volume reduces the bass by 1 dB.
+The boost stops at +6 dB for settings at or below −36 dB and the cut reaches
+−3 dB at full volume. The filter and master gain change smoothly without
+regenerating buffers.
+
+Mouse position affects stereo placement. A rapid sweep
 can start at most one hover sound every 88 ms. The [mixer](src/moldloft/static/sound.js)
 reuses each waveform and limits simultaneous voices to four. A successful
 transition to `done` or an applied proposal has its own confirmation.
@@ -235,11 +284,11 @@ and disabled storage fall back to the layout worker.
 | Role | CSS properties | Where it appears |
 | --- | --- | --- |
 | Ground and ink | `--ground`, `--panel`, `--panel2`, `--ink`, `--ink2`, `--rule`, `--rule2` | Workspace, panes, text and dividers. Cards use `--node-bg` and `--node-border` on `--canvas-bg`. |
-| Muted | `--muted` | Closed ticket accents and `relates` edges. |
-| Danger | `--danger` | Blocked accents, `challenges` edges, drifted or missing pins, save conflicts and deletion previews. |
-| Attention | `--attn`, `--attn-soft` | Selection, active work, assumptions, unsaved drafts and map landmarks. |
-| Information | `--info`, `--info-soft` | Ready ticket accents, note borders, question accents and `supports` edges. |
-| Structure | `--struct` | Group headings, done tickets, decision accents and added cards. Group frames use `--group-bg` and `--group-border`. |
+| Muted | `--muted` | Closed tickets, historical notes, background sources and `relates` edges. |
+| Danger | `--danger` | Blocked tickets, contested claims, `challenges` edges, drifted or missing pins, save conflicts and deletion previews. |
+| Attention | `--attn`, `--attn-soft` | Ticket selection, active work, stale note stripes, unsaved drafts and map landmarks. |
+| Information | `--info`, `--info-soft` | Ready tickets, default note states and `supports` edges. |
+| Structure | `--struct` | Group headings, done tickets, confirmed or resolved notes and added cards. Group frames use `--group-bg` and `--group-border`. |
 
 `theme.js` sets `data-theme` on the document root and saves the choice under
 `moldloft.theme.v1` in local storage. An absent or invalid preference selects
@@ -272,14 +321,13 @@ Hover or focus for the full title. Up to three callouts identify the
 selection, pinned center and ongoing tickets where there is room. Select
 one to inspect its target. Dragging the map still pans.
 
-Notes have an information-colored border. `noteAccentDashes(height)` draws the
-left accent as one path of filled parallelograms. Each dash
-has vertices `(0,y+5) (5,y) (5,y+7) (0,y+12)`. The first starts at `y=2`,
-subsequent starts are 12 units apart, and a dash is drawn while
-`y + 12 <= height - 2`. Assumptions use `--attn`, questions `--info-soft`,
-evidence and general notes `--info`, and decisions `--struct`.
-Claims use a structure accent, inferences an attention accent and dashed
-outline. Graphs containing either kind on the canvas use a compact top-down
+The [note state](docs/note-attention.md) colors the top, right and bottom
+edges. An open SVG path fills the entire hit area. The glass highlights also
+leave the left edge open. `noteAccentDashes(height)` draws six-unit stripes
+in the same color except when `adoption_stale` turns just the stripes yellow.
+The selection rises with four ink-colored corners at every zoom level.
+Product sources are muted unless a claim is explicitly contested.
+Inferences retain a dashed outline. Graphs containing claims or inferences use a compact top-down
 layout for all four views. Their item faces measure 202 × 66 units plus
 21 units per visible badge row. Local diagrams and the argument range use
 248 × 83 faces with a third title line. Support arrowheads use a fixed
@@ -311,7 +359,7 @@ target or source changes.
 | `relates` | `--muted` | 1.6, `2 5`, round caps | None |
 
 Each rendered edge receives a `userSpaceOnUse` SVG linear gradient from its
-source node's accent tone (ticket state or note kind) to its target node's
+source node's state color (independent of the review stripe) to its target node's
 accent tone. Filled arrowheads and open markers share the line's gradient through
 SVG `context-stroke`. Browsers without context paint use the target accent for the
 marker. Rest a mouse or pen on one edge for 65 ms to emphasize its line,
@@ -356,8 +404,11 @@ navigates to its first underlying relation. A folded engineering path opens the 
 Hovering a connected card highlights adjacent edges and dims other edges to
 opacity 0.23. The outline responds immediately. Only at map scale do the
 caption and route emphasis wait 65 ms to avoid flashing across tiny cards.
-Isolated cards leave the rest of the graph at full contrast. Outside
-`mouse` input mode the selected card keeps that highlight while nothing is hovered.
+Isolated cards leave the rest of the graph at full contrast. In the full
+graph, selection keeps neighbors and edges highlighted in `auto` and `touch`
+mode. In a local graph the center and selection keep their own markers.
+Only hovering or focusing a card with the keyboard highlights its neighbors
+and edges, and the highlight clears on leave or blur.
 
 Drag empty canvas to pan, scroll to zoom about the pointer, or double-click
 empty canvas to fit. Revealing a card in map or index detail centers it at
@@ -378,7 +429,7 @@ cards, indexed once per paint.
 `moldloft serve --input MODE` (or `MOLDLOFT_INPUT`) sets `html[data-input]`
 from `GET /api/ui`.
 
-| Mode | Canvas gestures | Wheel without Ctrl | Touch targets | Selection highlight |
+| Mode | Canvas gestures | Wheel without Ctrl | Touch targets | Pin neighbors in full graph |
 | --- | --- | --- | --- | --- |
 | `auto` (default) | touch and pen | zoom | when `(any-pointer: coarse)` | yes |
 | `touch` | touch and pen | pan | always | yes |

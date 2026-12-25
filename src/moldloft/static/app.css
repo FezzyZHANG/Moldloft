@@ -570,7 +570,11 @@ body.resizing {
   border:0;
   scroll-margin-block:52px 8px;
 }
-.nav-scroll .note-item { --flag:var(--info); }
+[data-item-tone="info"] { --item-tone: var(--info); }
+[data-item-tone="struct"] { --item-tone: var(--struct); }
+[data-item-tone="danger"] { --item-tone: var(--danger); }
+[data-item-tone="muted"] { --item-tone: var(--muted); }
+.nav-scroll .note-item { --flag:var(--item-tone); }
 .nav-scroll .item-button::before {
   content:"";
   position:absolute;
@@ -690,20 +694,7 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
 }
 
 .item-state {
-  color: var(--ink2);
-}
-
-.item-state.state-adopted,
-.item-state.state-supported,
-.item-state.state-accepted,
-.item-state.state-resolved {
-  color: var(--struct);
-}
-
-.item-state.state-rejected,
-.item-state.state-contested,
-.item-state.state-refuted {
-  color: var(--danger);
+  color: var(--item-tone, var(--ink2));
 }
 
 .item-kind {
@@ -909,29 +900,22 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
   stroke: var(--info-soft);
 }
 
-:where(html:not(.touch-active)) .graph-node:hover > .node-surface {
+:where(html:not(.touch-active)) .graph-node:where(:not(.note)):hover > .node-surface {
   stroke: var(--attn);
 }
 
 .graph-node.note > .node-surface {
-  stroke: var(--info);
+  stroke: var(--item-tone);
 }
-
-.graph-node.note > .node-accent { fill: var(--info); }
-.graph-node.note.kind-assumption > .node-accent { fill: var(--attn); }
-.graph-node.note.kind-evidence > .node-accent { fill: var(--info); }
-.graph-node.note.kind-decision > .node-accent { fill: var(--struct); }
-.graph-node.note.kind-question > .node-accent { fill: var(--info-soft); }
-.graph-node.note.kind-claim > .node-accent,
-.graph-node.note.kind-claim > .node-meta { fill: var(--struct); }
-.graph-node.note.kind-inference > .node-accent,
-.graph-node.note.kind-inference > .node-meta { fill: var(--attn); }
-.graph-node.note:where(.kind-claim) > .node-surface { stroke: var(--struct); }
-.graph-node.note:where(.kind-inference) > .node-surface {
-  stroke: var(--attn-soft);
-  stroke-dasharray: 7 3;
+.graph-node.note > :is(.node-accent, .node-meta) { fill: var(--item-tone); }
+.graph-node.note.adoption-stale > .node-accent { fill: var(--attn); }
+.graph-node.note:where(.kind-inference) > .node-surface { stroke-dasharray: 7 3; }
+/* The selected card has its own corners and elevation. Adjacent cards
+   gain contrast without taking the selection or review color. */
+:where(html:not(.touch-active)) .note:where(:hover:not(.selected)) > .node-surface,
+.graph-node.note:where(.neighbor:not(.selected)) > .node-surface {
+  stroke-width: 2.5;
 }
-.graph-node.note.kind-inference.selected:not(.changed, .deleted) > .node-surface { stroke-dasharray: none; }
 
 .departing,
 .departing * {
@@ -959,10 +943,7 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
   paint-order: stroke fill;
 }
 
-.graph-node.selected > .node-surface,
-.graph-node:focus-visible > .node-surface,
-.graph-node.neighbor > .node-surface,
-.graph-node.connect-source > .node-surface {
+.graph-node:where(:not(.note)):is(.selected,:focus-visible,.neighbor,.connect-source) > .node-surface {
   stroke: var(--attn);
   stroke-width: 2.5;
 }
@@ -1008,6 +989,9 @@ html[data-motion=on] .nav-scroll .item-button::before { transition:opacity 100ms
 
 .node-badge { --hint: var(--info); }
 .node-badge.premise { --hint: var(--attn); }
+/* A stale note already carries the yellow stripe. Keep its label legible
+   without a second yellow patch. Other review hints retain their own rank. */
+.note.adoption-stale .node-badge.premise { --hint:var(--ink); }
 /* A notice sits between information and attention: handle it when convenient. */
 .node-badge.challenged { --hint: var(--attn-soft); }
 .node-badge.blocked,
@@ -1246,17 +1230,16 @@ html[data-motion=on] .edge:focus-visible .judgment-icon { transform: scale(1.12)
 .item-table .item-status { padding: 2px 6px; font-size: 12px; }
 
 .item-button:is(.product-design,.product-decision,.product-question) {
-  --flag:var(--product-tone);
   font-weight:650;
 }
 .item-button.product-design:not([aria-current]) {
-  background:color-mix(in srgb,var(--attn) 12%,var(--panel));
-  box-shadow:inset 3px 0 var(--attn);
+  background:color-mix(in srgb,var(--item-tone) 12%,var(--panel));
+  box-shadow:inset 3px 0 var(--item-tone);
   padding-left:10px;
 }
 .note-item:is(.product-design,.product-decision,.product-question):not([aria-current]) .item-kind {
-  background:var(--product-tone);
-  border-color:var(--product-tone);
+  background:var(--item-tone);
+  border-color:var(--item-tone);
   color:var(--accent-ink);
 }
 .item-button.product-source:not([aria-current],:hover,:focus-visible) { color:var(--ink2); }

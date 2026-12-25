@@ -76,6 +76,31 @@ export function bindForm(dialog, submit) {
 export const statuses = [
   ['open', '待办'], ['in_progress', '进行中'], ['done', '完成'], ['closed', '关闭'],
 ];
+
+// Ticket accents and pitch share this precedence across views.
+export function ticketTone({status, blockers, ready}) {
+  if (status === 'closed') return 'muted';
+  if (status === 'done') return 'struct';
+  if (blockers?.length) return 'danger';
+  if (status === 'in_progress') return 'attn';
+  return ready ? 'info' : 'neutral';
+}
+
+const noteTones = {
+  proposed:'info', open:'info', recorded:'info', active:'info',
+  adopted:'struct', supported:'struct', accepted:'struct', resolved:'struct',
+  refuted:'muted', retired:'muted', rejected:'muted', superseded:'muted', archived:'muted',
+  contested:'danger',
+};
+
+// Cards, edge endpoints, lighting and sound share the underlying state.
+// A stale confirmation changes the local stripe alone.
+export function itemTone(type, row, role) {
+  if (type === 'ticket') return ticketTone(row);
+  if (role === 'source' && row.state !== 'contested') return 'muted';
+  return noteTones[row.state] ?? 'info';
+}
+
 export const priorities = [['low', '低'], ['medium', '中'], ['high', '高']];
 export const noteStates = {
   claim: ['proposed', 'supported', 'contested', 'refuted', 'superseded'],

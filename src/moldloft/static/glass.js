@@ -49,6 +49,17 @@ function resize(ctx, w, h, density) {
   ctx.translate(pad,pad);
 }
 
+// Keep the light and its reflection off the gaps in a note's striped edge.
+function bevel(ctx, note, x, y, w, h) {
+  if (!note) return ctx.strokeRect(x, y, w, h);
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x+w, y);
+  ctx.lineTo(x+w, y+h);
+  ctx.lineTo(x, y+h);
+  ctx.stroke();
+}
+
 export class Glass {
   constructor(shadow, surface) {
     for (const layer of [shadow,surface]) layer.style.setProperty('--bleed', pad + 'px');
@@ -70,7 +81,7 @@ export class Glass {
     const style = getComputedStyle(this.surface.canvas);
     this.pale = style.getPropertyValue('--light-panel').trim() === '1';
     this.glows = new Map();
-    for (const tone of ['attn','info','info-soft','struct','danger','muted','neutral']) {
+    for (const tone of ['attn','info','info-soft','struct','danger','muted','neutral','ink']) {
       const ink = style.getPropertyValue(tone === 'neutral' ? '--node-border' : '--'+tone);
       this.glows.set(tone, glow(this.pale ? `color-mix(in srgb,${ink} 28%,white)` : ink));
     }
@@ -125,7 +136,7 @@ export class Glass {
       surface.drawImage(light, x+2*k-radius, y-.38*height, 2*radius, height*1.76);
     }
     if (!selected) return;
-    const halo = this.glows.get('attn');
+    const halo = this.glows.get(p.item?.kind ? 'ink' : 'attn');
     const r = Math.max(6, radius*1.4);
     surface.globalAlpha = .25;
     for (const dx of [-3*k,width+3*k]) for (const dy of [-3*k,height+3*k]) {
@@ -197,7 +208,7 @@ export class Glass {
       const inset = Math.max(1.5, 2*k);
       surface.strokeStyle = rim;
       surface.lineWidth = Math.min(2, 1 + k*.38);
-      surface.strokeRect(x+inset, y+inset, width-2*inset, height-2*inset);
+      bevel(surface, p.item.kind, x+inset, y+inset, width-2*inset, height-2*inset);
       // Reflection in the opposite bevel is local to this pane of glass.
       const ax2 = 2*x + width - lx, ay2 = 2*y + height - ly;
       const bounce = surface.createRadialGradient(ax2, ay2, 0, ax2, ay2, .66*width);
@@ -205,7 +216,7 @@ export class Glass {
       bounce.addColorStop(1, '#8fe6ff00');
       surface.lineWidth = Math.min(2.5, 1.4*k);
       surface.strokeStyle = bounce;
-      surface.strokeRect(x+inset+1.5, y+inset+1.5, width-2*inset-3, height-2*inset-3);
+      bevel(surface, p.item.kind, x+inset+1.5, y+inset+1.5, width-2*inset-3, height-2*inset-3);
     }
   }
 }

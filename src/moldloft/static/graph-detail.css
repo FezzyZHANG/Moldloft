@@ -47,7 +47,8 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-gla
 #dag:not([data-detail="map"]) .graph-node:not(.group, .product-design, .product-decision, .product-question) > .node-surface { fill:url(#glass-body); }
 .node-sights { display:none; fill:none; stroke:var(--attn); stroke-width:2; pointer-events:none; }
 .graph-node:is(.selected, :focus-visible, .connect-source) .node-sights { display:block; }
-#dag[data-detail="map"] .node-sights { display:none; }
+.graph-node.note .node-sights { stroke:var(--ink); }
+#dag[data-detail="map"] .graph-node:not(.note) .node-sights { display:none; }
 
 /* Keep the round tips and let the frame clip the graph. Clipping each
    rotated arrow separately stalls the first large zoom-out. */
@@ -83,17 +84,21 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-gla
     translate: 9px 0;
   }
 
-  & .node-accent { transform: scaleX(3); }
+  /* Keep both accents inside the 14-unit inset of the first badge. */
+  & .ticket .node-accent { transform:scaleX(3); }
+  & .note .node-accent { transform:scaleX(2); }
   & .node-badge rect { fill: var(--hint); }
   & .node-surface { filter: none; }
   & .group .node-title {
     font-size: min(var(--landmark-size), var(--label-limit));
     stroke-width: .18em;
   }
-  & .graph-node:is(.selected, :focus-visible, .connect-source) > .node-surface {
+  & .graph-node:not(.note):is(.selected, :focus-visible, .connect-source) > .node-surface,
+  & .graph-node.note .node-sights {
     stroke-width: 2px;
     vector-effect: non-scaling-stroke;
   }
+  & .graph-node.note .node-sights { stroke-linecap:square; }
 }
 
 #dag[data-detail="index"] .node-index,
@@ -107,12 +112,13 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-gla
 #dag.with-summary .node-summary { display: block; }
 
 #dag[data-detail="map"] {
-  & .node-accent { transform: scaleX(5); }
+  & .ticket .node-accent { transform: scaleX(5); }
   & :is(.node-surface, .compound-frame, .edge-main, .edge-core) {
     vector-effect: non-scaling-stroke;
     stroke-width: 1px;
   }
   & .compound-frame { stroke-dasharray: 4 3; }
+  & .note.neighbor:not(.selected) > .node-surface { stroke-width:1.7px; }
   & .edge.assumes .edge-main { stroke-dasharray: 5 3; }
   & .edge.relates .edge-main { stroke-width: .8px; stroke-dasharray: 1 4; }
   & .edge.tested_by .edge-main { stroke-dasharray: 6 3 2 3; }
@@ -124,19 +130,11 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-gla
 }
 
 /* Product keeps the design and its decisions legible at the fitted scale. */
-.product-design { --product-tone:var(--attn); }
-.product-decision { --product-tone:var(--struct); }
-.product-question { --product-tone:var(--info); }
 .graph-node:is(.product-design,.product-decision,.product-question) {
-  & > .node-surface { fill:color-mix(in srgb,var(--product-tone) 12%,var(--node-bg)); }
-  &:not(:hover,.selected,.neighbor,:focus-visible) > .node-surface { stroke:var(--product-tone); }
-  & > .node-accent, & > .node-meta { fill:var(--product-tone); }
+  & > .node-surface { fill:color-mix(in srgb,var(--item-tone) 9%,var(--node-bg)); }
   & > .node-title { font:700 16px system-ui,sans-serif; }
 }
-#dag .product-design > .node-surface { fill:var(--attn); }
-#dag .product-design:is(:hover,.selected,.neighbor,:focus-visible) > .node-surface { stroke:var(--ink); }
-#dag .product-design :is(.node-title,.node-meta,.node-index,.node-summary,.design-summary) { fill:var(--accent-ink); }
-.design-summary { font:400 13px system-ui,sans-serif; }
+.design-summary { fill:var(--ink2); font:400 13px system-ui,sans-serif; }
 #dag:is([data-detail="map"],[data-detail="index"]) .design-summary { display:none; }
 #dag[data-detail="index"] :is(.product-design,.product-decision,.product-question) {
   & .node-index { transform:translate(8px,-3px) scale(.6); }
@@ -147,10 +145,8 @@ html[data-motion="on"] :is(#graph-grid, #graph-emblem, #graph-shadow, #graph-gla
   transform:translateY(-6px);
 }
 #dag[data-detail="map"] :is(.product-design,.product-decision,.product-question) .node-index { display:block; }
-.graph-node.product-source:not(:hover,.selected,.neighbor,.local-center,:focus-visible) {
-  & > .node-surface { stroke:var(--node-border); }
-  & > .node-accent { fill:var(--node-border); }
-  & :is(.node-title,.node-meta,.node-index,.node-summary) { fill:var(--ink2); font-weight:450; }
+.graph-node.note[data-item-tone="muted"]:not(:hover,.selected,.neighbor,.local-center,:focus-visible) {
+  & :is(.node-title,.node-index,.node-summary) { fill:var(--ink2); font-weight:450; }
 }
 
 .graph-landmarks {

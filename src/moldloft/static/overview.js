@@ -2,7 +2,7 @@ import {Atlas} from './atlas.js';
 import {bindHandoff, handoffText} from './handoff.js';
 import {groupsFor, overviewItems, readBookmark, setBookmark} from './overview-model.js';
 import {findItem, targetName, targetParam} from './store.js';
-import {byId, button, element, kindNames, stateNames} from './ui.js';
+import {byId, button, element, itemTone, kindNames, stateNames} from './ui.js';
 
 const targetOf = row => ({type: typeof row.id === 'number' ? 'ticket' : 'note', id: row.id});
 const labelOf = row => targetName(targetOf(row).type, row.id);
@@ -70,7 +70,10 @@ export class Overview {
     const saved = byId('resume');
     saved.hidden = !row;
     const previous = saved.querySelector('button');
-    if (row && previous?.dataset.key === targetParam(this.mark) && previous.title === row.title) return;
+    if (row && previous?.dataset.key === targetParam(this.mark) && previous.title === row.title) {
+      previous.dataset.itemTone = itemTone(this.mark.type, row);
+      return;
+    }
     saved.replaceChildren();
     if (row) saved.append(span('eyebrow', '接着看  /  ' + labelOf(row)), this.item(row, 'resume-title'));
   }
@@ -144,6 +147,7 @@ export class Overview {
     const note = target.type === 'note';
     const node = button(null, () => this.actions.run(() => this.actions.select(target)), {
       className, title: row.title, 'data-key': targetParam(target), 'data-item': `${target.type}:${target.id}`,
+      'data-item-tone': itemTone(target.type, row),
     });
     if (className === 'entry') {
       const meta = span('entry-meta');

@@ -269,7 +269,7 @@ when saving fails.
 | `main.js`, `store.js` | Selection, URL navigation, API calls, graph snapshots and revision events |
 | `overview-model.js`, `overview.js`, `handoff.js` | Grouped reading, a browser-local bookmark and an editable excerpt of the current scope |
 | `atlas.js`, `motion.js`, `parallax.js` | Canvas group map, motion preference and optional pointer response |
-| `sound.js`, `cues.js` | Local audio preferences, interaction events and synthesized sounds |
+| `sound.js`, `cues.js`, `cue-materials.js` | Local audio preferences, interaction events, cue synthesis, loudness matching and volume-dependent bass |
 | `knowledge.js`, `view-transition.js` | Editing note links and animating projections through the full layout |
 | `sidebar.js`, `palette.js` | Graph navigation, lists, search and keyboard commands |
 | `shell.js`, `panes.js`, `theme.js` | Navigation and drawers, pane geometry and local theme preferences |

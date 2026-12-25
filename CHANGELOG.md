@@ -26,9 +26,24 @@
   glow. The grid subdivides as you zoom and the emblem turns with the pointer.
 - The index shows group completion and filtered section counts. The
   inspector links straight to subtasks, dependencies and incoming links.
-- **交互音效** adds local synthesized sounds for hover, selection, view
-  changes and confirmed actions. The independent volume control starts at
-  −12 dB and includes a preview and mute switch.
+- **交互音效** adds 11 locally synthesized base cues for hover, selection, view
+  changes and confirmed actions. Each cue retains its own loudness target.
+  Pitch follows note and ticket states, based on stacked fourths in
+  Endfield and B6 in Loft and Monokai. Paper friction distinguishes notes
+  from mechanical tickets. Low-band compression softens bass impacts.
+  Note colors, including gray paper contacts, match the RMS of the
+  corresponding blue click or hover after compression.
+  The volume slider starts at −12 dB, boosts bass at lower levels and
+  reduces it at higher levels. Preview and mute are independent of motion.
+- Graph edges keep the original opening sound between matching colors.
+  Different endpoint colors play a three-note chord tuned to the active
+  theme and matched to the same RMS level. Edge hover stays silent.
+- Local graphs keep the center and selection marked. Neighbors and edges
+  highlight only during hover or keyboard focus. Full graphs retain their
+  existing selection behavior.
+- Note borders show the current state on three sides. The striped left
+  edge turns yellow only for a stale confirmation. Selected notes rise
+  and keep their four corner marks even at map scale.
 - The MCP proposal tool asks the agent for a short diff brief in the
   existing summary and rationale. Anchor checks still include bounded
   drift details.

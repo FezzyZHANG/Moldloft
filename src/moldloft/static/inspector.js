@@ -3,9 +3,10 @@ import {AttentionSaver, ItemDraft} from './draft.js';
 import {inputReviews, reviewedLabel} from './input-review.js';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs, sameLink} from './knowledge.js';
 import {judgmentIcon, judgmentLabel} from './relationship.js';
+import {productRole} from './layout.js';
 import {markdown} from './markdown.js';
 import {api, findItem, graphPath, readTarget, targetName} from './store.js';
-import {bindForm, button, byId, element, field, fieldLabels, kindNames, noteKinds, noteStates, options, priorities,
+import {bindForm, button, byId, element, field, fieldLabels, itemTone, kindNames, noteKinds, noteStates, options, priorities,
   relationLabels, showDialog, stateNames, statuses} from './ui.js';
 
 // Repeating the confirmed state acknowledges the current text, inputs and challenges.
@@ -574,9 +575,11 @@ export class Inspector {
     const editing = !this.fields.hidden;
     const targetButton = (type, id) => {
       const item = findItem(graph, {type, id});
+      const role = item && type === 'note' && store.view?.perspective === 'product' && productRole(item);
       const ref = targetName(type, id);
       const link = button(item?.title || ref, () => this.actions.reference(ref),
-        {className: 'text-link related-item', title: ref, 'data-item': `${type}:${id}`});
+        {className: 'text-link related-item', title: ref, 'data-item': `${type}:${id}`,
+          'data-item-tone': item ? itemTone(type, item, role) : null});
       if (item) link.append(element('code', {text: ref}));
       return link;
     };

@@ -1,7 +1,9 @@
-import {renderCue, sampleRate} from './cues.js';
+import {isNoteCue, renderCue, renderEdge, sampleRate} from './cues.js';
+import {accentPitch, edgeChord} from './theme.js';
 import {byId} from './ui.js';
 
 const key = 'moldloft.sound.v1';
+const defaultDb = -12;
 const targets = 'button, summary, [role="button"], .edge, input[type="checkbox"], select';
 const quiet = '#sound-toggle, #sound-preview, #bookmark';
 
@@ -10,11 +12,17 @@ export function readSound(value) {
   try { saved = JSON.parse(value); } catch { /* Use defaults. */ }
   const db = saved?.db;
   return {enabled: saved?.enabled !== false,
-    db: Number.isFinite(db) ? Math.max(-48, Math.min(0, Math.round(db))) : -12};
+    db: Number.isFinite(db) ? Math.max(-48, Math.min(0, Math.round(db))) : defaultDb};
 }
 
 export function amplitude(db) {
   return 10 ** (db / 20);
+}
+
+// Keep the approved mix flat at the default level. Each 4 dB increase
+// takes 1 dB out of the bass, with at most 6 dB of boost at quiet levels.
+export function bassGainDb(db) {
+  return Math.min(6, (defaultDb - db) / 4);
 }
 
 function cue(node, hover) {
@@ -102,7 +110,7 @@ export class Sound {
     if (!node || event.buttons || performance.now() < this.nextHover || node === this.toggle || node === this.preview ||
         node.matches('.edge, :disabled, [aria-disabled="true"]') || node.closest('.moving, .panning')) return;
     this.nextHover = performance.now() + 88;
-    this.play(cue(node, true), event.clientX);
+    this.play(cue(node, true), event.clientX, node.dataset?.itemTone);
   }
 
   activate(event) {
@@ -110,7 +118,10 @@ export class Sound {
     const node = event.target.closest(targets);
     if (!node || node.matches(quiet + ', :disabled, [aria-disabled="true"]')) return;
     this.nextHover = performance.now() + 155;
-    this.play(cue(node, false), event.detail ? event.clientX : undefined);
+    const chord = node.matches('.edge')
+      ? edgeChord(document.documentElement.dataset.theme, node.dataset.sourceTone, node.dataset.targetTone)
+      : null;
+    this.play(cue(node, false), event.detail ? event.clientX : undefined, node.dataset?.itemTone, chord);
   }
 
   sync() {
@@ -118,7 +129,11 @@ export class Sound {
     this.preview.disabled = this.slider.disabled = !enabled;
     byId('sound-level').textContent = db + ' dB';
     this.slider.setAttribute('aria-valuetext', db + ' 分贝');
-    if (this.context) this.master.gain.setTargetAtTime(enabled ? amplitude(db) : 0, this.context.currentTime, .008);
+    if (this.context) {
+      const now = this.context.currentTime;
+      this.bass.gain.setTargetAtTime(bassGainDb(db), now, .008);
+      this.master.gain.setTargetAtTime(enabled ? amplitude(db) : 0, now, .008);
+    }
   }
 
   persist() {
@@ -136,8 +151,13 @@ export class Sound {
     try {
       if (!this.context) {
         const context = new AudioContext();
+        this.bass = context.createBiquadFilter();
+        this.bass.type = 'lowshelf';
+        this.bass.frequency.value = 220;
+        this.bass.gain.value = bassGainDb(this.settings.db);
         this.master = context.createGain();
         this.master.gain.value = amplitude(this.settings.db);
+        this.bass.connect(this.master);
         this.master.connect(context.destination);
         this.context = context;
       }
@@ -145,24 +165,27 @@ export class Sound {
     } catch { this.unavailable(); }
   }
 
-  play(name, clientX) {
+  play(name, clientX, tone, chord) {
     const ctx = this.context;
     if (!this.settings.enabled || !ctx || document.hidden) return;
     try {
-      let buffer = this.buffers.get(name);
+      const steps = isNoteCue(name) && tone === 'muted' ? null :
+        tone ? accentPitch(document.documentElement.dataset.theme, tone) : 0;
+      const key = chord ? 'edge:' + JSON.stringify(chord) : steps === 0 ? name : `${name}:${steps}`;
+      let buffer = this.buffers.get(key);
       if (!buffer) {
-        const samples = renderCue(name);
+        const samples = chord ? renderEdge(chord) : renderCue(name, steps);
         buffer = ctx.createBuffer(1, samples.length, sampleRate);
         buffer.copyToChannel(samples, 0);
-        this.buffers.set(name, buffer);
+        this.buffers.set(key, buffer);
       }
       const voice = ctx.createBufferSource();
       voice.buffer = buffer;
       if (clientX != null && ctx.createStereoPanner) {
         const pan = ctx.createStereoPanner();
         pan.pan.value = .32 * (2 * clientX / window.innerWidth - 1);
-        voice.connect(pan).connect(this.master);
-      } else voice.connect(this.master);
+        voice.connect(pan).connect(this.bass);
+      } else voice.connect(this.bass);
       if (this.playing.size >= 4) {
         const oldest = this.playing.values().next().value;
         oldest.stop();

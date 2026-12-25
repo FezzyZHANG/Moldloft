@@ -100,7 +100,13 @@ Existing graph and item links still open the workbench directly. Use the
 sliders menu for graph management, themes, **实时动效**, **交互音效** and
 anchor checks. After the first click or key press, move the pointer over a
 ticket and a note to hear the difference. Choose **试听** to check the volume.
-Sound and motion have independent switches in this browser.
+Sound and motion have independent switches in this browser. The sound
+slider starts at −12 dB. Quieter settings add a little bass, and louder
+settings soften it. Hover and click pitches follow ticket and note states.
+Gray notes use a short paper contact. Yellow stripes on a note flag a stale
+confirmation without changing its pitch. Four corners mark selection.
+Endfield draws on stacked fourths and Loft and Monokai on B6.
+The [mix](UI-GUIDE.md#工单和笔记的色条与音高) widens the intervals for tickets.
 The inbox holds pending proposals. **新建** creates a ticket, note, claim
 or inference.
 
@@ -149,8 +155,9 @@ with `scope=decisions` or `scope=open` now open **产品**.
 
 Switch graphs in the top bar. Select a ticket or note to read it. Choose
 **编辑** for fields and relation management, or **局部图谱** to pin that
-item as the center. Select any
-neighbor to inspect it while keeping the same neighborhood. Change direction
+item as the center. In this local view, hover over a card or focus it with
+the keyboard to highlight its neighbors temporarily. Select any neighbor
+to inspect it while keeping the same center. Change direction
 or depth to explore from the original center. **还原视角** returns to the
 previous view and keeps the last item selected. Switch to **工程 → 仅工单**
 with a note pinned to see its linked tickets without showing the note.
@@ -193,7 +200,10 @@ default), with no saved judgment or timestamp. Before the first save, follow
 the [upgrade steps](#export-and-restore).
 
 With motion enabled, the light follows the mouse as it moves. Rest the
-pointer on a link for 65 ms to highlight it. Clicks take effect immediately.
+pointer on a link for 65 ms to highlight it silently. Clicks take effect
+immediately. With sound enabled, matching endpoint colors play the opening
+cue. Different colors play a short [chord](UI-GUIDE.md#连线点击) in either
+direction. The sound carries no judgment about the relationship.
 
 Click a single link or its judgment in either endpoint's inspector. Choose
 **认可** (accept), **存疑** (dispute) or **不认可** (reject), add an optional

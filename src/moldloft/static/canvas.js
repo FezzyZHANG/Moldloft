@@ -2,7 +2,7 @@ import {computeLayout} from './compact-layered.js';
 import {CameraMotion, detailAt, fitCamera, graphDwellMs, graphPose, mapLabels, projectPoint, viewport} from './camera.js';
 import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
-import {button, byId, element, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
+import {button, byId, element, itemTone, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
 import {cardElevation, FloatingGraph} from './relief.js';
 import {reviewAnchor, routeGeometry} from './connectors.js';
 import {GraphGrid} from './graph-grid.js';
@@ -88,8 +88,9 @@ export function bindEdgeHover(canvas) {
 
 function noteAccentDashes(height) {
   let d = '';
-  const w = 5, dash = 7, step = 12;
-  for (let y = 2; y + dash + w <= height - 2; y += step) {
+  const w = 6, dash = 7, step = 12;
+  const margin = ((height - dash - w) % step) / 2;
+  for (let y = margin; y + dash + w <= height; y += step) {
     d += `M0 ${y + w}l${w} -${w}v${dash}l-${w} ${w}z`;
   }
   return svg('path', {class: 'node-accent note-accent-dashes', d});
@@ -98,22 +99,8 @@ function noteAccentDashes(height) {
 export const EDGE_TONES = Object.freeze(['info', 'info-soft', 'attn', 'danger', 'struct', 'muted', 'neutral']);
 
 export function nodeTone(data) {
-  if (data?.productRole === 'design') return 'attn';
-  if (data?.productRole === 'source') return 'muted';
-  if (data?.ticket) {
-    const {status, blockers, ready} = data.ticket;
-    if (status === 'closed') return 'muted';
-    if (status === 'done') return 'struct';
-    if (blockers?.length) return 'danger';
-    if (status === 'in_progress') return 'attn';
-    if (ready) return 'info';
-    return 'neutral';
-  }
-  if (data?.note) {
-    const map = {assumption: 'attn', evidence: 'info', decision: 'struct', question: 'info-soft',
-      claim: 'struct', inference: 'attn'};
-    return map[data.note.kind] || 'info';
-  }
+  if (data?.ticket) return itemTone('ticket', data.ticket);
+  if (data?.note) return itemTone('note', data.note, data.productRole);
   if (data) return 'struct';
   return 'neutral';
 }
@@ -259,10 +246,10 @@ export class Canvas {
     return this.inputMode !== 'mouse' && event.pointerType !== 'mouse';
   }
 
-  // Neighbors of the selected node stay highlighted, except in mouse mode (hover only).
-  // A selection that is not drawn (collapsed, filtered, a proposal) pins nothing.
+  // Local graphs and mouse mode highlight neighbors only on hover or keyboard focus.
   pinned() {
-    return this.inputMode !== 'mouse' && this.cards.has(this.selected) ? this.selected : null;
+    if (this.localCenter || this.inputMode === 'mouse') return null;
+    return this.cards.has(this.selected) ? this.selected : null;
   }
 
   sample(event) {
@@ -467,11 +454,12 @@ export class Canvas {
     if (!keys.size) return;
     const lines = svg('svg', {'aria-hidden': 'true', width: '100%', height: '100%'});
     for (const {key, x, y, width, height} of mapLabels(this.positions, keys, this.camera, this.size)) {
-      const item = this.positions.get(key).item;
+      const {item, tone} = this.positions.get(key);
       const ticket = typeof item.id === 'number';
       const role = key === focus ? '中心' : key === this.selected ? '选中' : '进行中';
       const label = button(null, () => this.actions.pickNode(ticket ? 'ticket' : 'note', item.id), {
         className: 'graph-landmark', title: item.title, 'data-item': `${ticket ? 'ticket' : 'note'}:${item.id}`,
+        'data-item-tone': tone,
         'aria-current': key === this.selected ? 'true' : null,
       });
       label.style.cssText = `left:${x}px; top:${y}px; width:${width}px; height:${height}px`;
@@ -776,6 +764,7 @@ export class Canvas {
     this.positions = new Map();
     this.layout = layout;
     this.selected = selected;
+    this.localCenter = center;
     this.svg.classList.toggle('connecting', !!connect);
     this.svg.classList.toggle('research', projection.research);
     this.paintId++;
@@ -816,6 +805,8 @@ export class Canvas {
       bindings.push(binding);
       group.dataset.from = source;
       group.dataset.to = target;
+      group.dataset.sourceTone = sourceTone;
+      group.dataset.targetTone = targetTone;
       const gradId = `edge-grad-${this.paintId}-${edgeIndex}`;
       const gradient = change === 'removed' ? null : edgeGradient(gradId, edge.sections, sourceTone, targetTone);
       if (gradient) {
@@ -907,7 +898,7 @@ export class Canvas {
     }
   }
 
-  card(node, {x, y, width, height}, data, selected, connect, center, proposalPreview) {
+  card(node, {x, y, width, height, tone}, data, selected, connect, center, proposalPreview) {
     const {ticket, note, hasChildren, collapsed, drift, productRole: role} = data;
     const item = ticket || note;
     const design = role === 'design';
@@ -924,20 +915,26 @@ export class Canvas {
       ticket?.blockers?.length ? 'is-blocked' : '',
       ticket && ['done', 'closed'].includes(ticket.status) ? 'is-terminal' : '',
       note ? `kind-${note.kind}` : '', note ? `state-${note.state}` : '',
+      note?.adoption_stale ? 'adoption-stale' : '',
       role ? 'product-' + role : '',
       selected === node.id ? 'selected' : '', connect?.key === node.id ? 'connect-source' : '',
       center ? 'local-center' : '', isNew ? 'preview-item' : '',
     ].filter(Boolean);
     const card = svg('g', {class: classes.join(' '), transform: `translate(${x} ${y})`,
       'data-node': node.id, ...(!item && proposalPreview ? {} : {tabindex: 0, role: 'button'})});
+    if (item) card.setAttribute('data-item-tone', tone ?? nodeTone(data));
     if (node.id === selected) card.setAttribute('aria-current', 'true');
     const toggle = () => this.actions.collapse(node.id);
     const activate = () => item ? this.actions.pickNode(ticket ? 'ticket' : 'note', item.id) : toggle();
-    card.append(svg('rect', {class: 'node-surface', width, height}));
+    // SVG closes an open path for fill and hit testing, but leaves its stroke
+    // open. Only the diagonal marks should be visible along a note's left side.
+    card.append(note
+      ? svg('path', {class: 'node-surface', d:`M0 0H${width}V${height}H0`})
+      : svg('rect', {class: 'node-surface', width, height}));
     if (item) {
       card.append(svg('path', {class: 'node-sights', 'aria-hidden': 'true',
         d: `M-5 6V-5H6 M${width - 6} -5h11V6 M${width + 5} ${height - 6}v11h-11 M6 ${height + 5}H-5v-11`}));
-      card.append(note && !primary ? noteAccentDashes(height) :
+      card.append(note ? noteAccentDashes(height) :
         svg('rect', {class: 'node-accent', x: 0, y: 0, width: 4, height}));
       const shortLabel = center ? '中心 ' + index : index;
       const available = width - (hasChildren ? 60 : 30);

@@ -1,7 +1,8 @@
 import {filterItems, foldedInferenceIds, groupKey, groupValue, notesOnly, productRole, productTitle} from './layout.js';
 import {addNoteLink} from './knowledge.js';
 import {api, graphPath, targetName} from './store.js';
-import {bindForm, button, byId, element, kindNames, noteKinds, options, priorities, showDialog, stateNames, statuses} from './ui.js';
+import {bindForm, button, byId, element, itemTone, kindNames, noteKinds, options, priorities, showDialog, stateNames,
+  statuses} from './ui.js';
 
 const empty = text => element('p', {className: 'empty', text});
 const statusText = new Map(statuses);
@@ -181,10 +182,10 @@ export class Sidebar {
     const role = type === 'note' && this.store.view.perspective === 'product' && productRole(row);
     const caption = role === 'design' ? productTitle(row) : row.title;
     const style = role ? ' product-' + role : '';
+    const attributes = {'data-item': `${type}:${row.id}`, 'data-item-tone': itemTone(type, row, role)};
     if (table) {
       const node = button(caption, () => this.actions.pickNode(type, row.id), {
-        className: 'item-button' + style, title: `${row.title} (${key})`,
-        'data-item': `${type}:${row.id}`,
+        ...attributes, className: 'item-button' + style, title: `${row.title} (${key})`,
       });
       node.prepend(element('span', {className: 'item-id', text: key, title:key}));
       return node;
@@ -192,8 +193,7 @@ export class Sidebar {
     if (type === 'ticket') {
       const status = statusText.get(row.status) || row.status;
       const node = button(null, () => this.actions.pickNode(type, row.id), {
-        className: 'item-button ticket-item',
-        title: `${row.title} (${key} · ${status})`, 'data-item': `${type}:${row.id}`,
+        ...attributes, className: 'item-button ticket-item', title: `${row.title} (${key} · ${status})`,
       });
       node.append(
         element('span', {className: 'item-lead'},
@@ -204,8 +204,7 @@ export class Sidebar {
       return node;
     }
     const node = button(null, () => this.actions.pickNode(type, row.id), {
-      className: 'item-button note-item' + style,
-      title: `${row.title} (${key})`, 'data-item': `${type}:${row.id}`,
+      ...attributes, className: 'item-button note-item' + style, title: `${row.title} (${key})`,
     });
     node.append(
       element('span', {className: 'item-title', text: caption}),
@@ -352,10 +351,13 @@ export class Sidebar {
     list.replaceChildren(element('table', {className: 'item-table'},
       element('thead', {}, element('tr', {}, ...['项目', '状态', '优先级 / 类型', '分组 / 位置']
         .map(text => element('th', {scope: 'col', text})))),
-      element('tbody', {}, ...rows.map(([type, row, status, detail, group]) => element('tr', {},
-        element('td', {}, this.itemButton(type, row, {table: true})),
-        element('td', {}, element('span', {className: type === 'ticket' ?
-          'item-status status-' + row.status : 'item-state state-' + row.state, text: status})),
-        element('td', {text: detail}), element('td', {text: group}))))));
+      element('tbody', {}, ...rows.map(([type, row, status, detail, group]) => {
+        const item = this.itemButton(type, row, {table: true});
+        return element('tr', {'data-item-tone': item.dataset.itemTone},
+          element('td', {}, item),
+          element('td', {}, element('span', {className: type === 'ticket' ?
+            'item-status status-' + row.status : 'item-state state-' + row.state, text: status})),
+          element('td', {text: detail}), element('td', {text: group}));
+      }))));
   }
 }

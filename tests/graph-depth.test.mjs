@@ -258,6 +258,12 @@ test('emitted light follows the status strip, its footprint and the four selecti
   assert.equal(surface.length,6);
   assert.equal(middle(surface.at(-1)),22);
   assert.equal(middle(ground.at(-1)),44);
+  glass.glows.set('ink','neutral corners');
+  glass.glows.set('struct','green');
+  glass.emit({...p,item:{kind:'claim',adoption_stale:true},tone:'struct'},true,30,50,202,87,1,44,60);
+  assert.equal(ground.at(-1)[0],'green');
+  assert.equal(surface.at(-5)[0],'green');
+  assert.ok(surface.slice(-4).every(([color])=>color==='neutral corners'));
 });
 
 test('a fitted map clears the last glow exactly once and keeps casting shadows', () => {

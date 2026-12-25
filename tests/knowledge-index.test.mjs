@@ -202,16 +202,21 @@ test('Product cards retain the original title, keyboard target and source warnin
   }
   const design = card('product', 'n-plan');
   assert.match(design.class, /product-design/);
+  assert.equal(design['data-item-tone'], 'info');
+  assert.ok(design.children.some(n => n.class === 'node-accent note-accent-dashes'));
   assert.match(design['aria-label'], /设计 · 按来源复核/);
   assert.equal(design.children.find(n => n.class === 'node-title').textContent, '按来源复核');
   assert.equal(design.children.find(n => n.class === 'design-summary').textContent, '先检查不确定的记录。');
   const source = card('product', 'n-result');
   assert.match(source.class, /product-source/);
+  assert.equal(source['data-item-tone'], 'muted');
   assert.match(source['aria-label'], /依据待复核/);
+  assert.doesNotMatch(source.class, /adoption-stale/);
   source.dispatchEvent(Object.assign(new Event('keydown'), {key:'Enter'}));
   assert.deepEqual(selected, [['note','n-result']]);
   const original = card('knowledge', 'n-plan');
   assert.doesNotMatch(original.class, /product-/);
+  assert.equal(original['data-item-tone'], 'info');
   assert.equal(original.children.find(n => n.class === 'node-title').textContent, '设计 · 按来源复核');
   const plan = graph.notes.at(-1);
   plan.title = '设计 · ' + '字'.repeat(12);
