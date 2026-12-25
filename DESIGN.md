@@ -46,9 +46,10 @@ with motion disabled.
 The graph uses a [finite-distance camera](src/moldloft/static/camera.js)
 with a frame parallel to the grid. Each card floats above the grid as a
 single face. Its title, controls and hit region move and scale with it.
-The same pointer sample drives the camera, the projected point light and
-the emblem. Turning motion off leaves a static view of the same materials
-and preserves pan, zoom and direct manipulation.
+The point light follows the latest mouse position on the next frame, including
+during pan and zoom. The viewpoint eases toward the pointer independently.
+Turning motion off leaves a static view of the same materials and preserves
+direct manipulation.
 
 ### Reading graph height
 
@@ -78,11 +79,11 @@ continues through the margin to its visible card. The stroke, arrow,
 secondary line and click path share the resulting geometry. The stored
 ELK layout remains unchanged.
 
-During pan and zoom, each height can reuse its projected geometry while
+During pan, zoom and pointer easing, each height can reuse its projected geometry while
 the remaining perspective correction stays below half a CSS pixel
 on both axes across the viewport. A change at either end updates the
-whole route. Changing the viewpoint, lifting a card or ending the gesture
-produces a fresh projection. The viewport clips all arrows together.
+whole route. The final frame settles on the exact projection. The viewport
+clips all arrows together.
 
 ### Glass, shadows and light
 
@@ -95,8 +96,11 @@ when the pointer is far away. They have no idle animation.
 
 Ambient occlusion stays under each card. The cast shadow moves away
 from the pointer along the light ray to the grid. Both soften with
-height. Shadow textures and glows are reused. The surfaces that draw
-the light and shadows cannot take focus or pointer input.
+height. Shadow textures and glows are reused. Unchanged card planes can
+reuse their lighting only while the projected light stays within half a
+CSS pixel of the same pointer position on both axes. A 32 px
+margin keeps the viewport covered until the next paint. The light and
+shadow layers cannot take focus or pointer input.
 
 ### Grid and emblem
 
@@ -127,7 +131,7 @@ Typing, background updates and draft autosaves have no notification sound.
 
 ## Perspectives
 
-The three buttons above the canvas change the projection of the current graph
+The four buttons above the canvas change the projection of the current graph
 and its table. A URL without a `view` parameter starts at **全量**. The browser
 keeps the graph ID and item ID when switching, even if the destination omits the
 item. In that case the inspector remains open and the canvas offers a return
@@ -139,24 +143,48 @@ different perspective.
 | View | URL | Visible items |
 | --- | --- | --- |
 | 全量 | default | Tickets, containment, dependencies, notes and note links, with the existing filters. |
-| 知识 | `?view=knowledge` | On-graph notes and their links. Ticket status, group and the show-notes toggle are set aside. |
-| 工程 | `?view=engineering` | Tickets and notes directly relevant to execution. A claim's verification tickets have a separate edge style. |
+| 知识 | `?view=knowledge` | All note kinds (**全部知识**) or claims and their arguments (**命题**, `scope=arguments`). |
+| 产品 | `?view=product` | Designs, decisions, open questions and their immediate note neighbors in either direction. |
+| 工程 | `?view=engineering` | Tickets and dependencies by default (**仅工单**), with optional notes. |
 
-The range selector applies to both canvas and table. **知识** starts with
-all notes. **命题与论证** (`scope=arguments`) follows the formal inputs of
-claims and inferences. **决策与出处** (`scope=decisions`) and **未解问题**
-(`scope=open`) include their immediate note neighbors. Such a reference
-retains its original relation and never implies support.
+The range selector applies to both canvas and table. **知识** and **产品**
+set aside tickets, status and group filters, and the show-notes toggle.
+Older knowledge URLs with `scope=decisions` or `scope=open` open **产品**.
 
-**工程** starts with ticket links other than `relates`, plus linked accepted
-decisions, open questions and both endpoints of folded arguments.
+In **产品**, give a general note a title beginning with `Design · ` or `设计 · `
+followed by the design name. These exact [title prefixes](src/moldloft/static/layout.js)
+control presentation only. The original title and note kind stay intact.
+Designs get the largest cards. Decisions and open questions follow, with
+smaller cards for sources. The index and table put these three primary roles
+first. The layout places designs and open questions before decisions and
+sources on undirected associations. Directed links keep their original direction.
+
+In **知识**, a complete argument can appear as paths from its inputs to
+its conclusions. Paths sharing an inference count as one argument. Open a
+path to read the reasoning and inspect the stored conclusion link. Follow
+the inference title for its source note and Git anchors. The index and
+table omit folded notes until searched. Searching for an inference shows
+its paths and their endpoints. Other inferences sharing those endpoints
+must match the search to appear. Direct links still open the original
+notes, and **全量** keeps their cards.
+
+In **知识** and **工程**, each input would need a path to every conclusion.
+If that would draw more paths than the original links, the view keeps the
+inference card and its links. In **工程**, this also makes the inference
+available in the index and table when both sides have ticket links in scope.
+
+In **工程**, **执行相关** (`scope=work`) shows ticket links other than
+`relates`, plus linked accepted decisions, open questions and both endpoints
+of folded arguments. Verification links use a distinct line style.
 **全部关联** (`scope=linked`) includes all directly attached graph notes.
-**仅工单** (`scope=tickets`) hides notes for this perspective. The full
+**仅工单** (`scope=tickets`) restores the default. The full
 graph's show-notes preference is independent. If the selected graph note is
 outside the engineering range, choose **查看关联工单** to see its direct
 neighbors. The jump temporarily clears search, status, group and edge filters
 and expands folded tickets. **还原视角** restores those settings and the
-previous range, including any pinned center.
+previous range, including any pinned center. In **仅工单**, a pinned note
+can still reach its directly linked tickets in one step. Further steps
+follow ticket dependencies. The note and its links stay hidden.
 
 Select a ticket or on-graph note and press **局部图谱**. The **中心** label
 stays with that item as the inspector visits neighbors. **还原视角** keeps the
@@ -184,12 +212,12 @@ this view. Click either or press Enter to inspect the underlying inference.
 Rejected and superseded inferences are not folded into a path. The projection
 never writes these shortcuts back into the graph.
 
-Knowledge and engineering transitions pass through the full layout. The
+Switching between knowledge, product and engineering passes through the full layout. The
 intermediate scene never changes the URL, selection or filters. Cards travel
 by stable item ID between fitted cameras. The old routes disappear and
 the incoming paths follow the moving faces as they fade in. The canvas
 caches up to eight layouts in memory and reads fresh item metadata on every
-paint. A direct transition lasts 200 ms. A knowledge/engineering switch
+paint. A direct transition lasts 200 ms. A transition through the full layout
 uses two 150 ms legs, with the target layout requested alongside the full
 layout. With workbench motion off, the canvas skips the intermediate scene
 and animations.
@@ -252,7 +280,7 @@ subsequent starts are 12 units apart, and a dash is drawn while
 evidence and general notes `--info`, and decisions `--struct`.
 Claims use a structure accent, inferences an attention accent and dashed
 outline. Graphs containing either kind on the canvas use a compact top-down
-layout for all three views. Their item faces measure 202 × 66 units plus
+layout for all four views. Their item faces measure 202 × 66 units plus
 21 units per visible badge row. Local diagrams and the argument range use
 248 × 83 faces with a third title line. Support arrowheads use a fixed
 15-unit marker so the double stroke remains visible between adjacent cards.
@@ -286,8 +314,10 @@ Each rendered edge receives a `userSpaceOnUse` SVG linear gradient from its
 source node's accent tone (ticket state or note kind) to its target node's
 accent tone. Filled arrowheads and open markers share the line's gradient through
 SVG `context-stroke`. Browsers without context paint use the target accent for the
-marker. Hover turns the line and marker to `--attn`. Removed edges keep `--danger`
-on hover.
+marker. Rest a mouse or pen on one edge for 65 ms to emphasize its line,
+marker, argument label and judgment icon. The line and marker use `--attn`.
+Removed edges keep `--danger`. Crossing an edge leaves its appearance unchanged.
+Clicks, taps and keyboard activation take effect immediately.
 Markers use a 10 × 10 viewBox and reference point (9, 5). Most markers
 measure 7 × 7 stroke widths. Support arrows use 15 × 15 graph units
 so the two rails can change width independently of the arrowhead.
@@ -296,8 +326,11 @@ with round caps and joins. A transparent 12-unit stroke (24 with touch
 targets) gives every edge a continuous click target. Click a single note link or
 ticket dependency, or press Enter or Space when it has focus, to open **关系判断**.
 Either endpoint's inspector offers the same action in reading mode. The dialog
-shows the link's stored direction, endpoint versions and text. Click an endpoint
-title to open it. A stale judgment keeps the reviewed versions visible for comparison.
+shows the link's stored direction, endpoint versions and text. For an inference
+it also shows the current state and any **依据待复核** warning. Each input
+shows its own state. Off-graph sources are labeled **图谱外参考** and excluded
+from the joint basis. Click an endpoint title to open it. A stale judgment
+keeps the reviewed versions visible for comparison.
 
 **图层 → 关系判断** explains the marks on individual links. A plain line
 means **默认认可** (accepted by default). A circle with a check marks explicit
@@ -306,9 +339,9 @@ square with a cross indicates rejection. A broken ring around any mark means
 an endpoint has changed and the judgment needs review (**需复核**).
 
 Click **关系待核对** in the graph footer to search disputed, rejected and
-stale relationships in the current view. The count includes each underlying
-link in a bundle once. Select a result to open its judgment. The shortcut
-stays hidden during connection and proposal preview.
+stale relationships in the current view. Each real link counts once, even
+in a bundle or across several knowledge paths. Select a result to open
+its judgment. The shortcut stays hidden during connection and proposal preview.
 
 Saving records a timestamp, judgment and optional reason for that relationship alone.
 It leaves evidence admission, challenge assessment and ticket readiness intact.
@@ -319,12 +352,11 @@ latest endpoints and saved judgment alongside the draft for a separate save.
 
 During proposal preview or ticket connection, dependency clicks select the
 blocked ticket and note-link clicks select the source note. A bundled edge
-navigates to its first underlying relation. A folded path opens the inference.
-Hovering a connected card highlights
-adjacent edges and dims other edges to opacity 0.23. At map scale the outline
-responds immediately. The caption and route emphasis wait 65 ms to avoid
-flashing across tiny cards during a sweep. Keyboard focus and clicks remain
-immediate. Isolated cards leave the rest of the graph at full contrast. Outside
+navigates to its first underlying relation. A folded engineering path opens the inference.
+Hovering a connected card highlights adjacent edges and dims other edges to
+opacity 0.23. The outline responds immediately. Only at map scale do the
+caption and route emphasis wait 65 ms to avoid flashing across tiny cards.
+Isolated cards leave the rest of the graph at full contrast. Outside
 `mouse` input mode the selected card keeps that highlight while nothing is hovered.
 
 Drag empty canvas to pan, scroll to zoom about the pointer, or double-click

@@ -1,4 +1,4 @@
-import {castShadow, projectPoint} from './camera.js';
+import {cameraDelta, castShadow, projectPoint} from './camera.js';
 
 // 虚拟镜头信息 · 相机、卡面和光源均见 camera.js。光源在屏幕上的投影就是指针。
 // 把光源关于高度 z 的玻璃平面镜像到 2z−lightZ，再投影出镜面高光。
@@ -41,13 +41,17 @@ function glow(color) {
 }
 
 function resize(ctx, w, h, density) {
+  w += 2*pad;
+  h += 2*pad;
   ctx.canvas.width = Math.ceil(w*density);
   ctx.canvas.height = Math.ceil(h*density);
   ctx.setTransform(ctx.canvas.width/w, 0, 0, ctx.canvas.height/h, 0, 0);
+  ctx.translate(pad,pad);
 }
 
 export class Glass {
   constructor(shadow, surface) {
+    for (const layer of [shadow,surface]) layer.style.setProperty('--bleed', pad + 'px');
     this.shadow = shadow.getContext('2d');
     this.surface = surface.getContext('2d');
     this.textures = new Map();
@@ -62,6 +66,7 @@ export class Glass {
   }
 
   retint() {
+    this.camera = null; // A resize or theme change invalidates the cached raster.
     const style = getComputedStyle(this.surface.canvas);
     this.pale = style.getPropertyValue('--light-panel').trim() === '1';
     this.glows = new Map();
@@ -71,11 +76,31 @@ export class Glass {
     }
   }
 
+  // The light pass can be newer than the SVG base. Keep its full viewport
+  // covered even when a map moves far enough to exhaust the extra margin.
+  move(camera, pose) {
+    if (!this.camera || pose !== this.pose) return false;
+    const {x,y,scale} = cameraDelta(this.camera,camera);
+    const dx = scale - 1;
+    // A transformed light pass must keep the cursor and light coincident.
+    if (Math.max(Math.abs(x + dx*pose.lx), Math.abs(y + dx*pose.ly)) >= .5) return false;
+    if (Math.max(Math.abs(x), Math.abs(y), Math.abs(x + dx*this.w), Math.abs(y + dx*this.h)) > pad*scale) return false;
+    this.shadow.canvas.style.transform = this.surface.canvas.style.transform =
+      `translate3d(${x - dx*pad}px, ${y - dx*pad}px, 0) scale(${scale})`;
+    this.shifted = true;
+    return true;
+  }
+
   clear() {
-    this.shadow.clearRect(0, 0, this.w, this.h);
+    if (this.shifted) {
+      this.shadow.canvas.style.transform = this.surface.canvas.style.transform = '';
+      this.shifted = false;
+    }
+    this.camera = null;
+    this.shadow.clearRect(-pad, -pad, this.w + 2*pad, this.h + 2*pad);
     // A fitted map can go many frames without any foreground highlights.
     // Clear the last one on exit, then leave the high-DPI surface alone.
-    if (this.lit) this.surface.clearRect(0, 0, this.w, this.h);
+    if (this.lit) this.surface.clearRect(-pad, -pad, this.w + 2*pad, this.h + 2*pad);
     this.lit = false;
   }
 
@@ -114,13 +139,15 @@ export class Glass {
     const {k} = camera;
     const {lx, ly, grid, lightZ} = pose;
     this.clear();
+    this.camera = {...camera};
+    this.pose = pose;
     const reach = Math.min(310, 174 + 68*k);
     const pool = shadow.createRadialGradient(lx, ly, 0, lx, ly, reach*1.5);
     pool.addColorStop(0, this.pale ? '#fff9d454' : '#accfe82b');
     pool.addColorStop(1, '#bddfff00');
     shadow.globalAlpha = 1;
     shadow.fillStyle = pool;
-    shadow.fillRect(0, 0, w, h);
+    shadow.fillRect(-pad, -pad, w + 2*pad, h + 2*pad);
 
     const rim = surface.createRadialGradient(lx, ly, 0, lx, ly, reach);
     rim.addColorStop(0, '#ffffff');
@@ -131,7 +158,7 @@ export class Glass {
       if (!p.item || !p.drawn) continue;
       const x = camera.x + k*p.drawn.x, y = camera.y + k*p.drawn.y;
       const width = p.width*k*p.drawn.k, height = p.height*k*p.drawn.k;
-      const z = p.lift*k, margin = z*3 + 6;
+      const z = p.lift*k, margin = z*3 + 6 + pad;
       if (x > w + margin || y > h + margin || x + width < -margin || y + height < -margin) continue;
       const footX = camera.x + k*p.x + grid[0], footY = camera.y + k*p.y + grid[1];
       const [left, top] = castShadow(pose, footX, footY, z);

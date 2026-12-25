@@ -347,5 +347,7 @@
   .local-tools:has(#local[data-active]) { flex-wrap:wrap; max-width:140px; justify-content:center; }
   #canvas-frame:has(+ #canvas-tools #local[data-active]) { --canvas-bottom:110px; }
   .perspectives button { min-width:40px; padding-inline:5px; }
+  #layers-menu { order:2; }
+  #toggle-right { margin-left:auto; }
 }
 html:not([data-motion="on"]) .splitter { transition:none; }

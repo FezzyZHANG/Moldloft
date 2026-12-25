@@ -1,3 +1,4 @@
+import {needsBasisReview} from './knowledge.js';
 import {targetName} from './store.js';
 import {byId, kindNames, stateNames} from './ui.js';
 
@@ -17,9 +18,8 @@ export function handoffText(graph, scope, items, bookmark) {
     for (const item of choices) {
       seen.add(item.id);
       const id = targetName(item.kind ? 'note' : 'ticket',item.id);
-      const review = item.adoption_stale || item.review_notes?.length;
       const context = item.kind ? kindNames[item.kind] + ' · ' + stateNames[item.state] : item.group_name;
-      const tag = [context, review && '依据待复核'].filter(Boolean).join(' · ');
+      const tag = [context, needsBasisReview(item) && '依据待复核'].filter(Boolean).join(' · ');
       lines.push('- ' + id + (tag ? ' [' + tag + ']' : '') + ' ' + item.title.replace(/\s+/g,' '));
     }
   };

@@ -1,5 +1,5 @@
 import {computeLayout} from './compact-layered.js';
-import {CameraMotion, detailAt, fitCamera, graphPose, mapLabels, projectPoint, viewport} from './camera.js';
+import {CameraMotion, detailAt, fitCamera, graphDwellMs, graphPose, mapLabels, projectPoint, viewport} from './camera.js';
 import {cachedLayout, geometryKey, whenIdle} from './layout-cache.js';
 import {PointerGestures} from './gestures.js';
 import {button, byId, element, kindNames, relationLabels, stateNames, statuses, svg} from './ui.js';
@@ -8,17 +8,21 @@ import {reviewAnchor, routeGeometry} from './connectors.js';
 import {GraphGrid} from './graph-grid.js';
 import {Emblem} from './emblem.js';
 import {Glass} from './glass.js';
-import {ticketKey, viaLabels} from './layout.js';
+import {needsBasisReview} from './knowledge.js';
+import {perspectives, productTitle, ticketKey, viaLabels} from './layout.js';
 import {judgmentIcon, judgmentLabel} from './relationship.js';
 import {wrapText} from './text-layout.js';
 import {animateView, viewPath} from './view-transition.js';
 
 const statusNames = Object.fromEntries(statuses);
 
-// Bundles and folded paths are navigation aids. Never assign a judgment
-// to a representative row or to one of the proposal's hypothetical links.
+// Knowledge paths share the argument's real output. Engineering shortcuts
+// and bundles only navigate, and a preview cannot authorize a judgment.
 function singleLink(type, items, preview) {
-  if (!preview && !viaLabels[type] && items?.length === 1 && !items[0]._proposal) return items[0];
+  if (preview || items?.length !== 1) return;
+  const row = items[0];
+  if (row._proposal || row.input?._proposal || row.output?._proposal) return;
+  return viaLabels[type] ? row.output : row;
 }
 
 export function bindEdge(group, type, items, label, actions, {connect, preview}) {
@@ -28,7 +32,7 @@ export function bindEdge(group, type, items, label, actions, {connect, preview})
   const reviewable = !connect && singleLink(type, items, preview);
   const follow = event => {
     event.stopPropagation();
-    if (reviewable) actions.reviewRelationship(first);
+    if (reviewable) actions.reviewRelationship(reviewable);
     else if (via) actions.pickNode('note', first.via);
     else if (type === 'requires') actions.pickNode('ticket', first.blocked_id);
     else actions.pickNode('note', first.source_note_id);
@@ -37,11 +41,49 @@ export function bindEdge(group, type, items, label, actions, {connect, preview})
   if (via || reviewable) {
     group.setAttribute('tabindex', 0);
     group.setAttribute('role', 'button');
-    group.setAttribute('aria-label', via ? '查看论证 ' + first.via : '关系判断 · ' + label);
+    group.setAttribute('aria-label', via && !reviewable ? '查看论证 ' + first.via : '关系判断 · ' + label);
     group.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); follow(event); }
     });
   }
+}
+
+// One pending edge per viewport. Crossing its individual paths, label or
+// judgment icon keeps the same target. Activation never waits for this timer.
+export function bindEdgeHover(canvas) {
+  const {frame} = canvas;
+  let edge, timer;
+  const clear = () => {
+    if (!edge) return;
+    if (timer == null) edge.classList.remove('edge-hover');
+    else clearTimeout(timer);
+    edge = timer = null;
+  };
+  const available = group => !document.hidden && !canvas.movement.base && !canvas.motion && canvas.edgeLayer?.contains(group);
+  const track = event => {
+    if (event.pointerType === 'touch' || event.buttons) return;
+    const next = event.target.closest('.edge');
+    if (next !== edge) clear();
+    if (!next || (edge && timer == null) || !available(next)) return;
+    edge = next;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      if (available(next) && next.matches(':hover')) next.classList.add('edge-hover');
+      else edge = null;
+    }, graphDwellMs);
+  };
+  frame.addEventListener('pointerover', track);
+  frame.addEventListener('pointermove', track);
+  frame.addEventListener('pointerout', event => {
+    if (edge && !edge.contains(event.relatedTarget)) clear();
+  });
+  for (const type of ['pointerdown', 'pointercancel', 'wheel', 'click', 'keydown']) {
+    frame.addEventListener(type, clear, {capture:true, passive:true});
+  }
+  window.addEventListener('blur', clear);
+  document.addEventListener('visibilitychange', clear);
+  return clear;
 }
 
 function noteAccentDashes(height) {
@@ -56,6 +98,8 @@ function noteAccentDashes(height) {
 export const EDGE_TONES = Object.freeze(['info', 'info-soft', 'attn', 'danger', 'struct', 'muted', 'neutral']);
 
 export function nodeTone(data) {
+  if (data?.productRole === 'design') return 'attn';
+  if (data?.productRole === 'source') return 'muted';
   if (data?.ticket) {
     const {status, blockers, ready} = data.ticket;
     if (status === 'closed') return 'muted';
@@ -139,7 +183,8 @@ export class Canvas {
     this.svg.append(defs, this.edgeDefs, this.layer);
     this.context = document.createElement('canvas').getContext('2d');
     this.camera = {x: 0, y: 0, k: 1};
-    this.movement = new CameraMotion(byId('graph-surface'), () => this.transform(), pose => this.drawGuides(pose));
+    this.movement = new CameraMotion(byId('graph-surface'), () => this.transform(),
+      (camera, time) => this.drawGuides(camera, time));
     this.landmarks = element('div', {className: 'graph-landmarks'});
     this.pins = [];
     this.movement.surface.prepend(this.landmarks);
@@ -159,30 +204,47 @@ export class Canvas {
         this.beginPan();
       },
     });
+    this.clearEdgeHover = bindEdgeHover(this);
     this.bind();
   }
 
-  look(u, v, time) {
+  look(u, v, time, following = false, lamp = {u,v}) {
+    const sameView = time != null && u === this.pose?.u && v === this.pose?.v;
+    const relight = lamp.u !== this.lamp?.u || lamp.v !== this.lamp?.v;
     this.u = u;
     this.v = v;
+    this.lamp = lamp;
+    this.following = following;
     if (!this.size || this.motion) return;
-    const pose = this.pose = graphPose(u, v, this.size);
-    const [x,y] = pose.grid;
-    const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
-    this.grid.canvas.style.transform = shift;
-    this.emblem.paint(pose, shift);
+    // On a camera-only tick keep the pose object so unchanged elevation
+    // planes and their incident routes can reuse the previous projection.
+    if (!sameView || relight) {
+      const pose = this.pose = graphPose(u, v, this.size, undefined, lamp);
+      const [x,y] = pose.grid;
+      const shift = u || v ? `translate3d(${x}px, ${y}px, 0)` : '';
+      this.grid.canvas.style.transform = shift;
+      this.emblem.paint(pose, shift);
+    }
+    if (this.movement.latest) return this.movement.flush(time);
+    if (sameView && relight && this.floating.liftStart == null) {
+      this.glass.paint(this.pose, this.camera, this.positions, this.selected);
+      return;
+    }
     return this.project(time);
   }
 
   project(time) {
     if (!this.pose || this.motion) return;
-    const lifting = this.floating.project(this.pose, this.camera, time, !!this.movement.base);
+    const moving = !!this.movement.base;
+    const lifting = this.floating.project(this.pose, this.camera, time, moving || this.following);
+    if (moving && !this.following && !this.floating.changed && this.glass.move(this.camera, this.pose)) return lifting;
     this.glass.paint(this.pose, this.camera, this.positions, this.selected);
     this.placePins();
     return lifting;
   }
 
   setInputMode(mode) {
+    this.clearEdgeHover?.();
     this.inputMode = mode;
     this.highlight(this.pinned());
   }
@@ -248,7 +310,7 @@ export class Canvas {
       this.glass.resize(w, h);
       this.grid.resize(w, h);
       this.emblem.resize();
-      this.look(this.u, this.v);
+      this.look(this.u, this.v, undefined, false, this.lamp);
       if (this.fitPending || !this.manualCamera) this.fit();
       // Keep the same world point centered when opening or resizing a pane.
       else if (previous) this.pan(this.size.cx - previous.cx, this.size.cy - previous.cy, false);
@@ -263,6 +325,7 @@ export class Canvas {
       this.motion?.finish();
       if (!this.size) return;
       this.peek.hidden = true;
+      if (!this.wheelOrigin) this.highlight(this.pinned());
       const rect = this.wheelOrigin ??= this.frame.getBoundingClientRect();
       this.movement.begin(this.camera);
       clearTimeout(this.wheelTimer);
@@ -274,6 +337,14 @@ export class Canvas {
       }
       this.zoom(Math.exp(-event.deltaY * 0.0015), event.clientX - rect.left, event.clientY - rect.top);
     }, {passive: false});
+    // A native focus ring around a transformed SVG group can lag behind its
+    // artwork in Chrome. Pointer navigation belongs to the stationary frame.
+    // A Tab stop and keyboard activation still belong to the actual control.
+    this.frame.addEventListener('mousedown', event => {
+      if (event.button !== 0 || !event.target.closest('[data-node], .edge')) return;
+      event.preventDefault();
+      this.frame.focus({preventScroll:true});
+    });
     this.frame.addEventListener('click', event => {
       if (!this.suppressClick) return;
       this.suppressClick = false;
@@ -359,14 +430,16 @@ export class Canvas {
     this.empty.hidden = !text;
   }
 
-  drawGuides(camera) {
-    if (this.movement?.base) this.project();
+  drawGuides(camera, time) {
+    const lifting = this.movement?.base && this.project(time);
     this.grid.paint(camera);
     const percent = (camera.k * 100).toFixed(camera.k < .1 ? 1 : 0) + '%';
     if (this.zoomLevel.textContent !== percent) this.zoomLevel.textContent = percent;
+    return lifting;
   }
 
   transform() {
+    this.clearEdgeHover?.();
     const {x, y, k} = this.camera;
     const detail = detailAt(k, this.svg.dataset.detail);
     if (detail !== this.svg.dataset.detail) this.svg.dataset.detail = detail;
@@ -376,7 +449,7 @@ export class Canvas {
     this.peek.hidden = true;
     const pose = `translate(${x} ${y}) scale(${k})`;
     this.layer.setAttribute('transform', pose);
-    this.project();
+    this.project(this.requestPose ? performance.now() : undefined);
     this.drawGuides(this.camera);
     this.renderLandmarks();
   }
@@ -439,7 +512,7 @@ export class Canvas {
     if (manual) this.manualCamera = true;
     this.camera.x += x;
     this.camera.y += y;
-    this.movement.update(this.camera);
+    this.movement.update(this.camera, this.requestPose);
   }
 
   zoom(factor, x = this.size?.cx, y = this.size?.cy) {
@@ -450,7 +523,7 @@ export class Canvas {
     this.camera.x = x - (x - this.camera.x) * next / k;
     this.camera.y = y - (y - this.camera.y) * next / k;
     this.camera.k = next;
-    this.movement.update(this.camera);
+    this.movement.update(this.camera, this.requestPose);
   }
 
   fit() {
@@ -466,6 +539,7 @@ export class Canvas {
   }
 
   suspend() {
+    this.clearEdgeHover?.();
     this.peek.hidden = true;
     this.endWheel();
     this.movement.finish();
@@ -504,6 +578,7 @@ export class Canvas {
     const cy = bounds.y + bounds.height / 2;
     const {w, h, cx: centerX, cy: centerY, top, bottom} = this.size;
     if (this.svg.dataset.detail !== 'text') {
+      this.movement?.finish();
       this.manualCamera = true;
       const nextK = 0.85;
       this.camera = {x: centerX - cx * nextK, y: centerY - cy * nextK, k: nextK};
@@ -576,7 +651,7 @@ export class Canvas {
   }
 
   prepareViews(request) {
-    const views = ['all', 'engineering', 'knowledge'].filter(view => view !== request.perspective);
+    const views = perspectives.filter(view => view !== request.perspective);
     const prepare = async () => {
       if (this.drawn !== request || this.working || document.hidden) return;
       if (this.movement.base) {
@@ -627,7 +702,7 @@ export class Canvas {
             this.glass.clear();
             await this.motion.done;
             this.motion = null;
-            this.look(this.u, this.v);
+            this.look(this.u, this.v, undefined, false, this.lamp);
             if (this.request !== request) break;
           }
         }
@@ -677,6 +752,7 @@ export class Canvas {
   }
 
   paint(layout, request, changed, intermediate) {
+    this.clearEdgeHover?.();
     const {projection, selected, connect, focus: center, preview} = request;
     this.peek.hidden = true;
     const old = this.positions.get(selected);
@@ -752,7 +828,12 @@ export class Canvas {
         ? `#${row.blocker_id} → #${row.blocked_id}`
         : `${row.source_note_id} → ${row.target_type === 'ticket' ? `#${row.target_id}` : row.target_id}`);
       const link = singleLink(type, items, preview);
-      const title = label + (link ? ' · ' + judgmentLabel(link.review) : '') + '\n' + desc.join('\n');
+      const argument = items?.length === 1 && items[0].inference;
+      const title = argument
+        ? [edge.labels[0].text, [from.item.title, argument.title, to.item.title].join(' → '),
+          argument.summary, link?.review && '关系判断 · ' + judgmentLabel(link.review)].filter(Boolean).join('\n')
+        : label + (link ? ' · ' + judgmentLabel(link.review) : '') + '\n' + desc.join('\n');
+      if (argument) group.classList.add('argument-link');
       if (desc.length) group.append(svg('title', {}, title));
       const outgoing = type === 'relates' ? {} : {'marker-end': `url(#arrow-${type}-${markerTone})`};
       const geometry = routeGeometry(edge.sections || [], origin, from, to);
@@ -765,7 +846,7 @@ export class Canvas {
         binding.sections.push({points, paths});
         group.append(...paths);
       }
-      const anchor = link?.review && reviewAnchor(geometry, type !== 'relates');
+      const anchor = !argument && link?.review && reviewAnchor(geometry, type !== 'relates');
       if (anchor) {
         const node = svg('g', {class:'edge-judgment'});
         const icon = judgmentIcon(link.review);
@@ -777,8 +858,28 @@ export class Canvas {
       }
       bindEdge(group, type, items, title, this.actions, request);
       for (const label of edge.labels || []) {
+        const x = origin.x + label.x, y = origin.y + label.y;
+        const badge = argument && link?.review;
+        if (badge) {
+          // Project only the viewport. The icon scales around a local origin.
+          const node = svg('svg', {class:'argument-judgment', width:18, height:18, overflow:'visible'});
+          node.append(judgmentIcon(badge));
+          binding.labels.push({node, center:{x:x + 2, y:y - 1, t:.5}});
+          group.append(node);
+        }
+        if (argument) {
+          // The compact mark shares the routed label's box. Leave room for
+          // the double-size 18px judgment glyph and a gap when present.
+          const inset = badge ? 42 : 0;
+          const state = stateNames[argument.state];
+          const compact = svg('text', {class:'argument-state', 'text-anchor':'middle',
+            'dominant-baseline':'central', 'aria-hidden':true}, state);
+          compact.style.setProperty('--label-limit', (label.width - inset - 4) / state.length + 'px');
+          binding.labels.push({node:compact, center:{x:x + (label.width + inset) / 2, y:y + label.height / 2, t:.5}});
+          group.append(compact);
+        }
         const node = svg('text', {'text-anchor':'middle'}, label.text);
-        binding.labels.push({node, center:{x:origin.x + label.x + label.width / 2, y:origin.y + label.y + 12, t:.5}});
+        binding.labels.push({node, center:{x:x + label.width / 2 + (badge ? 11 : 0), y:y + 12, t:.5}});
         group.append(node);
       }
       for (const [id, other] of [[source, target], [target, source]]) {
@@ -807,11 +908,13 @@ export class Canvas {
   }
 
   card(node, {x, y, width, height}, data, selected, connect, center, proposalPreview) {
-    const {ticket, note, hasChildren, collapsed, drift} = data;
+    const {ticket, note, hasChildren, collapsed, drift, productRole: role} = data;
     const item = ticket || note;
-    const caption = item?.title ?? data.label;
+    const design = role === 'design';
+    const primary = role && role !== 'source';
+    const caption = design ? productTitle(note) : item?.title ?? data.label;
     const isNew = ticket && typeof ticket.id === 'string' && ticket.id.startsWith('new:');
-    const index = isNew ? '新增' : ticket ? `#${ticket.id}` : kindNames[note?.kind] ?? '分组';
+    const index = isNew ? '新增' : ticket ? `#${ticket.id}` : design ? '设计' : kindNames[note?.kind] ?? '分组';
     const state = ticket ? statusNames[ticket.status] : stateNames[note?.state];
     const meta = [center && '中心', index, state].filter(Boolean).join(' · ');
     const classes = [
@@ -821,6 +924,7 @@ export class Canvas {
       ticket?.blockers?.length ? 'is-blocked' : '',
       ticket && ['done', 'closed'].includes(ticket.status) ? 'is-terminal' : '',
       note ? `kind-${note.kind}` : '', note ? `state-${note.state}` : '',
+      role ? 'product-' + role : '',
       selected === node.id ? 'selected' : '', connect?.key === node.id ? 'connect-source' : '',
       center ? 'local-center' : '', isNew ? 'preview-item' : '',
     ].filter(Boolean);
@@ -833,14 +937,15 @@ export class Canvas {
     if (item) {
       card.append(svg('path', {class: 'node-sights', 'aria-hidden': 'true',
         d: `M-5 6V-5H6 M${width - 6} -5h11V6 M${width + 5} ${height - 6}v11h-11 M6 ${height + 5}H-5v-11`}));
-      card.append(note ? noteAccentDashes(height) : svg('rect', {class: 'node-accent', x: 0, y: 0, width: 4, height}));
+      card.append(note && !primary ? noteAccentDashes(height) :
+        svg('rect', {class: 'node-accent', x: 0, y: 0, width: 4, height}));
       const shortLabel = center ? '中心 ' + index : index;
       const available = width - (hasChildren ? 60 : 30);
       card.append(svg('text', {x: 14, y: 19, class: 'node-meta'}, meta),
         svg('text', {x: 22, y: 46, class: 'node-index', 'aria-hidden': 'true',
           'font-size': Math.min(36, Math.floor(available / shortLabel.length))}, shortLabel));
     }
-    this.context.font = '600 14px system-ui, sans-serif';
+    this.context.font = primary ? '700 16px system-ui, sans-serif' : '600 14px system-ui, sans-serif';
     const maxLines = data.face?.lines || (item ? 2 : 1);
     const measure = text => this.context.measureText(text).width;
     const lines = wrapText(caption, width - (hasChildren ? 60 : 29), measure, maxLines);
@@ -850,14 +955,28 @@ export class Canvas {
       const measured = Math.max(1, measure(lines[0]));
       card.style.setProperty('--label-limit', Math.floor(14 * (width - 60) / measured) + 'px');
     } else {
-      const [short] = wrapText(caption, (width - 36) * 14 / 22, measure, 1);
-      card.append(svg('text', {class: 'node-summary', x: 21, y: 54, 'font-size': 22, 'aria-hidden': 'true'}, short));
+      const available = width - 36;
+      // Avoid an orphan on near-fits. Longer primary titles get two full-size lines.
+      const fit = primary ? Math.floor(available * 16 / measure(caption)) : 22;
+      const size = fit >= 20 ? Math.min(fit, 22) : 22;
+      const short = wrapText(caption, available * (primary ? 16 : 14) / size, measure, primary ? 2 : 1);
+      const baseline = primary && short.length === 2 ? 49 : 54;
+      short.forEach((line, i) => card.append(svg('text', {
+        class: 'node-summary', x: 21, y: baseline + i * 24, 'font-size': size, 'aria-hidden': 'true',
+      }, line)));
     }
     lines.forEach((line, i) => card.append(svg('text', {
       class: 'node-title', x: item ? 14 : 12, y: (item ? 41 : 25) + 17 * i,
     }, line)));
+    if (design && note.summary && lines.length < maxLines) {
+      this.context.font = '400 13px system-ui, sans-serif';
+      const summary = wrapText(note.summary, width - 29, measure, maxLines - lines.length);
+      summary.forEach((line, i) => card.append(svg('text', {
+        class: 'design-summary', x:14, y:44 + (i + lines.length) * 17, 'aria-hidden':'true',
+      }, line)));
+    }
     const count = ticket?.blockers?.length || 0;
-    const premise = item?.review_notes?.length || note?.adoption_stale;
+    const premise = needsBasisReview(item);
     const challenge = note?.open_challenges?.length;
     const pending = note?.pending_supports?.length;
     const compact = premise && challenge && pending;
@@ -871,7 +990,7 @@ export class Canvas {
       ['drifted', drift?.drifted ? `代码已漂移 ${drift.drifted}` : ''],
       ['missing', drift?.missing ? `锚点缺失 ${drift.missing}` : ''],
     ]);
-    card.setAttribute('aria-label', [meta, ...hints, ...code, caption].join(' · '));
+    card.setAttribute('aria-label', [meta, ...hints, ...code, item?.title ?? caption].join(' · '));
     if (!item && proposalPreview) return card;
     if (hasChildren && !proposalPreview) {
       const control = svg('g', {class: 'node-toggle', transform: `translate(${width - 29} 8)`,
@@ -916,13 +1035,12 @@ export class Canvas {
     card.addEventListener('pointerenter', event => {
       if (!hovering(event) || event.buttons) return;
       if (this.svg.dataset.detail !== 'map') return preview();
-      // A sweep crosses tiny map cards in one or two frames. Keep the immediate
-      // outline, but only dim other routes and open the caption if we linger.
+      // A sweep can cross several tiny map cards in a single frame.
       clearTimeout(dwell);
       dwell = setTimeout(() => {
         if (!document.hidden && !this.movement.base && !this.motion && this.svg.dataset.detail === 'map' &&
             this.cards.get(node.id) === card && card.matches(':hover')) preview();
-      }, 65);
+      }, graphDwellMs);
     });
     card.addEventListener('pointerleave', event => {
       if (hovering(event)) leave();

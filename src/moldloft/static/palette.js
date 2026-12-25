@@ -35,8 +35,15 @@ export class Palette {
   updateRelationships(layout) {
     const links = new Set();
     if (layout && !this.store.preview && !this.store.view.connect) {
+      const include = link => {
+        if (link.review && (link.review.stale || link.review.state !== 'accepted')) links.add(link);
+      };
       for (const {data} of layout.edges) for (const row of data.edges) {
-        if (row.review && (row.review.stale || row.review.state !== 'accepted')) links.add(row);
+        // A joint argument shares its original conclusion link across paths.
+        if (row.inference) {
+          include(row.input);
+          include(row.output);
+        } else include(row);
       }
     }
     this.check.hidden = !links.size;
@@ -73,6 +80,7 @@ export class Palette {
       ...(store.preview ? [] : [
         ['all', '全量视图', 'All', () => actions.perspective('all')],
         ['knowledge', '知识视图', 'Knowledge', () => actions.perspective('knowledge')],
+        ['product', '产品视图', 'Product', () => actions.perspective('product')],
         ['engineering', '工程视图', 'Engineering', () => actions.perspective('engineering')],
       ]),
       ['verify', '校验 Ground Truth', 'Verify Ground Truth', actions.verify],

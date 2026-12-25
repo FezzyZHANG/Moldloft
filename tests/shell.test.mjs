@@ -236,8 +236,12 @@ test('the scene coalesces input, handles first-load races and releases all pendi
   motion.show('graph');
   aim(200);
   assert.equal(frames.size,1, 'a warm enable must not miss the first event');
-  motion.show(null);
+  motion.checkbox.checked = false;
+  motion.show('graph');
+  aim(200);
+  surface.dispatchEvent(Object.assign(new Event('wheel'),{clientX:100,clientY:50}));
   assert.equal(frames.size,0);
+  assert.equal(motion.canvas.requestPose,null);
   assert.equal(observing,false);
   assert.deepEqual(poses.at(-1),[0,0]);
 });

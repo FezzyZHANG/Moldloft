@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {addNoteLink, canLink, linksFrom, outgoingRelations, reviewsInputs} from '../src/moldloft/static/knowledge.js';
-import {edgeTypes, filterItems, previewOverlay, project, readNeighborhood, readScope,
-  writeNeighborhood} from '../src/moldloft/static/layout.js';
+import {edgeTypes, filterItems, foldedInferenceIds, previewOverlay, productRole, productTitle, project, readNeighborhood, readPerspective,
+  readScope, scopes, writeNeighborhood} from '../src/moldloft/static/layout.js';
 import {noteStates} from '../src/moldloft/static/ui.js';
 import {WorkbenchStore} from '../src/moldloft/static/store.js';
 import {animateView, startPose, viewPath} from '../src/moldloft/static/view-transition.js';
@@ -26,7 +26,7 @@ const flatten = root => [root, ...(root.children || []).flatMap(flatten)];
 const visible = p => flatten(p).filter(n => n.data?.ticket || n.data?.note).map(n => n.id).sort();
 const types = p => p.edges.map(e => e.data.type).sort();
 
-test('three projections share identities and leave authored nodes and edges untouched', () => {
+test('four projections share identities and leave authored nodes and edges untouched', () => {
   const graph = fixture();
   const before = structuredClone(graph);
   const all = project(graph);
@@ -34,10 +34,19 @@ test('three projections share identities and leave authored nodes and edges unto
   assert.equal(visible(all).length, 6);
   assert.deepEqual(types(all), ['assumes', 'relates', 'requires', 'supports', 'supports']);
   const knowledge = project(graph, new Set(), {perspective: 'knowledge', showNotes: false, status: 'done'});
-  assert.deepEqual(visible(knowledge), ['n:n-a', 'n:n-extra', 'n:n-result', 'n:n-step']);
-  assert.deepEqual(types(knowledge), ['supports', 'supports']);
+  assert.deepEqual(visible(knowledge), ['n:n-a', 'n:n-extra', 'n:n-result']);
+  assert.deepEqual(types(knowledge), ['via']);
+  const path = knowledge.edges[0].data.edges[0];
+  assert.equal(path.inference, graph.notes[1]);
+  assert.equal(path.input, graph.note_links[1]);
+  assert.equal(path.output, graph.note_links[2]);
+  assert.equal(path.inputCount, 1);
+  assert.equal(knowledge.edges[0].labels[0].text, '支持 · 待审');
   assert.equal(filterItems(graph, {perspective: 'knowledge'}).matching.length, 0);
-  const engineering = project(graph, new Set(), {perspective: 'engineering'});
+  const product = project(graph, new Set(), {perspective: 'product'});
+  assert.deepEqual(visible(product), ['n:n-extra']);
+  assert.equal(product.children[0].data.note, graph.notes[3]);
+  const engineering = project(graph, new Set(), {perspective: 'engineering', engineeringScope: 'work'});
   assert.deepEqual(visible(engineering), ['n:n-a', 'n:n-result', 't:1', 't:2']);
   assert.deepEqual(types(engineering), ['assumes', 'relates', 'requires', 'via']);
   const via = engineering.edges.find(e => e.data.type === 'via');
@@ -51,8 +60,8 @@ test('three projections share identities and leave authored nodes and edges unto
 test('engineering honors filters, local neighborhoods, collapsed owners and hidden or negative evidence', () => {
   const graph = fixture();
   const show = (filter = {}, collapsed = []) => project(graph, new Set(collapsed),
-    {perspective: 'engineering', ...filter});
-  assert.deepEqual(visible(show({showNotes: false})), ['t:1', 't:2']);
+    {perspective: 'engineering', engineeringScope:'work', ...filter});
+  assert.deepEqual(visible(show({engineeringScope:'tickets'})), ['t:1', 't:2']);
   assert.deepEqual(visible(show({status: 'ready'})), ['n:n-result', 't:2']);
   assert.deepEqual(visible(show({search: 'n-result'})), ['n:n-result']);
   assert.deepEqual(visible(show({focus: 'n:n-result', local: true, direction: 'upstream'})),
@@ -89,8 +98,8 @@ test('acknowledging a rewrite leaves the previewed relations and folded paths un
     {entity: 'edges', id: [1, 2], action: 'update'},
   ]};
   const preview = previewOverlay(graph, inspection);
-  assert.deepEqual(types(project(preview, new Set(), {perspective: 'engineering'})),
-    types(project(graph, new Set(), {perspective: 'engineering'})));
+  const view = {perspective:'engineering', engineeringScope:'work'};
+  assert.deepEqual(types(project(preview, new Set(), view)), types(project(graph, new Set(), view)));
   assert.ok([...preview.edges, ...preview.note_links].every(row => !row._proposal));
 });
 
@@ -105,7 +114,7 @@ test('a notice badge reserves its own row on a research card', () => {
 test('local view retains the projected neighbors of a selection hidden by a perspective switch', () => {
   const graph = fixture();
   const lookup = (perspective, focus, direction = 'both') =>
-    project(graph, new Set(), {perspective, local: true, focus, direction});
+    project(graph, new Set(), {perspective, engineeringScope:'work', local:true, focus, direction});
   assert.deepEqual(visible(lookup('knowledge', 't:2')), ['n:n-result']);
   assert.deepEqual(visible(lookup('knowledge', 't:2', 'downstream')), []);
   const result = lookup('engineering', 'n:n-step');
@@ -157,7 +166,7 @@ test('a pending support has its own cue without becoming a new graph relation', 
   graph.note_links.push({source_note_id: 'n-a', relation: 'supports', target_type: 'note', target_id: 'n-result'});
   const before = structuredClone(graph);
   for (const perspective of ['all', 'knowledge', 'engineering']) {
-    const view = project(graph, new Set(), {perspective});
+    const view = project(graph, new Set(), {perspective, engineeringScope:'work'});
     const pending = view.edges.filter(edge => edge.data.pending);
     assert.equal(pending.length, 1);
     assert.equal(pending[0].data.type, 'supports');
@@ -196,7 +205,7 @@ test('engineering keeps actionable notes and can restore background links or sho
   assert.deepEqual(graph, saved);
 });
 
-test('knowledge lenses use real inputs or one-hop references without inferring support', () => {
+test('the claim scope keeps joint arguments and Product shows only authored links', () => {
   const graph = fixture();
   const add = (source_note_id, relation, target_id) =>
     graph.note_links.push({source_note_id, relation, target_id, target_type: 'note'});
@@ -208,13 +217,126 @@ test('knowledge lenses use real inputs or one-hop references without inferring s
   add('n-extra', 'relates', 'n-result');
   const saved = structuredClone(graph);
   const show = knowledgeScope => project(graph, new Set(), {perspective: 'knowledge', knowledgeScope});
-  assert.deepEqual(visible(show('arguments')), ['n:n-a', 'n:n-p', 'n:n-result', 'n:n-step']);
-  assert.deepEqual(types(show('arguments')), ['assumes', 'supports', 'supports']);
-  assert.deepEqual(visible(show('decisions')), ['n:n-d', 'n:n-extra']);
-  assert.deepEqual(types(show('decisions')), ['relates']);
-  assert.deepEqual(visible(show('open')), ['n:n-d', 'n:n-extra', 'n:n-result']);
-  assert.equal(visible(show('all')).length, 6);
+  const paths = show('arguments').edges;
+  assert.deepEqual(visible(show('arguments')), ['n:n-a', 'n:n-p', 'n:n-result']);
+  assert.deepEqual(types(show('arguments')), ['via', 'via']);
+  for (const path of paths) {
+    assert.equal(path.labels[0].text, '共同支持 · 待审');
+    assert.equal(path.data.edges[0].inputCount, 2);
+    assert.equal(path.data.edges[0].output, graph.note_links[2]);
+  }
+  const product = project(graph, new Set(), {perspective:'product', knowledgeScope:'arguments'});
+  assert.deepEqual(visible(product), ['n:n-d', 'n:n-extra', 'n:n-result']);
+  assert.deepEqual(types(product), ['relates', 'relates']);
+  assert.equal(visible(show('all')).length, 5);
   assert.deepEqual(graph, saved);
+});
+
+test('Product unites decisions and open questions with their one-hop sources in either direction', () => {
+  const graph = fixture();
+  graph.notes.push(
+    {id:'n-old', kind:'decision', state:'superseded'},
+    {id:'n-closed', kind:'question', state:'resolved'},
+    {id:'n-choice', kind:'note', title:'Wireframe'},
+    {id:'n-design-alone', kind:'note', title:'Design: unrelated'});
+  const link = (source_note_id, target_id) =>
+    graph.note_links.push({source_note_id, relation:'relates', target_id, target_type:'note'});
+  link('n-choice','n-old');
+  link('n-old','n-ref');
+  link('n-choice','n-extra');
+  link('n-extra','n-a');
+  link('n-choice','n-closed');
+  const view = {perspective:'product', status:'done', group:'B', showNotes:false};
+  const show = fields => project(graph, new Set(), {...view,...fields});
+  assert.deepEqual(visible(show()), ['n:n-a','n:n-choice','n:n-extra','n:n-old']);
+  assert.deepEqual(types(show()), ['relates','relates','relates']);
+  const {matching, included, notes} = filterItems(graph,view);
+  assert.equal(matching.length,0);
+  assert.equal(included.size,0);
+  assert.deepEqual(notes.map(n => n.id).sort(), ['n-a','n-choice','n-extra','n-old','n-ref']);
+  assert.deepEqual(visible(show({focus:'n:n-old'})), ['n:n-choice','n:n-old']);
+  assert.deepEqual(visible(show({search:'wireframe'})), ['n:n-choice']);
+  assert.deepEqual(types(show({types:new Set(['supports'])})), []);
+});
+
+test('Product recognizes explicit bilingual design headings on general notes only', () => {
+  const design = {id:'n-new', kind:'note', title:'Design · Recovery'};
+  assert.equal(productRole(design), 'design');
+  assert.equal(productTitle(design), 'Recovery');
+  assert.equal(productRole({...design,kind:'decision'}), 'decision');
+  assert.equal(productRole({...design,kind:'question',state:'open'}), 'question');
+  assert.equal(productRole({...design,kind:'question',state:'resolved'}), 'source');
+  assert.equal(productTitle({...design,kind:'claim'}), design.title);
+  for (const title of ['Design · ', 'design · Recovery', 'Design: Recovery', '关于设计 · 恢复']) {
+    const item = {...design,title};
+    assert.equal(productRole(item), 'source');
+    assert.equal(productTitle(item), title);
+  }
+  const graph = fixture();
+  graph.notes.push(design, {...design,id:'n-copy',title:'设计 · 恢复'}, {...design,id:'n-hidden',in_graph:false});
+  graph.note_links.push({source_note_id:'n-a',relation:'relates',target_id:'n-copy',target_type:'note'});
+  const saved = structuredClone(graph);
+  const output = project(graph,new Set(),{perspective:'product'});
+  assert.deepEqual(visible(output),['n:n-a','n:n-copy','n:n-extra','n:n-new']);
+  assert.equal(productTitle(output.children.find(n => n.id === 'n:n-copy').data.note),'恢复');
+  for (const perspective of ['knowledge','all','engineering']) {
+    const view = project(graph,new Set(),{perspective,engineeringScope:'linked'});
+    assert.ok(view.children.every(n => !n.data.productRole));
+  }
+  assert.deepEqual(graph,saved);
+});
+
+test('joint challenges keep all premise identities and state even when a relation type is hidden', () => {
+  const graph = fixture();
+  const show = types => project(graph, new Set(), {perspective:'knowledge', types});
+  graph.notes.push({...graph.notes[2], id:'n-prior'});
+  graph.note_links.push({source_note_id:'n-prior', relation:'assumes', target_type:'note', target_id:'n-step'});
+  graph.note_links[2].relation = 'challenges';
+  graph.notes[1].state = 'rejected';
+  assert.deepEqual(types(show()), ['via_challenges', 'via_challenges']);
+  const one = show(new Set(['assumes', 'challenges'])).edges[0];
+  assert.deepEqual([one.sources[0], one.targets[0]], ['n:n-prior', 'n:n-result']);
+  assert.equal(one.labels[0].text, '共同反驳 · 已驳回');
+  assert.equal(one.data.edges[0].input, graph.note_links[4]);
+  assert.deepEqual(types(show(new Set(['assumes', 'supports']))), []);
+  assert.deepEqual(types(show(new Set(['challenges']))), []);
+});
+
+test('Knowledge search, directional neighborhoods and an inference deep link reach the folded path', () => {
+  const graph = fixture();
+  const show = options => project(graph, new Set(), {perspective:'knowledge', ...options});
+  const endpoints = ['n:n-a', 'n:n-result'];
+  graph.notes[1].body = 'Joint sampling';
+  for (const filter of [{search:'sampling'}, {search:'n-step'}, {focus:'n:n-step'},
+    {focus:'n:n-a', direction:'downstream'}, {focus:'n:n-result', direction:'upstream'}]) {
+    assert.deepEqual(visible(show(filter)), endpoints);
+    assert.deepEqual(types(show(filter)), ['via']);
+  }
+  assert.deepEqual(visible(show({focus:'n:n-step', direction:'upstream'})), ['n:n-a']);
+  assert.deepEqual(visible(show({focus:'n:n-step', direction:'downstream'})), ['n:n-result']);
+  assert.deepEqual(visible(show({focus:'n:n-result', direction:'downstream'})), ['n:n-result']);
+});
+
+test('incomplete, hidden, circular, contested or associated arguments and previews keep real cards and links', () => {
+  const filter = {perspective:'knowledge'};
+  assert.deepEqual([...foldedInferenceIds(fixture(), filter)], ['n-step']);
+  assert.equal(foldedInferenceIds(fixture(), {perspective:'all'}).size, 0);
+  for (const change of [
+    graph => graph.note_links.splice(1,1),
+    graph => graph.note_links.splice(2,1),
+    graph => { graph.notes[0].in_graph = false; },
+    graph => { graph.note_links[1].relation = 'challenges'; },
+    graph => graph.note_links.push({...graph.note_links[1], relation:'assumes', source_note_id:'n-result'}),
+    graph => graph.note_links.push({...graph.note_links[2], relation:'relates', target_id:'n-extra'}),
+    graph => Object.assign(graph, previewOverlay(graph,{preview:structuredClone(graph),changes:[]})),
+  ]) {
+    const graph = fixture();
+    change(graph);
+    const projection = project(graph,new Set(),filter);
+    assert.equal(foldedInferenceIds(graph,filter).size, 0);
+    assert.ok(visible(projection).includes('n:n-step'));
+    assert.ok(!types(projection).some(type => type.startsWith('via')));
+  }
 });
 
 test('local graph pins a ticket while the inspector visits its neighbors', () => {
@@ -254,7 +376,7 @@ test('local notes survive selection changes, while non-canvas items cannot start
   store.select({type: 'note', id: 'n-step'});
   store.toggleLocal();
   store.select({type: 'note', id: 'n-result'});
-  store.updateView({perspective: 'engineering'});
+  store.updateView({perspective: 'engineering', engineeringScope:'work'});
   assert.equal(store.localKey, 'n:n-step');
   assert.deepEqual(visible(project(store.graph, store.collapsed, {...store.view, focus: store.localKey})),
     ['n:n-a', 'n:n-result']);
@@ -268,6 +390,50 @@ const canvas = store => {
   const {view, projectView} = store.canvasState();
   return projectView(view.perspective);
 };
+
+test('Engineering defaults to tickets in the store, canvas and index, independently of All view settings', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  assert.equal(store.view.knowledgeScope, 'all');
+  assert.equal(store.view.engineeringScope, 'tickets');
+  store.updateView({perspective:'engineering'});
+  const expected = canvas(store);
+  assert.deepEqual(visible(expected), ['t:1','t:2']);
+  assert.deepEqual(types(expected), ['requires']);
+  for (const engineeringScope of [undefined, 'tickets', 'unknown']) {
+    const view = {perspective:'engineering', engineeringScope};
+    assert.deepEqual(project(store.graph,new Set(),view),expected);
+    assert.deepEqual(filterItems(store.graph,view).notes,[]);
+  }
+  store.updateView({showNotes:false,engineeringScope:'work'});
+  assert.ok(types(canvas(store)).includes('via'));
+  assert.deepEqual(visible(store.canvasState().projectView('all')), ['t:1','t:2']);
+  assert.deepEqual(visible(store.canvasState().projectView('product')), ['n:n-extra']);
+});
+
+test('tickets only can start a neighborhood at a hidden note without drawing or traversing other notes', () => {
+  const store = new WorkbenchStore();
+  store.graph = fixture();
+  store.updateView({perspective:'knowledge'});
+  store.select({type:'note', id:'n-result'});
+  store.toggleLocal();
+  store.updateView({perspective:'engineering'});
+  assert.deepEqual(visible(canvas(store)), ['t:2']);
+  assert.deepEqual(types(canvas(store)), []);
+  store.updateView({direction:'upstream'});
+  assert.deepEqual(visible(canvas(store)), []);
+  store.updateView({direction:'both', types:new Set(['requires'])});
+  assert.deepEqual(visible(canvas(store)), []);
+
+  store.updateView({local:{type:'note', id:'n-a'}, types:new Set(edgeTypes), direction:'downstream'});
+  assert.deepEqual(visible(canvas(store)), ['t:1']);
+  store.updateView({depth:2});
+  assert.deepEqual(visible(canvas(store)), ['t:1', 't:2']);
+  assert.deepEqual(types(canvas(store)), ['requires']);
+  store.graph.edges = [];
+  store.graph.note_links.push({source_note_id:'n-a', relation:'relates', target_type:'note', target_id:'n-result'});
+  assert.deepEqual(visible(canvas(store)), ['t:1']);
+});
 
 test('review shows a disconnected deletion and leaves the pinned neighborhood intact', () => {
   const store = new WorkbenchStore();
@@ -298,19 +464,19 @@ test('review shows a disconnected deletion and leaves the pinned neighborhood in
 test('review temporarily unfolds all note and edge types even in a restricted perspective', () => {
   const store = new WorkbenchStore();
   store.graph = fixture();
-  store.updateView({perspective: 'knowledge', knowledgeScope: 'decisions', types: new Set(), showNotes: false});
+  store.updateView({perspective: 'product', types: new Set(), showNotes: false});
   store.select({type: 'proposal', id: 'p'});
   store.inspection = {id: 'p', status: 'pending', preview: {note_links: store.graph.note_links.slice(1)},
     changes: [{entity: 'note_links', id: ['n-a', 'relates', 'ticket', 1], action: 'delete'}]};
   const removed = canvas(store).edges.find(edge => edge.data.change === 'removed');
   assert.deepEqual([removed.sources[0], removed.targets[0]], ['n:n-a', 't:1']);
   store.inspection.status = 'rejected';
-  assert.deepEqual(visible(canvas(store)), []);
-  assert.equal(store.view.perspective, 'knowledge');
+  assert.deepEqual(visible(canvas(store)), ['n:n-extra']);
+  assert.equal(store.view.perspective, 'product');
 });
 
 test('show related tickets reveals the ticket and edge, then restores filters and folds', () => {
-  for (const filter of [{status: 'active'}, {search: 'n-doc'}, {group: 'B'},
+  for (const filter of [{status: 'active'}, {search: 'n-doc'}, {group: 'B'}, {engineeringScope:'work'},
     {types: new Set(edgeTypes.filter(type => type !== 'relates'))}]) {
     const store = new WorkbenchStore();
     store.graph = fixture();
@@ -356,9 +522,18 @@ test('history distinguishes a linked-ticket jump from the same pinned center wit
 });
 
 test('scope and local links reject invalid input and round trip without touching other parameters', () => {
+  assert.deepEqual(scopes.knowledge, [['all','全部知识'],['arguments','命题']]);
+  assert.equal(readPerspective('knowledge', 'decisions'), 'product');
+  assert.equal(readPerspective('knowledge', 'open'), 'product');
+  assert.equal(readPerspective('knowledge', 'arguments'), 'knowledge');
+  assert.equal(readPerspective('product'), 'product');
+  assert.equal(readPerspective('missing', 'open'), 'all');
+  assert.equal(readScope('product', 'decisions'), undefined);
   assert.equal(readScope('all', 'linked'), undefined);
   assert.equal(readScope('knowledge', 'linked'), 'all');
-  assert.equal(readScope('engineering', 'arguments'), 'work');
+  assert.equal(readScope('engineering', 'arguments'), 'tickets');
+  assert.equal(readScope('engineering', 'work'), 'work');
+  assert.equal(readScope('engineering', 'linked'), 'linked');
   assert.equal(readScope('engineering', 'tickets'), 'tickets');
   const query = new URLSearchParams('graph=default&item=4&direction=sideways&depth=200&local=no');
   assert.deepEqual(readNeighborhood(query), {local: false, depth: 1, direction: 'both'});

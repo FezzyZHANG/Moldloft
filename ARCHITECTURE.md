@@ -4,7 +4,7 @@ The browser API, CLI and MCP server share one SQLite workspace. Under
 `src/moldloft/`, `__main__.py` selects the CLI entry point and `config.py`
 resolves the database and named Git checkouts. FastAPI's `app.py` serves the
 workbench at `/` and packaged assets under `/static`. Setup and command examples
-are in the [user guide](README.md).
+are in the [v2 user guide](docs/v2-guide.md).
 
 ## Persistence and identity
 
@@ -170,7 +170,7 @@ verification checks whether the pin is an ancestor of HEAD.
 Tracked index or working-tree changes yield `dirty` when the committed evidence
 is fresh. File anchors scope that check to their path, and commit and branch
 anchors check the whole checkout. `working_dirty` can accompany another status.
-Verification leaves the saved row intact. The [user guide](README.md#verify-a-claim-against-git)
+Verification leaves the saved row intact. The [user guide](docs/v2-guide.md#verify-a-claim-against-git)
 lists all five results and shows how to re-anchor.
 
 ## Human review and MCP

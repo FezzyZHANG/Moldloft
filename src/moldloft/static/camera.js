@@ -6,6 +6,9 @@
  * 下限 0.025（适配到更小的全图时沿用该比例）。手势不加惯性或自动回正。
  * 关闭动效时仍保留直接操作。手势期间对共享表面应用相对变换，结束时提交给 SVG。
  */
+// Hover delay for relationship inspection. The light follows every frame.
+export const graphDwellMs = 65;
+
 export function viewport(w, h, top = 24, bottom = 24) {
   const padding = value => Number.isFinite(value) ? Math.max(0, value) : 24;
   top = padding(top);
@@ -25,11 +28,11 @@ export function viewport(w, h, top = 24, bottom = 24) {
  * 高度为 max(290, 视口对角线×.285)，影子取光线与地面的交点，反射取光源关于卡面的镜像。
  * 离开平滑回中，失焦、隐藏、关闭动效后取中性视点和光源。关闭时保留手动缩放。
  */
-export function graphPose(u, v, {w, h}, distance = Math.max(1100, 1.65 * Math.max(w, h))) {
+export function graphPose(u, v, {w, h}, distance = Math.max(1100, 1.65 * Math.max(w, h)), lamp = {u,v}) {
   const cx = w / 2, cy = h / 2;
   const inv = 1 / distance;
   const sx = .39*u, sy = .21 + .30*v;
-  const lx = cx * (1 + u), ly = cy * (1 + v);
+  const lx = cx * (1 + lamp.u), ly = cy * (1 + lamp.v);
   const lightZ = Math.max(290, .285 * Math.hypot(w, h));
   // Unproject the on-screen cursor to the lamp plane.
   const lightX = lx + lightZ * (sx + (cx - lx)*inv);
@@ -133,23 +136,31 @@ export class CameraMotion {
     this.surface.classList.add('moving');
   }
 
-  update(camera) {
+  update(camera, wake) {
     if (!this.base) return this.commit();
     this.latest = camera;
     if (this.frame !== null) return;
-    this.frame = requestAnimationFrame(() => {
+    // With motion enabled the pointer clock owns this same frame.
+    if (wake) return wake();
+    this.frame = requestAnimationFrame(time => {
       this.frame = null;
-      const {x, y, scale} = cameraDelta(this.base, this.latest);
-      this.surface.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
-      this.drawGuides(this.latest);
+      if (this.latest) this.flush(time);
     });
+  }
+
+  flush(time) {
+    const camera = this.latest;
+    this.latest = null;
+    const {x, y, scale} = cameraDelta(this.base, camera);
+    this.surface.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+    return this.drawGuides(camera, time);
   }
 
   finish() {
     if (!this.base) return;
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
-    this.base = null;
+    this.latest = this.base = null;
     this.commit();
     this.surface.style.transform = '';
     this.surface.classList.remove('moving');

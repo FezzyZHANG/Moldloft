@@ -1,8 +1,8 @@
 // One input and one clock for every layer in a scene. The host can remove
 // the clock entirely without losing the diagram or any interactive targets.
-export function followPointer(surface, move, initial) {
+export function followPointer(surface, move, initial, trackLight = false) {
   let frame = null, last = 0, bounds;
-  let x = 0, y = 0, tx = 0, ty = 0;
+  let x = 0, y = 0, tx = 0, ty = 0, lamp = {u:0, v:0};
   function wake() {
     if (frame === null) frame = requestAnimationFrame(update);
   }
@@ -17,28 +17,35 @@ export function followPointer(surface, move, initial) {
       x = tx;
       y = ty;
     }
-    const lifting = move(x, y, now);
+    // Only the viewpoint eases. The lamp always uses the latest sample.
+    const lifting = move(x, y, now, following, lamp);
     last = following ? now : 0;
     if (following || lifting === true) wake();
   }
   function aim(event) {
-    if (event.pointerType !== 'mouse' || event.buttons) return;
+    if (event.pointerType !== 'mouse' && event.type !== 'wheel') return;
+    if (event.buttons && !trackLight) return;
     const rect = bounds ??= surface.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const axis = t => Math.max(-1, Math.min(1, 2*t - 1));
-    tx = axis((event.clientX - rect.left) / rect.width);
-    ty = axis((event.clientY - rect.top) / rect.height);
+    lamp = {u:axis((event.clientX - rect.left) / rect.width), v:axis((event.clientY - rect.top) / rect.height)};
+    if (!event.buttons) {
+      tx = lamp.u;
+      ty = lamp.v;
+    }
     wake();
   }
   function leave() {
     bounds = null;
     tx = ty = 0;
+    lamp = {u:0, v:0};
     wake();
   }
   function stop() {
     if (frame !== null) cancelAnimationFrame(frame);
     frame = bounds = null;
     x = y = tx = ty = last = 0;
+    lamp = {u:0, v:0};
     move(0, 0);
   }
   const events = new AbortController();
@@ -51,7 +58,12 @@ export function followPointer(surface, move, initial) {
   surface.addEventListener('pointerenter', invalidate, {signal});
   surface.addEventListener('pointermove', aim, {signal});
   // A press lands where the user saw the surface, even during a fast sweep.
-  surface.addEventListener('pointerdown', () => { tx = x; ty = y; }, {signal});
+  surface.addEventListener('pointerdown', event => {
+    tx = x;
+    ty = y;
+    if (trackLight) aim(event);
+  }, {signal});
+  if (trackLight) surface.addEventListener('wheel', aim, {signal, passive:true});
   surface.addEventListener('pointerup', aim, {signal});
   surface.addEventListener('pointerleave', leave, {signal});
   surface.addEventListener('pointercancel', leave, {signal});

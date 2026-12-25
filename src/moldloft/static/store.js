@@ -1,4 +1,4 @@
-import {edgeTypes, itemKey, previewOverlay, project} from './layout.js';
+import {edgeTypes, itemKey, previewOverlay, project, readScope} from './layout.js';
 
 export class ApiError extends Error {
   constructor(status, data) {
@@ -74,7 +74,8 @@ export async function pendingSignature(graph, proposals) {
 
 const initialView = () => ({
   mode: 'graph', perspective: 'all', search: '', status: '', group: '', local: null, direction: 'both', depth: 1,
-  showNotes: true, types: new Set(edgeTypes), connect: null, knowledgeScope: 'all', engineeringScope: 'work',
+  showNotes: true, types: new Set(edgeTypes), connect: null,
+  knowledgeScope: readScope('knowledge'), engineeringScope: readScope('engineering'),
 });
 
 export class WorkbenchStore {
@@ -235,8 +236,7 @@ export class WorkbenchStore {
     const graph = previewOverlay(this.graph, preview);
     const focus = preview ? null : this.localKey;
     const filter = {...view, drift: this.drift, focus};
-    const projectView = perspective => project(graph, collapsed, {...filter, perspective,
-      showNotes: perspective === 'engineering' ? filter.engineeringScope !== 'tickets' : filter.showNotes});
+    const projectView = perspective => project(graph, collapsed, {...filter, perspective});
     const persist = !preview && !focus && !view.search && !view.status && !view.group && !collapsed.size;
     return {graph, view, focus, preview: preview?.id, related: this.related, projectView, persist};
   }

@@ -1,3 +1,6 @@
+import {needsBasisReview} from './knowledge.js';
+import {stateNames} from './ui.js';
+
 // Graph projection never changes the persisted items or dependency semantics.
 export const ticketKey = id => `t:${id}`;
 export const groupKey = name => `g:${name}`;
@@ -5,11 +8,40 @@ export const noteKey = id => `n:${id}`;
 export const itemKey = (type, id) => type === 'ticket' ? ticketKey(id) : noteKey(id);
 export const edgeTypes = ['requires', 'assumes', 'supports', 'challenges', 'tested_by', 'relates'];
 export const viaLabels = {via: '经论证', via_challenges: '经论证反驳'};
-export const perspectives = ['all', 'knowledge', 'engineering'];
+export const perspectives = ['all', 'knowledge', 'product', 'engineering'];
+export const notesOnly = perspective => perspective === 'knowledge' || perspective === 'product';
 export const scopes = {
-  knowledge: [['all', '全部知识'], ['arguments', '命题与论证'], ['decisions', '决策与出处'], ['open', '未解问题']],
-  engineering: [['work', '执行相关'], ['linked', '全部关联'], ['tickets', '仅工单']],
+  knowledge: [['all', '全部知识'], ['arguments', '命题']],
+  engineering: [['tickets', '仅工单'], ['work', '执行相关'], ['linked', '全部关联']],
 };
+
+// Product presentation only. A design stays an ordinary note in storage.
+export const productDesignPrefixes = ['Design · ', '设计 · '];
+const productFaces = {
+  design:   {width:290, lines:4, order:0},
+  question: {width:248, lines:3, order:1},
+  decision: {width:248, lines:3, order:2},
+  source:   {width:176, lines:2, order:3},
+};
+
+function designTitle(note) {
+  if (note.kind !== 'note') return;
+  const prefix = productDesignPrefixes.find(text => note.title?.startsWith(text));
+  if (prefix) return note.title.slice(prefix.length).trim();
+}
+
+export const productTitle = note => designTitle(note) || note.title;
+
+export function productRole(note) {
+  if (note.kind === 'decision') return 'decision';
+  if (note.kind === 'question' && note.state === 'open') return 'question';
+  return designTitle(note) ? 'design' : 'source';
+}
+
+export function readPerspective(view, scope) {
+  if (view === 'knowledge' && (scope === 'decisions' || scope === 'open')) return 'product';
+  return perspectives.includes(view) ? view : 'all';
+}
 
 export function readScope(perspective, value) {
   const choices = scopes[perspective];
@@ -45,47 +77,126 @@ function relations(graph) {
   ];
 }
 
+// Every input needs a path to every conclusion. Keep the original card
+// when folding would increase the number of links sent to the router.
+function foldingAddsLinks({inputs, outputs}) {
+  return inputs.length * outputs.length > inputs.length + outputs.length;
+}
+
+// Only fold complete arguments. A partial projection could hide an objection,
+// lose a reference, or make one premise appear sufficient on its own.
+function knowledgeArguments(graph, filter) {
+  const paths = new Map();
+  if (filter.perspective !== 'knowledge' || graph._proposal || filter.preview) return paths;
+  const notes = new Map();
+  for (const note of graph.notes || []) {
+    if (note.in_graph === false || note._proposal) continue;
+    notes.set(note.id, note);
+    if (note.kind === 'inference') paths.set(note.id, {inference:note, inputs:[], outputs:[]});
+  }
+  for (const link of graph.note_links || []) {
+    const {source_note_id:source, target_id:target, relation} = link;
+    const incoming = paths.get(target), outgoing = paths.get(source);
+    if (incoming) {
+      if (!link._proposal && notes.has(source) && (relation === 'supports' || relation === 'assumes')) {
+        incoming.inputs.push(link);
+      } else paths.delete(target);
+    }
+    if (outgoing) {
+      if (!link._proposal && notes.get(target)?.kind === 'claim' &&
+          (relation === 'supports' || relation === 'challenges')) outgoing.outputs.push(link);
+      else paths.delete(source);
+    }
+  }
+  for (const [id, path] of paths) {
+    const {inputs, outputs} = path;
+    if (!inputs.length || !outputs.length || foldingAddsLinks(path)) {
+      paths.delete(id);
+      continue;
+    }
+    const sources = new Set(inputs.map(row => row.source_note_id));
+    if (outputs.some(row => sources.has(row.target_id))) paths.delete(id);
+  }
+  return paths;
+}
+
+export function foldedInferenceIds(graph, filter) {
+  return new Set(knowledgeArguments(graph, filter).keys());
+}
+
+// Engineering can connect two ticket-linked notes through an unattached
+// inference. Index the real links once for both the canvas and the sidebar.
+function engineeringArguments(graph, {types}) {
+  const links = graph.note_links || [];
+  const attached = new Set(links.filter(l => l.target_type === 'ticket').map(l => l.source_note_id));
+  const paths = new Map();
+  for (const note of graph.notes || []) {
+    if (note.in_graph === false) attached.delete(note.id);
+    else if (note.kind === 'inference' && !concluded.has(note.state) && !attached.has(note.id)) {
+      paths.set(note.id, {inputs:[], outputs:[]});
+    }
+  }
+  for (const link of links) {
+    const {source_note_id:source, target_id:target, relation} = link;
+    if (link._proposal || link.target_type !== 'note' || (types && !types.has(relation))) continue;
+    if (attached.has(source) && (relation === 'supports' || relation === 'assumes')) paths.get(target)?.inputs.push(link);
+    if (attached.has(target) && (relation === 'supports' || relation === 'challenges')) paths.get(source)?.outputs.push(link);
+  }
+  for (const [id, {inputs, outputs}] of paths) {
+    if (!inputs.length || !outputs.length) paths.delete(id);
+  }
+  return {attached, paths};
+}
+
 // The same graph owns all items. Only the visible relationships change.
 // A compact engineering path is a pointer to a real inference, never a
 // persisted shortcut asserting that an input directly proves a claim.
-function viewRelations(graph, filter, types) {
+function viewRelations(graph, filter, folded, showNotes) {
+  const {types} = filter;
   const rows = relations(graph).filter(([, , type]) => !types || types.has(type));
-  if (filter.perspective === 'knowledge') {
-    // A selected ticket can still lead to its nearby knowledge when the
-    // ticket itself disappears. Only visible endpoints are drawn below.
-    return rows.filter(([from, to, type, row]) => (type !== 'requires' && row.target_type === 'note') ||
-      (filter.focus?.startsWith('t:') && (from === filter.focus || to === filter.focus)));
+  if (!showNotes) {
+    // A hidden center can reach its tickets. Other hidden notes cannot bridge tickets.
+    return {rows:rows.filter(([from, , type, link]) => type === 'requires' ||
+      (from === filter.focus && link.target_type === 'ticket'))};
   }
-  if (filter.perspective !== 'engineering' || filter.showNotes === false) return rows;
-  const attached = new Set((graph.note_links || []).filter(l => l.target_type === 'ticket').map(l => l.source_note_id));
-  const hidden = new Set((graph.notes || []).filter(n => n.in_graph !== false && n.kind === 'inference' &&
-    !concluded.has(n.state) && !attached.has(n.id)).map(n => n.id));
-  const visible = [];
-  const inputs = new Map();
-  const outputs = [];
-  for (const entry of rows) {
-    const [from, to, type, row] = entry;
-    if (type === 'requires' || (attached.has(row.source_note_id) &&
-        (row.target_type === 'ticket' || attached.has(row.target_id)))) {
-      visible.push(entry);
-    } else {
-      if (filter.focus === from || filter.focus === to) visible.push(entry);
-      if (row._proposal || !['supports', 'assumes', 'challenges'].includes(type)) continue;
-      if (type !== 'challenges' && hidden.has(row.target_id) && attached.has(row.source_note_id)) {
-        if (!inputs.has(to)) inputs.set(to, []);
-        inputs.get(to).push(from);
-      } else if (hidden.has(row.source_note_id) && attached.has(row.target_id)) {
-        outputs.push(entry);
+  let visible, paths;
+  if (notesOnly(filter.perspective)) {
+    // A pinned ticket or folded argument keeps its real neighbors even
+    // when its card disappears. All other centers traverse the visible paths.
+    const hiddenCenter = filter.focus?.startsWith('t:') || folded.has(filter.focus?.slice(2));
+    visible = rows.filter(([from, to, type, row]) => {
+      if (hiddenCenter && (filter.focus === from || filter.focus === to)) return true;
+      return type !== 'requires' && row.target_type === 'note' &&
+        !folded.has(row.source_note_id) && !folded.has(row.target_id);
+    });
+    paths = folded;
+  } else if (filter.perspective === 'engineering') {
+    const work = engineeringArguments(graph, filter);
+    paths = work.paths;
+    const keep = new Set(work.attached);
+    for (const [id, path] of paths) if (foldingAddsLinks(path)) keep.add(id);
+    visible = rows.filter(([from, to, type, row]) => type === 'requires' ||
+      filter.focus === from || filter.focus === to ||
+      (keep.has(row.source_note_id) && (row.target_type === 'ticket' || keep.has(row.target_id))));
+  } else return {rows};
+
+  for (const [via, path] of paths) {
+    if (foldingAddsLinks(path)) continue;
+    const {inference, inputs, outputs} = path;
+    for (const output of outputs) {
+      if (types && !types.has(output.relation)) continue;
+      const type = output.relation === 'challenges' ? 'via_challenges' : 'via';
+      const to = noteKey(output.target_id);
+      for (const input of inputs) {
+        if (types && !types.has(input.relation)) continue;
+        const from = noteKey(input.source_note_id);
+        visible.push([from, to, type, inference
+          ? {via, from, to, inference, input, output, inputCount:inputs.length}
+          : {via, from, to}]);
       }
     }
   }
-  for (const [mid, to, type, row] of outputs) {
-    for (const from of inputs.get(mid) || []) {
-      visible.push([from, to, type === 'challenges' ? 'via_challenges' : 'via',
-        {via: row.source_note_id, from, to}]);
-    }
-  }
-  return visible;
+  return {rows:visible, paths};
 }
 
 export function neighborhood(graph, key, depth = 1, types = null, direction = 'both', rows = relations(graph)) {
@@ -150,57 +261,56 @@ export function groupValue(name) {
 }
 
 // Keep the source records intact. The lens narrows which notes we draw or list.
-function knowledgeIds(graph, scope) {
-  if (!scope || scope === 'all') return null;
+function scopedNoteIds(graph, filter) {
+  const product = filter.perspective === 'product';
+  if (!product && filter.knowledgeScope !== 'arguments') return null;
   const seeds = new Set((graph.notes || []).filter(n => n.in_graph !== false && (
-    scope === 'arguments' ? n.kind === 'claim' || n.kind === 'inference' :
-    scope === 'decisions' ? n.kind === 'decision' :
-    n.kind === 'question' && n.state === 'open')).map(n => n.id));
+    product ? productRole(n) !== 'source' :
+      n.kind === 'claim' || n.kind === 'inference')).map(n => n.id));
   const ids = new Set(seeds);
   for (const link of graph.note_links || []) {
     const {source_note_id: source, relation, target_id: target} = link;
     if (link.target_type !== 'note') continue;
-    if (scope === 'arguments') {
-      if (seeds.has(target) && ['assumes', 'supports', 'challenges'].includes(relation)) ids.add(source);
-    } else {
+    if (product) {
       // One hop only: a reference to a source does not pull in its entire neighborhood.
       if (seeds.has(source)) ids.add(target);
       if (seeds.has(target)) ids.add(source);
-    }
+    } else if (seeds.has(target) && ['assumes', 'supports', 'challenges'].includes(relation)) ids.add(source);
   }
   return ids;
 }
 
-function engineeringIds(graph, filter, included, scoped, rows) {
-  if (filter.engineeringScope === 'tickets') return new Set();
-  const linked = filter.engineeringScope === 'linked';
+function engineeringIds(graph, filter, included, scoped, paths) {
+  const scope = readScope('engineering', filter.engineeringScope);
+  if (scope === 'tickets') return new Set();
+  const linked = scope === 'linked';
   const byId = new Map((graph.notes || []).map(n => [n.id, n]));
-  const attached = new Map();
+  const attached = new Set();
   const ids = new Set();
   for (const link of graph.note_links || []) {
     if (link.target_type !== 'ticket' || (scoped && !included.has(link.target_id))) continue;
     const note = byId.get(link.source_note_id);
-    if (!note) continue;
-    attached.set(noteKey(note.id), note.id);
+    if (!note || note.in_graph === false) continue;
+    attached.add(note.id);
     if (linked || link.relation !== 'relates' || (note.kind === 'decision' && note.state === 'accepted') ||
         (note.kind === 'question' && note.state === 'open')) ids.add(note.id);
   }
-  // Preserve the two real endpoints of a folded engineering argument. A
-  // generic ticket reference alone never makes the whole notebook visible.
-  if (!linked) {
-    for (const [from, to, type] of rows ?? viewRelations(graph, {...filter, showNotes: true}, filter.types)) {
-      if (!viaLabels[type]) continue;
-      for (const key of [from, to]) if (attached.has(key)) ids.add(attached.get(key));
-    }
+  // Show only endpoints attached to tickets in scope. An unfolded argument
+  // needs its middle card as well, even without a direct ticket link.
+  for (const [via, path] of paths ?? engineeringArguments(graph, filter).paths) {
+    const sources = path.inputs.map(link => link.source_note_id).filter(id => attached.has(id));
+    const targets = path.outputs.map(link => link.target_id).filter(id => attached.has(id));
+    for (const id of [...sources, ...targets]) ids.add(id);
+    if (sources.length && targets.length && foldingAddsLinks(path)) ids.add(via);
   }
   return ids;
 }
 
-export function filterItems(graph, filter, local = null, rows = null) {
-  const knowledge = filter.perspective === 'knowledge';
+export function filterItems(graph, filter, local = null, {searchNotes, paths} = {}) {
+  const onlyNotes = notesOnly(filter.perspective);
   const engineering = filter.perspective === 'engineering';
   const byId = new Map(graph.tickets.map(row => [row.id, row]));
-  const matching = knowledge ? [] : graph.tickets.filter(row => (!local || local.has(ticketKey(row.id))) &&
+  const matching = onlyNotes ? [] : graph.tickets.filter(row => (!local || local.has(ticketKey(row.id))) &&
     matchesStatus(row, filter.status) && (!filter.group || groupValue(row.group_name) === filter.group) &&
     matchesItem(row, filter.search));
   const included = new Set();
@@ -211,27 +321,44 @@ export function filterItems(graph, filter, local = null, rows = null) {
       parent = byId.get(parent.parent_id);
     }
   }
-  const scoped = !knowledge && !filter.local && !local && (filter.status || filter.group);
-  const linked = knowledge ? knowledgeIds(graph, filter.knowledgeScope) :
-    engineering ? engineeringIds(graph, filter, included, scoped, rows) : scoped ? new Set((graph.note_links || [])
+  const scoped = !onlyNotes && !filter.local && !local && (filter.status || filter.group);
+  const linked = onlyNotes ? scopedNoteIds(graph, filter) :
+    engineering ? engineeringIds(graph, filter, included, scoped, paths) : scoped ? new Set((graph.note_links || [])
       .filter(link => link.target_type === 'ticket' && included.has(link.target_id))
       .map(link => link.source_note_id)) : null;
   const notes = (graph.notes || []).filter(note =>
-    (!engineering || note.in_graph !== false) && matchesItem(note, filter.search) &&
+    (!engineering || note.in_graph !== false) && (searchNotes?.has(noteKey(note.id)) ?? matchesItem(note, filter.search)) &&
     (!local || local.has(noteKey(note.id))) && (!linked || linked.has(note.id) ||
-      (!knowledge && !engineering && note.in_graph === false)));
+      (!onlyNotes && !engineering && note.in_graph === false)));
   return {matching, included, notes};
 }
 
+// Endpoints added for context must not bring in another argument or the
+// judgment on an unrelated direct link between the same two notes.
+function searchArguments(graph, rows, query) {
+  const matches = new Set(graph.notes.filter(note => matchesItem(note, query)).map(note => noteKey(note.id)));
+  const searchNotes = new Set(matches);
+  const visible = rows.filter(([from, to, , row]) => {
+    if (!row.inference) return matches.has(from) && matches.has(to);
+    if (!matches.has(noteKey(row.via))) return false;
+    searchNotes.add(from).add(to);
+    return true;
+  });
+  return {rows:visible, searchNotes};
+}
+
 export function project(graph, collapsed = new Set(), filter = {}) {
+  const product = filter.perspective === 'product';
   // Use one orientation for all projections of a research graph, even if
   // its inferences are folded in the engineering view.
   const research = (graph.notes || []).some(n => n.in_graph !== false && ['claim', 'inference'].includes(n.kind));
-  const showNotes = filter.perspective === 'knowledge' || filter.showNotes !== false;
-  const types = showNotes ? filter.types : new Set(filter.types && !filter.types.has('requires') ? [] : ['requires']);
-  const rows = viewRelations(graph, filter, types);
-  const local = filter.focus ? neighborhood(graph, filter.focus, filter.depth, null, filter.direction, rows) : null;
-  const {included, notes} = filterItems(graph, filter, local, rows);
+  const showNotes = filter.perspective === 'engineering' ? readScope('engineering', filter.engineeringScope) !== 'tickets' :
+    notesOnly(filter.perspective) || filter.showNotes !== false;
+  const folded = knowledgeArguments(graph, filter);
+  const view = viewRelations(graph, filter, folded, showNotes);
+  const local = filter.focus ? neighborhood(graph, filter.focus, filter.depth, null, filter.direction, view.rows) : null;
+  const {rows, searchNotes} = folded.size && filter.search?.trim() ? searchArguments(graph, view.rows, filter.search) : view;
+  const {included, notes} = filterItems(graph, filter, local, {searchNotes, paths:view.paths});
   const groups = new Map();
   const tickets = new Map();
   for (const ticket of graph.tickets.filter(row => included.has(row.id)).sort((a, b) => compare(a.id, b.id))) {
@@ -264,14 +391,17 @@ export function project(graph, collapsed = new Set(), filter = {}) {
   const children = [...groups.values()].sort((a, b) => compare(a.id, b.id));
   for (const group of children) visit(group);
   if (showNotes) {
-    for (const note of notes.filter(row => row.in_graph !== false).sort((a, b) => compare(a.id, b.id))) {
+    const cards = notes.filter(row => row.in_graph !== false && !folded.has(row.id));
+    for (const note of cards.sort((a, b) => compare(a.id, b.id))) {
       const node = {id: noteKey(note.id), width: 244, height: 114, data: {note}};
       children.push(node);
       visit(node);
     }
   }
+  const drifted = new Set();
   for (const result of filter.drift?.values() || []) {
     if (result.status !== 'drifted' && result.status !== 'missing') continue;
+    if (folded.has(result.target_id)) drifted.add(result.target_id);
     const node = visible.get(owner.get(itemKey(result.target_type, result.target_id)));
     if (node) {
       const counts = node.data.drift ??= {drifted: 0, missing: 0};
@@ -279,15 +409,18 @@ export function project(graph, collapsed = new Set(), filter = {}) {
     }
   }
 
-  if (research) {
+  if (research || product) {
     for (const node of visible.values()) {
       const {ticket, note, drift} = node.data;
       if (!ticket && !note) continue;
-      const badge = ticket?.ready || ticket?.blockers?.length || (note || ticket).review_notes?.length ||
-        note?.adoption_stale || note?.open_challenges?.length || note?.pending_supports?.length;
+      const badge = ticket?.ready || ticket?.blockers?.length || needsBasisReview(note || ticket) ||
+        note?.open_challenges?.length || note?.pending_supports?.length;
       const detail = filter.focus || (filter.perspective === 'knowledge' && filter.knowledgeScope === 'arguments');
-      const lines = detail ? 3 : 2;
-      node.width = detail ? 248 : 202;
+      if (product) node.data.productRole = productRole(note);
+      const face = productFaces[node.data.productRole];
+      const lines = face?.lines ?? (detail ? 3 : 2);
+      node.width = face?.width ?? (detail ? 248 : 202);
+      if (badge || drift) node.width = Math.max(node.width, 202);
       node.height = 66 + (lines - 2) * 17 + (badge ? 21 : 0) + (drift ? 21 : 0);
       node.data.face = {width: node.width, height: node.height, lines};
     }
@@ -298,9 +431,14 @@ export function project(graph, collapsed = new Set(), filter = {}) {
     let source = owner.get(from);
     let target = owner.get(to);
     if (!source || !target || source === target) continue;
-    if (type === 'relates' && source > target) [source, target] = [target, source];
+    if (type === 'relates') {
+      // Orient only undirected associations for layout. Keep both authored endpoints intact.
+      const rank = key => productFaces[visible.get(key).data.productRole].order;
+      const order = product ? rank(source) - rank(target) : 0;
+      if ((order || compare(source, target)) > 0) [source, target] = [target, source];
+    }
     const change = row._proposal || '';
-    const id = JSON.stringify([source, target, type, change]);
+    const id = JSON.stringify(row.inference ? [source, target, type, change, row.via] : [source, target, type, change]);
     if (!bundles.has(id)) {
       bundles.set(id, {id, sources: [source], targets: [target], data: {type, change, edges: []}});
     }
@@ -316,8 +454,16 @@ export function project(graph, collapsed = new Set(), filter = {}) {
     const identity = edge.data.type === 'requires' ? edgeId : via ? row => row.via : linkId;
     rows.sort((a, b) => compare(JSON.stringify(identity(a)), JSON.stringify(identity(b))));
     if (rows.length > 1 || via) {
-      const text = (via || '') + (rows.length > 1 ? `×${rows.length}` : '');
-      edge.labels = [{id: `${edge.id}:label`, text, width: 12 * text.length + 6, height: 16}];
+      const {inference, input, output, inputCount} = rows[0];
+      let text = (via || '') + (rows.length > 1 ? `×${rows.length}` : '');
+      if (inference) {
+        const action = output.relation === 'challenges' ? '反驳' : '支持';
+        text = [(inputCount > 1 ? '共同' : '') + action, stateNames[inference.state],
+          inference.pending_supports?.includes(input.source_note_id) && '待纳入依据',
+          drifted.has(inference.id) && '锚点异常', needsBasisReview(inference) && '依据待复核'].filter(Boolean).join(' · ');
+      }
+      const width = 12 * text.length + 6 + (output?.review ? 22 : 0);
+      edge.labels = [{id: `${edge.id}:label`, text, width, height: 16}];
     }
   }
   return {id: 'root', children, edges, research};
@@ -325,7 +471,7 @@ export function project(graph, collapsed = new Set(), filter = {}) {
 
 export function previewOverlay(base, inspection) {
   if (!inspection?.preview) return base;
-  const graph = {...base, ...inspection.preview};
+  const graph = {...base, ...inspection.preview, _proposal:true};
   const marks = new Map(inspection.changes.map(row => [JSON.stringify([row.entity, row.id]), row.action]));
   for (const [table, identity] of Object.entries({
     tickets: row => row.id, notes: row => row.id, edges: edgeId, note_links: linkId,

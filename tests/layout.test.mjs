@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import test from 'node:test';
 import {computeLayout} from '../src/moldloft/static/compact-layered.js';
+import {geometryKey, packGeometry, unpackGeometry} from '../src/moldloft/static/layout-cache.js';
 import {filterItems, groupKey, groupValue, neighborhood, noteKey, previewOverlay, project, ticketKey} from '../src/moldloft/static/layout.js';
 import {wrapText} from '../src/moldloft/static/text-layout.js';
 
@@ -179,7 +180,7 @@ test('research projections route short cards, parent links and drift badges in t
     link('n-i', 'supports', 'note', 'n-c'), link('n-c', 'tested_by', 'ticket', 3)]);
   const drift = new Map([[1, {target_type: 'note', target_id: 'n-c', status: 'missing'}]]);
   for (const perspective of ['knowledge', 'all', 'engineering']) {
-    const projection = project(input, new Set(), {perspective, drift});
+    const projection = project(input, new Set(), {perspective, engineeringScope:'work', drift});
     const output = await compute(projection);
     verifyGeometry(output);
     assert.equal(output.edges.length, projection.edges.length);
@@ -192,6 +193,60 @@ test('research projections route short cards, parent links and drift badges in t
       assert.ok(Number.isFinite(via.labels[0].x));
     }
   }
+});
+
+test('parallel arguments keep separate routes, labels and cache identities beside a direct link', async () => {
+  const input = graph([], [], [
+    {...note('n-e'), kind:'evidence'}, {...note('n-c'), kind:'claim'},
+    {...note('n-first'), kind:'inference', state:'proposed'},
+    {...note('n-other'), kind:'inference', state:'accepted'},
+  ], [link('n-e','supports','note','n-c'), ...['n-first','n-other'].flatMap(id =>
+    [link('n-e','supports','note',id), link(id,'supports','note','n-c')])]);
+  const show = () => project(input,new Set(),{perspective:'knowledge'});
+  const projection = show();
+  const output = await compute(projection);
+  verifyGeometry(output);
+  assert.equal(output.children.length,2);
+  assert.equal(new Set(output.edges.map(edge => edge.id)).size,3);
+  const routes = output.edges.filter(edge => edge.data.type === 'via');
+  assert.deepEqual(routes.map(edge => edge.data.edges[0].via).sort(),['n-first','n-other']);
+  assert.ok(routes.every(edge => edge.data.edges.length === 1));
+  const [a,b] = routes.map(edge => edge.labels[0]);
+  assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+  const restored = unpackGeometry(projection,packGeometry(projection,output));
+  verifyGeometry(restored);
+  const key = geometryKey(projection);
+  input.notes[2].state = 'accepted';
+  assert.notEqual(geometryKey(show()),key);
+  input.notes[2].state = 'proposed';
+  input.note_links[2].review = {state:'rejected'};
+  assert.notEqual(geometryKey(show()),key);
+});
+
+test('Product gives design and open work more space without reversing directed links or losing badges', async () => {
+  const input = graph([],[],[
+    {...note('n-first'),kind:'decision'}, {...note('n-last'),title:'Design · Feedback'},
+    {...note('n-ask'),kind:'question',state:'open'}, {...note('n-data'),kind:'evidence'},
+    {...note('n-review'),review_notes:['n-data']},
+  ],[link('n-first','relates','note','n-last'),link('n-data','supports','note','n-first'),
+    link('n-first','relates','note','n-ask'),link('n-review','relates','note','n-ask')]);
+  const show = drift => project(input,new Set(),{perspective:'product',drift});
+  const output = await compute(show());
+  verifyGeometry(output);
+  const face = id => output.children.find(n => n.id === noteKey(id)).data.face;
+  const design = face('n-last'), source = face('n-data');
+  for (const key of ['n-first','n-ask']) {
+    const primary = face(key);
+    assert.ok(design.width > primary.width && primary.width > source.width);
+    assert.ok(design.height > primary.height && primary.height > source.height);
+  }
+  const route = row => output.edges.find(edge => edge.data.edges[0] === row);
+  assert.deepEqual(route(input.note_links[0]).sources, [noteKey('n-last')]);
+  assert.deepEqual(route(input.note_links[1]).sources, [noteKey('n-data')]);
+  assert.deepEqual(route(input.note_links[1]).targets, [noteKey('n-first')]);
+  assert.ok(face('n-review').height > source.height && face('n-review').width > source.width);
+  const drift = new Map([[1,{target_type:'note',target_id:'n-review',status:'missing'}]]);
+  assert.ok(show(drift).children.find(n => n.id === noteKey('n-review')).height > face('n-review').height);
 });
 
 test('a collapsed-group cycle keeps both routed dependencies', async () => {
